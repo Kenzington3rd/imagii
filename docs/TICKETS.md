@@ -2529,7 +2529,7 @@ IMG-PREC.
   kit button's title names which it will do. Unit tests on the message
   selection red first; the Clip Kit E2E covers both settings; ledger
   row; LESSONS.
-- **Status:** open
+- **Status:** done (42ba8cb)
 
 ---
 
