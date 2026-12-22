@@ -87,13 +87,25 @@ export function LayerPanel(): JSX.Element {
               >
                 <Icon name={layer.locked ? 'lock' : 'unlock'} size={14} />
               </button>
-              <span className="flex-1 min-w-0 flex flex-col">
-                <span className="truncate">{layer.name}</span>
+              <span className="flex-1 min-w-0 flex flex-col items-start">
+                {/* The row's keyboard way in. Its click reaches the li's
+                    handler, which also covers the row around it. */}
+                <button
+                  type="button"
+                  aria-pressed={isSelected}
+                  title={layer.name}
+                  className="max-w-full text-left line-clamp-2 break-words"
+                >
+                  {layer.name}
+                </button>
                 {/* T-91: said where the user is looking, not only in docs — a
                     hint or a reference stays on the canvas but is left out of
                     every export. Text, not just color, and AA on the row. */}
                 {hintTag(layer) ? (
-                  <span className="text-xs text-ink-muted">{hintTag(layer)}</span>
+                  <span className="text-xs text-ink-muted whitespace-nowrap" title="won't export">
+                    {hintTag(layer)!.split(' \u2014 ')[0]}
+                    <span className="sr-only"> {'\u2014'} won't export</span>
+                  </span>
                 ) : null}
               </span>
               <button

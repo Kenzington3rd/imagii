@@ -955,7 +955,8 @@ test.describe('T-21 Home, Welcome, and shared chrome', () => {
       await expect(window.getByText('last: References')).toBeVisible()
       await expect(redo).toBeEnabled()
       await window.locator('a', { hasText: 'Stream Graphics' }).first().click()
-      await expect(window.getByText('Pick a template to start')).toBeVisible({ timeout: 20_000 })
+      // T-114: the canvas and its tools stay; only the text is taken back.
+      await expect(window.getByText('Layers (0)')).toBeVisible({ timeout: 20_000 })
       await goHome()
       // …and left the video edit alone.
       await window.locator('a', { hasText: 'Video Studio' }).first().click()

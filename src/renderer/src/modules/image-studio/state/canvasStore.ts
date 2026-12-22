@@ -1,6 +1,6 @@
 import { create } from 'zustand'
 import { nanoid } from 'nanoid'
-import { ACCENT, ACCENT_MUTED, BG_BASE, EMBER, withAlpha } from '../../../styles/tokens'
+import { ACCENT, ACCENT_MUTED, BG_BASE, EMBER, INK_BASE, withAlpha } from '../../../styles/tokens'
 import type {
   CanvasDocument,
   CanvasLayer,
@@ -10,6 +10,7 @@ import type {
   RectLayer,
   TextLayer
 } from '@shared/canvas'
+import { inkForBackground, surfaceColorAt } from '@shared/canvas'
 
 const HISTORY_LIMIT = 50
 
@@ -24,6 +25,8 @@ interface CanvasState {
   doc: CanvasDocument
   history: History
   selectedLayerId: string | null
+  /** A canvas is open (even an empty one). False = the start screen (T-114). */
+  hasDocument: boolean
   tool: Tool
   showGrid: boolean
   snapToGrid: boolean
@@ -114,6 +117,7 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
   doc: defaultDoc(),
   history: { past: [], future: [] },
   selectedLayerId: null,
+  hasDocument: false,
   tool: 'select',
   showGrid: false,
   snapToGrid: false,
@@ -129,6 +133,7 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
     const prev = get().doc
     set({
       doc: { ...prev, layers: [...prev.layers, layer] },
+      hasDocument: true,
       selectedLayerId: layer.id,
       history: pushHistory(get().history, prev)
     })
@@ -220,12 +225,18 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
     })
   },
   resetDocument: (doc) => {
-    set({ doc: doc ?? defaultDoc(), history: { past: [], future: [] }, selectedLayerId: null })
+    set({
+      doc: doc ?? defaultDoc(),
+      hasDocument: doc !== undefined,
+      history: { past: [], future: [] },
+      selectedLayerId: null
+    })
   },
   setDocument: (doc) => {
     const prev = get().doc
     set({
       doc,
+      hasDocument: true,
       selectedLayerId: null,
       history: pushHistory(get().history, prev)
     })
@@ -253,6 +264,20 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
   canRedo: () => get().history.future.length > 0
 }))
 
+/**
+ * Where a new picture lands: at (60, 60) if all of it fits there, otherwise
+ * shrunk and centred with a margin, so its handles are on screen even on a
+ * 72px badge.
+ */
+function placePicture(width: number, height: number): { x: number; y: number; width: number; height: number } {
+  const { width: docW, height: docH } = useCanvasStore.getState().doc
+  if (width + 60 <= docW && height + 60 <= docH) return { x: 60, y: 60, width, height }
+  const scale = Math.min(1, (docW * 0.8) / width, (docH * 0.8) / height)
+  const w = width * scale
+  const h = height * scale
+  return { x: (docW - w) / 2, y: (docH - h) / 2, width: w, height: h }
+}
+
 export function makeImageLayer(src: string, width: number, height: number): ImageLayer {
   return {
     id: nanoid(8),
@@ -260,15 +285,12 @@ export function makeImageLayer(src: string, width: number, height: number): Imag
     name: 'Image',
     visible: true,
     locked: false,
-    x: 60,
-    y: 60,
     rotation: 0,
     scaleX: 1,
     scaleY: 1,
     opacity: 1,
     src,
-    width,
-    height
+    ...placePicture(width, height)
   }
 }
 
@@ -355,6 +377,10 @@ export function makeLineLayer(points: number[], closed = false): LineLayer {
 }
 
 export function makeTextLayer(x: number, y: number, text = 'Text'): TextLayer {
+  const doc = useCanvasStore.getState().doc
+  // A spot that is off a small canvas (emote, badge, panel) is moved onto it.
+  if (x + 80 > doc.width) x = Math.max(0, Math.round((doc.width - 70) / 2))
+  if (y + 32 > doc.height) y = Math.max(0, Math.round((doc.height - 32) / 2))
   return {
     id: nanoid(8),
     type: 'text',
@@ -370,6 +396,6 @@ export function makeTextLayer(x: number, y: number, text = 'Text'): TextLayer {
     text,
     fontSize: 32,
     fontFamily: 'Inter, sans-serif',
-    fill: BG_BASE
+    fill: inkForBackground(surfaceColorAt(doc, x + 20, y + 16), BG_BASE, INK_BASE)
   }
 }

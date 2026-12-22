@@ -200,7 +200,10 @@ export function MoodBoardPanel(): JSX.Element {
                     : 'hover:bg-bg-hover border border-transparent'
                 }`}
               >
-                <span className="truncate flex-1">{c.name}</span>
+                {/* The keyboard way in; its click reaches the li's handler. */}
+                <button type="button" aria-pressed={isSelected} className="truncate flex-1 text-left">
+                  {c.name}
+                </button>
                 <span className="text-xs text-ink-dim ml-2">{c.items.length}</span>
               </li>
             )

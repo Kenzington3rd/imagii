@@ -3,6 +3,7 @@ import toast from 'react-hot-toast'
 import { nanoid } from 'nanoid'
 import { makeImageLayer, makeTextLayer, useCanvasStore } from './state/canvasStore'
 import { TemplatesDialog } from './TemplatesDialog'
+import { BlankCanvasDialog } from './BlankCanvasDialog'
 import {
   getTemplatesByCategory,
   TEMPLATE_CATEGORY_LABELS,
@@ -64,7 +65,8 @@ function loadImageDimensions(dataUrl: string): Promise<{ width: number; height: 
 export function ImportPanel(): JSX.Element {
   const addLayer = useCanvasStore((s) => s.addLayer)
   const setDocument = useCanvasStore((s) => s.setDocument)
-  const layers = useCanvasStore((s) => s.doc.layers)
+  const hasDocument = useCanvasStore((s) => s.hasDocument)
+  const [showBlank, setShowBlank] = useState(false)
   const [dragOver, setDragOver] = useState(false)
   const [showTemplates, setShowTemplates] = useState(false)
 
@@ -140,7 +142,7 @@ export function ImportPanel(): JSX.Element {
     addLayer(makeTextLayer(120, 120))
   }
 
-  if (layers.length > 0) {
+  if (hasDocument) {
     return (
       <>
         <div
@@ -168,11 +170,15 @@ export function ImportPanel(): JSX.Element {
           >
             <Icon name="sparkle" size={14} /> Templates
           </button>
+          <button className="btn-ghost px-3 py-1" onClick={() => setShowBlank(true)}>
+            Blank canvas
+          </button>
           <span className="text-xs text-ink-dim ml-auto">
             Drop, paste (Ctrl+V), or pick a file.
           </span>
         </div>
         <TemplatesDialog open={showTemplates} onClose={() => setShowTemplates(false)} />
+        <BlankCanvasDialog open={showBlank} onClose={() => setShowBlank(false)} />
       </>
     )
   }
@@ -249,6 +255,9 @@ export function ImportPanel(): JSX.Element {
             <button className="btn-primary" onClick={pickFile}>
               Import image
             </button>
+            <button className="btn-ghost" onClick={() => setShowBlank(true)}>
+              Blank canvas
+            </button>
             <button className="btn-ghost" onClick={addText}>
               Start with text
             </button>
@@ -256,6 +265,7 @@ export function ImportPanel(): JSX.Element {
         </div>
       </div>
       <TemplatesDialog open={showTemplates} onClose={() => setShowTemplates(false)} />
+      <BlankCanvasDialog open={showBlank} onClose={() => setShowBlank(false)} />
     </div>
   )
 }

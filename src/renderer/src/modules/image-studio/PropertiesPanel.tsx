@@ -1,4 +1,11 @@
-import type { CanvasLayer, EllipseLayer, RectLayer, TextLayer } from '@shared/canvas'
+import { useState } from 'react'
+import type {
+  CanvasLayer,
+  EllipseLayer,
+  LineLayer,
+  RectLayer,
+  TextLayer
+} from '@shared/canvas'
 import { useCanvasStore } from './state/canvasStore'
 import { PanelHeader } from '../../components/PanelHeader'
 
@@ -48,11 +55,13 @@ export function PropertiesPanel(): JSX.Element | null {
         </label>
       </div>
 
+      <SizeFields layer={layer} />
+
       {/* T-17: the seven rotation presets used to live inside this label, so
           every preset click also targeted the rotation field. Same defect
           class the sweep flagged in ClipList / TextOverlayEditor; the label
           now wraps only its own input. */}
-      <div className="flex items-center gap-2">
+      <div className="flex flex-wrap items-center gap-2">
         <label className="flex items-center gap-2">
           <span className="text-xs text-ink-muted w-16">Rotation</span>
           <input
@@ -64,7 +73,7 @@ export function PropertiesPanel(): JSX.Element | null {
           />
         </label>
         <span className="text-ink-dim">°</span>
-        <div className="flex gap-1 ml-1">
+        <div className="flex flex-wrap gap-1">
           {ROTATION_PRESETS.map((r) => (
             <button
               key={r}
@@ -96,8 +105,9 @@ export function PropertiesPanel(): JSX.Element | null {
         </span>
       </label>
 
-      {layer.type === 'rect' || layer.type === 'ellipse' ? (
-        <FillStrokeFields layer={layer as RectLayer | EllipseLayer} />
+      {layer.type === 'rect' || layer.type === 'ellipse' ? <FillField layer={layer} /> : null}
+      {layer.type === 'rect' || layer.type === 'ellipse' || layer.type === 'line' ? (
+        <StrokeFields layer={layer} />
       ) : null}
 
       {layer.type === 'text' ? <TextFields layer={layer as TextLayer} /> : null}
@@ -105,23 +115,100 @@ export function PropertiesPanel(): JSX.Element | null {
   )
 }
 
-function FillStrokeFields({
-  layer
+/**
+ * A pixel size that can be cleared and retyped: the box holds the raw typing
+ * until it is a usable number, then writes it; leaving shows the real value.
+ */
+function PxField({
+  label,
+  value,
+  placeholder,
+  onCommit
 }: {
-  layer: RectLayer | EllipseLayer
+  label: string
+  value: number | undefined
+  placeholder?: string
+  onCommit: (px: number) => void
 }): JSX.Element {
+  const [draft, setDraft] = useState<string | null>(null)
+  return (
+    <label className="flex items-center gap-1.5">
+      <span className="text-xs text-ink-muted">{label}</span>
+      <input
+        type="number"
+        min={1}
+        placeholder={placeholder}
+        value={draft ?? (value === undefined ? '' : Math.round(value))}
+        onChange={(e) => {
+          setDraft(e.target.value)
+          const px = Number(e.target.value)
+          if (px >= 1) onCommit(px)
+        }}
+        onBlur={() => setDraft(null)}
+        className="flex-1 min-w-0 bg-bg-base rounded px-1 py-0.5 font-mono"
+      />
+    </label>
+  )
+}
+
+/** Width and height as drawn (size times any resize). Lines are points, not a box. */
+function SizeFields({ layer }: { layer: CanvasLayer }): JSX.Element | null {
+  const updateLayer = useCanvasStore((s) => s.updateLayer)
+  if (layer.type === 'line') return null
+  const sx = Math.abs(layer.scaleX) || 1
+  const sy = Math.abs(layer.scaleY) || 1
+  const set = (patch: object): void => updateLayer(layer.id, patch as Partial<CanvasLayer>)
+  // Keyed by layer so half-typed text never follows the selection elsewhere.
+  if (layer.type === 'text') {
+    return (
+      <div className="grid grid-cols-2 gap-2" key={layer.id}>
+        <PxField
+          label="W"
+          placeholder="auto"
+          value={layer.width === undefined ? undefined : layer.width * sx}
+          onCommit={(px) => set({ width: px / sx })}
+        />
+      </div>
+    )
+  }
+  const ellipse = layer.type === 'ellipse'
+  const width = ellipse ? layer.radiusX * 2 : layer.width
+  const height = ellipse ? layer.radiusY * 2 : layer.height
+  return (
+    <div className="grid grid-cols-2 gap-2" key={layer.id}>
+      <PxField
+        label="W"
+        value={width * sx}
+        onCommit={(px) => set(ellipse ? { radiusX: px / sx / 2 } : { width: px / sx })}
+      />
+      <PxField
+        label="H"
+        value={height * sy}
+        onCommit={(px) => set(ellipse ? { radiusY: px / sy / 2 } : { height: px / sy })}
+      />
+    </div>
+  )
+}
+
+function FillField({ layer }: { layer: RectLayer | EllipseLayer }): JSX.Element {
+  const updateLayer = useCanvasStore((s) => s.updateLayer)
+  return (
+    <label className="flex items-center gap-2">
+      <span className="text-xs text-ink-muted w-16">Fill</span>
+      <input
+        type="text"
+        value={layer.fill}
+        onChange={(e) => updateLayer(layer.id, { fill: e.target.value } as Partial<CanvasLayer>)}
+        className="flex-1 min-w-0 bg-bg-base rounded px-2 py-1 font-mono text-xs"
+      />
+    </label>
+  )
+}
+
+function StrokeFields({ layer }: { layer: RectLayer | EllipseLayer | LineLayer }): JSX.Element {
   const updateLayer = useCanvasStore((s) => s.updateLayer)
   return (
     <>
-      <label className="flex items-center gap-2">
-        <span className="text-xs text-ink-muted w-16">Fill</span>
-        <input
-          type="text"
-          value={layer.fill}
-          onChange={(e) => updateLayer(layer.id, { fill: e.target.value } as Partial<CanvasLayer>)}
-          className="flex-1 min-w-0 bg-bg-base rounded px-2 py-1 font-mono text-xs"
-        />
-      </label>
       <label className="flex items-center gap-2">
         <span className="text-xs text-ink-muted w-16">Stroke</span>
         <input

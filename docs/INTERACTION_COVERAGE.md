@@ -2095,3 +2095,30 @@ state of a failed convert.
 - **Video 4t ExportPanel Presets / OutputPreview platform selects:** gain the Shorts option
   from the same `ALL_PLATFORM_IDS` list (pinned by `presetTablesInSync.test.ts`).
 - **Hook badge (not interactive):** window start is unit-tested in `HookIndicator.test.ts`.
+
+## Dispositions — T-114 (2026-12-22)
+
+All `image.spec.ts` "Image Studio — T-114" unless named. No HL rows.
+
+- **Image · Transformer handles on an imported picture (resize):** "an imported image has handles the moment
+  it lands, keeps them across tools, and resizes" (also: handles survive R then V, accent colour, corner keeps
+  shape). A locked layer gets no handles.
+- **Image · Properties W / H number fields (NEW; text has W only):** the image test types both and reads the
+  stage node; the text W is typed in "layer rows select by keyboard...".
+- **Image · Properties stroke / stroke px on Line and Pencil (NEW for those types):** "layer rows select by
+  keyboard, and line and pencil strokes can be edited".
+- **Image · Layer row name button (NEW):** same test, focus + Enter, `aria-pressed`. Mouse select of the row is
+  the existing layer-panel test.
+- **Image · Blank canvas button (start screen and import strip), dialog preset buttons, Width, Height,
+  See-through checkbox, Create, the size refusal (NEW):** "blank canvas: preset and custom sizes; removing the
+  last layer keeps the tools" (preset, custom, refusal text, Undo, the last layer removed). The same test
+  checks See-through (background node transparent) and Close; Escape and scrim are the shared Modal, covered
+  by the Templates dialog test.
+- **Image · + Add text (ink follows the background):** "new text is readable on a dark template and on a white
+  blank canvas".
+- **Image · studio scroll below lg / short windows:** "a 1024x640 window: nothing paints over the panels and
+  Export can be scrolled to", run at 1024 and at 1008 (below lg).
+- **References · board row name button (NEW):** references.spec.ts "mood boards: create by button and by
+  Enter, select, delete (dismiss then accept)", focus + Enter.
+- **Image · Undo of the first canvas step:** now leaves an empty canvas with its tools, not the start
+  screen (home-chrome.spec.ts global Undo order).

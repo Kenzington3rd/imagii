@@ -251,6 +251,46 @@ handler had set, so a Cancel during the base video's probe was lost (`expected '
   source already has before replacing it, and judge "vertical" on the frame the export starts
   from, not on the file.
 
+
+## 2026-12-22 — T-114: handles that never came, text the colour of the page, and a canvas that painted over its own panels
+
+### Bug (T-114) — images could not be resized
+- **Bug.** An imported picture had no handles, or the previously selected shape kept them. Handles also vanished after pressing R then V. They were Konva's default blue.
+- **Root cause.** The image case handed `ImageNode` a throwaway `{ current }` object, so `nodeRefs` never held an image. The Transformer effect left the old node attached when the new one was missing, did not depend on `tool` (which remounts the Transformer), and ran before `use-image` had decoded the bitmap.
+- **Fix.** Images register through `setNodeRef`; the effect always sets `nodes()` (empty when there is nothing or the layer is locked), depends on `tool` and on an image-ready counter. A resize is stored as width and height. Pictures and text keep their shape on a corner drag. Accent handles from tokens. A picture that would not fit the canvas is shrunk and centred.
+- **Test.** `tests/e2e/image.spec.ts` "an imported image has handles the moment it lands..."; `canvasStore.test.ts` "a picture bigger than the canvas is fitted inside it".
+- **Lesson.** **A node that appears after an async load is not there when the selection effect runs.** The loader has to say when it arrived, and "no node" must detach, not do nothing.
+
+### Bug (T-114) — new text could be invisible or off the canvas
+- **Bug.** "+ Add text" on a dark template drew text in the template's own background colour. On a 72px badge it landed at (120, 120), off the canvas.
+- **Root cause.** A fixed fill (`BG_BASE`) and a fixed spot, both chosen for one white 1200x800 document.
+- **Fix.** `inkForBackground(surfaceColorAt(doc, x, y))` picks the ink; a spot off a small canvas is moved onto it.
+- **Test.** `src/shared/canvas.test.ts`, `canvasStore.test.ts`, E2E "new text is readable...".
+- **Lesson.** **A default that depends on the document has to read the document.**
+
+### Bug (T-114) — removing the last layer took the canvas and tools away
+- **Bug.** Deleting the only layer dropped the user back to the template picker; there was no way to start blank.
+- **Root cause.** "No canvas" was spelled `layers.length === 0`.
+- **Fix.** The store carries `hasDocument`; "Blank canvas" offers streamer sizes and a custom one.
+- **Test.** E2E "blank canvas: preset and custom sizes..."; `canvasStore.test.ts` "a canvas stays open".
+- **Lesson.** **"Empty" and "absent" are different states; give them different values.**
+
+### Bug (T-114) — rows and fields a keyboard or a mouse could not reach
+- **Bug.** Layer and mood-board rows were `li onClick`. Line and pencil had no stroke controls; nothing had W or H. Names truncated to a few letters at 1280.
+- **Root cause.** A click handler on a non-control, and a property panel gated on two layer types.
+- **Fix.** The row name is a `<button aria-pressed>`; stroke fields for lines; W/H fields; a wider side column, two-line names, a short hint tag, wrapping rotation presets.
+- **Test.** E2E "layer rows select by keyboard..." and `references.spec.ts` mood boards.
+- **Lesson.** **If it can be clicked it needs to be a control.**
+
+### Bug (T-114) — a 1024x640 window painted the canvas over Layers and hid Export
+- **Bug.** Below `lg` the canvas covered the panels and Export was off screen with no scroll.
+- **Root cause.** `min-h-[400px]` on the canvas inside an `overflow-hidden` root.
+- **Fix.** No minimum; the root scrolls below `lg` or 720px tall and the canvas takes 60vh there.
+- **Test.** E2E "a 1024x640 window..." and its 1008px twin (below `lg`), which scroll with the mouse wheel: `scrollIntoView` can scroll an `overflow-hidden` box and would pass against the bug.
+- **Lesson.** **A fixed minimum inside a box that cannot scroll is content thrown away.**
+
+---
+
 ## 2026-10-10 — T-96 + T-97 (round 57): a crop that stopped at the export grid, and a grid that judged the file instead of the picture
 
 Both tickets are the stragglers of round 50. T-83 made a manual crop "the frame an export starts from" and

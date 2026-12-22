@@ -261,8 +261,8 @@ function moodBoardTab(window: Page) {
 
 function layerRows(window: Page) {
   // The NAME of each row. (Since T-91 a row can also carry a "won't export"
-  // tag; `span.truncate` is the name alone, as image.spec.ts reads it.)
-  return window.locator('[data-tutorial="image-layers"] li span.truncate')
+  // tag; the row's name button is the name alone, as image.spec.ts reads it.)
+  return window.locator('[data-tutorial="image-layers"] li button[aria-pressed]')
 }
 
 test.describe('imagii References studio', () => {
@@ -423,6 +423,16 @@ test.describe('imagii References studio', () => {
       await expect(alphaRow).toHaveClass(/border-accent/)
       await expect(window.locator('li', { hasText: 'Beta board' })).not.toHaveClass(/border-accent/)
 
+      // ── T-114: and by keyboard ──
+      const beta = window.getByRole('button', { name: 'Beta board', exact: true })
+      await expect(beta).toHaveAttribute('aria-pressed', 'false')
+      await beta.focus()
+      await window.keyboard.press('Enter')
+      await expect(detailTitle).toHaveText('Beta board')
+      await expect(beta).toHaveAttribute('aria-pressed', 'true')
+      await alphaRow.click()
+      await expect(detailTitle).toHaveText('Alpha board')
+
       // ── delete, dismissed ──
       // Handler registered BEFORE the click: an unhandled dialog blocks the
       // renderer, and Playwright's auto-dismiss would give us nothing to
@@ -517,8 +527,8 @@ test.describe('imagii References studio', () => {
       await openReferences(window)
       await moodBoardTab(window).click()
 
-      const undo = window.getByRole('button', { name: 'Undo' })
-      const redo = window.getByRole('button', { name: 'Redo' })
+      const undo = window.getByRole('button', { name: 'Undo', exact: true })
+      const redo = window.getByRole('button', { name: 'Redo', exact: true })
       const detailTitle = window.locator('h3.text-lg')
       const thumb = window.locator('img[alt="Undoable reference"]')
       const decoded = (): Promise<number> =>
@@ -687,14 +697,14 @@ test.describe('imagii References studio', () => {
 
       // ── and it went through the store, so it is undoable like every other
       //    board edit (T-58 / round 38) ──
-      const undo = window.getByRole('button', { name: 'Undo' })
+      const undo = window.getByRole('button', { name: 'Undo', exact: true })
       await expect(undo).toBeEnabled()
       await undo.click()
       await expect(detailTitle).toHaveText('Original name')
       await expect
         .poll(() => readBoardsFromDisk(fx.boardsDir).map((b) => b.name))
         .toEqual(['Original name'])
-      await window.getByRole('button', { name: 'Redo' }).click()
+      await window.getByRole('button', { name: 'Redo', exact: true }).click()
       await expect(detailTitle).toHaveText('Renamed board')
       await expect
         .poll(() => readBoardsFromDisk(fx.boardsDir).map((b) => b.name))
@@ -979,7 +989,7 @@ test.describe('imagii References studio', () => {
       expect(existsSync(thumbPath)).toBe(true)
 
       // ── Undo puts the item back, picture and all ──
-      await window.getByRole('button', { name: 'Undo' }).click()
+      await window.getByRole('button', { name: 'Undo', exact: true }).click()
       await expect(window.locator('li', { hasText: 'Seeded board' })).toContainText('1')
       const restoredThumb = window.locator('img[alt="Seeded reference"]')
       await expect(restoredThumb).toHaveAttribute('src', pathToImagiiFileUrl(thumbPath))

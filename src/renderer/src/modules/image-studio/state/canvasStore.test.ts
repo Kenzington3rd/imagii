@@ -1,6 +1,13 @@
 import { describe, it, expect, beforeEach } from 'vitest'
 import { asHint, type CanvasDocument, type TextLayer } from '@shared/canvas'
-import { applyLayerPatch, makeReferenceLayer, makeTextLayer, useCanvasStore } from './canvasStore'
+import {
+  applyLayerPatch,
+  makeImageLayer,
+  makeReferenceLayer,
+  makeTextLayer,
+  useCanvasStore
+} from './canvasStore'
+import { BG_BASE, INK_BASE } from '../../../styles/tokens'
 
 /**
  * T-91 — a hint layer is guidance that never exports, and the one thing that
@@ -82,5 +89,47 @@ describe('through the store', () => {
     const t = hintText()
     const round = JSON.parse(JSON.stringify(t)) as TextLayer
     expect(round.hint).toBe(true)
+  })
+})
+
+describe('T-114: what lands on the canvas can be seen and grabbed', () => {
+  const doc = (width: number, height: number, background: string): CanvasDocument => ({
+    width,
+    height,
+    background,
+    layers: []
+  })
+  beforeEach(() => useCanvasStore.getState().resetDocument())
+
+  it('new text on a dark document is light, and on a light one dark', () => {
+    useCanvasStore.getState().resetDocument(doc(1280, 720, BG_BASE))
+    expect(makeTextLayer(120, 120).fill).toBe(INK_BASE)
+    useCanvasStore.getState().resetDocument(doc(1280, 720, '#ffffff'))
+    expect(makeTextLayer(120, 120).fill).toBe(BG_BASE)
+  })
+
+  it('new text on a canvas smaller than its usual spot lands inside it', () => {
+    useCanvasStore.getState().resetDocument(doc(72, 72, 'transparent'))
+    const t = makeTextLayer(120, 120)
+    expect(t.x).toBeLessThan(72)
+    expect(t.y).toBeLessThan(72)
+  })
+
+  it('a picture bigger than the canvas is fitted inside it, shape kept', () => {
+    useCanvasStore.getState().resetDocument(doc(112, 112, 'transparent'))
+    const i = makeImageLayer('data:,', 800, 400)
+    expect(i.x).toBeGreaterThanOrEqual(0)
+    expect(i.y).toBeGreaterThanOrEqual(0)
+    expect(i.x + i.width).toBeLessThanOrEqual(112)
+    expect(i.y + i.height).toBeLessThanOrEqual(112)
+    expect(i.width / i.height).toBeCloseTo(2, 5)
+  })
+
+  it('a canvas stays open once there is one, even with nothing on it', () => {
+    const s = useCanvasStore.getState()
+    expect(useCanvasStore.getState().hasDocument).toBe(false)
+    s.addLayer(makeTextLayer(1, 1))
+    s.removeLayer(useCanvasStore.getState().doc.layers[0]!.id)
+    expect(useCanvasStore.getState().hasDocument).toBe(true)
   })
 })
