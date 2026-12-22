@@ -2181,3 +2181,20 @@ E2E names are "T-113: ..." in `video-core.spec.ts` unless stated.
 - **Ctrl +, Ctrl -, Ctrl 0 (packaged app only, replacing the menu):** `shellGuards.test.ts`
   (`zoomLevelForKey`). The packaged wiring is HL (E2E runs unpackaged); driven once by hand against an
   `electron-builder --dir` build with native input events.
+
+## Dispositions — T-118 (captions sized in pixels, and on exports)
+
+- **Video - Export - "Burn captions into exports" checkbox (NEW, shown only when the video has a
+  transcript):** video-pipelines.spec.ts '"Burn captions into exports" puts the transcript...' opens a
+  project with an SRT, exports one TikTok file unchecked and one checked, and reads changed pixels in the
+  lower fifth; then deletes the SRT and asserts the plain-words toast. Absence without a transcript is
+  asserted in the not-ready captions test.
+- **Video - Clip Kit button (title says ", with captions" when the box is on):** title asserted in the same
+  spec; the jobs carrying the transcript are pinned by clipKit.test.ts. The kit's captioned files are not
+  rendered in E2E; the same runner is driven by Layer 5 "captions on exports".
+- **Video 4o Captions - Size slider (range 24-160 px, readout "N px tall on the exported video") and the four
+  style presets (values changed):** same spec as before, new values.
+- **Video 4o Captions - explanatory line (copy changed):** says which button captions the original and which
+  box captions the exports; truthInCopy.test.ts and the not-ready E2E.
+- **Toast "No captions fall inside the clip's time range...":** `captionsSkippedMessage` unit test and the
+  `captionsSkipped` flag in Layer 5; the toast itself is not driven.

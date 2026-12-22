@@ -5,7 +5,13 @@ import type { VideoProbe } from '@shared/api'
 import type { ChatSpike } from '@shared/chatLog'
 import { DEFAULT_COLOR_GRADE, nextClipName } from '@shared/clip'
 import type { Clip, ColorGrade, CropRect, PlatformId, TextOverlay } from '@shared/clip'
-import type { CaptionSegment, CaptionsProgress, ModelInstallProgress } from '@shared/captions'
+import { DEFAULT_CAPTION_STYLE } from '@shared/captions'
+import type {
+  CaptionSegment,
+  CaptionStyle,
+  CaptionsProgress,
+  ModelInstallProgress
+} from '@shared/captions'
 import type { AudioCandidate } from '@shared/highlights'
 
 export interface VideoSource {
@@ -52,6 +58,12 @@ interface VideoStudioState {
    *  current source. Persisted across sessions via the project schema
    *  (videoStudio.srtPath). null when no transcription has been done. */
   srtPath: string | null
+  /** T-118 — the Captions panel's style choice and the Export panel's "Burn
+   *  captions into exports" tick. Here because Export and Clip Kit use them. */
+  captionStyle: CaptionStyle
+  burnCaptionsOnExport: boolean
+  setCaptionStyle: (patch: Partial<CaptionStyle>) => void
+  setBurnCaptionsOnExport: (on: boolean) => void
   /** Undo history for clip edits (UX round 18). Same shape and cap as
    *  audioStore/canvasStore so useGlobalUndo can treat all three studios
    *  uniformly. Source load/clear resets it rather than snapshotting. */
@@ -270,6 +282,10 @@ export const useVideoStore = create<VideoStudioState>((set, get) => {
     clips: [],
     selectedClipId: null,
     srtPath: null,
+    captionStyle: DEFAULT_CAPTION_STYLE,
+    burnCaptionsOnExport: false,
+    setCaptionStyle: (patch) => set({ captionStyle: { ...get().captionStyle, ...patch } }),
+    setBurnCaptionsOnExport: (on) => set({ burnCaptionsOnExport: on }),
     history: EMPTY_HISTORY,
     historyKey: null,
 

@@ -12,13 +12,14 @@ import {
   runTranscribe
 } from '../sidecars/whisperManager'
 import { captionsOutputDir } from '../sidecars/paths'
-import type { TranscribeRequest, BurnInRequest } from '../../shared/captions'
+import { isValidCaptionStyle, type TranscribeRequest, type BurnInRequest } from '../../shared/captions'
 import {
   assertNonEmptyString,
   assertOptionalTimeRange,
   assertPlainObject
 } from '../../shared/validators'
 import { assertSafeAbsolutePath } from '../../shared/pathSafety'
+import { assert } from '../../shared/assert'
 
 export function registerCaptionsIpc(): void {
   ipcMain.handle('captions:status', () => getCaptionsStatus())
@@ -43,6 +44,11 @@ export function registerCaptionsIpc(): void {
     // (inverted, NaN, a lone startSec) silently became a burn over the whole
     // video; now it is refused before any file is read or ffmpeg spawned.
     assertOptionalTimeRange(req.startSec, req.endSec, 'captions:burnIn req')
+    // T-118: the style is written into the filter graph.
+    assert(
+      req.style === undefined || isValidCaptionStyle(req.style),
+      'captions:burnIn req.style malformed'
+    )
     return runBurnIn(req, (p) => e.sender.send('captions:progress', p))
   })
 

@@ -40,6 +40,30 @@ A guard must not read the user's environment to decide whether to guard. A
 colour scanner needs its own positive cases: `\brgba(` misses the Tailwind
 `shadow-[0_0_4px_rgba(…)]` form, because `_` is a word character.
 
+## 2026-12-22 — T-118: caption sizes were ten times what they read, and no export carried captions
+
+### Bug (T-118) — giant captions, sentence-long cues, and no captioned vertical clip
+
+- **Bug.** "TikTok bold" drew ~210 px text on 1080p and ~373 px on a 1080x1920 video, and the bottom margin
+  put it under TikTok's buttons. A cue could be a whole sentence. Captions burned only into the original
+  file; burning first and cropping afterwards cut the text off, so there was no way to make a captioned
+  vertical clip.
+- **Root cause.** libass reads an SRT against a 288-line script, and `force_style` numbers were passed
+  through as if they were pixels (T-89 only relabelled them). The export graph had no subtitle stage.
+- **Fix.** The stored size is pixels on the output (24-160) and `buildForceStyle` converts it, with the
+  margin and outline, for the frame being written. Whisper's SRT is re-cut to at most six words a cue.
+  "Burn captions into exports" adds `subtitles=` after crop, scale and watermark, on the clip's own clock at
+  its speed; Clip Kit follows the same box.
+- **Test.** Layer 5 "captions on exports (real ffmpeg, T-118)": bottom changes and top does not, text height
+  in pixels on 1080x1920, cue timing at 2x, no cue in range, missing file. Against the old code the burn-in
+  text measured 697 rows tall and the export was identical to the control (PSNR 99).
+  `src/shared/captions.test.ts`, `videoBatchCancel.test.ts`, `video-pipelines.spec.ts`.
+- **Lesson.** **A unit a library does not use is a conversion somebody has to write.** Relabelling a number
+  explains the mistake to the user without fixing it. And a filter added to a graph that already moves the
+  clock (`-ss`, `setpts`) must have its times converted: that is T-74 and T-81 again.
+
+---
+
 ## 2026-12-22 — T-113: "+ Add text" made an export that could not run
 
 ### Bug (T-113) — default text was refused, controls did nothing, and keys and clips ignored the user

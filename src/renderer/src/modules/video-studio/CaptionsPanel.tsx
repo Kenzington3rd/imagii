@@ -4,11 +4,11 @@ import { nanoid } from 'nanoid'
 import path from 'path-browserify'
 import type {
   CaptionsInstallStatus,
-  CaptionStyle,
   CaptionPosition
 } from '@shared/captions'
 import {
-  DEFAULT_CAPTION_STYLE,
+  CAPTION_PX_MAX,
+  CAPTION_PX_MIN,
   CAPTION_STYLE_PRESETS,
   burnInDoneMessage,
   captionPhaseLabel,
@@ -42,7 +42,9 @@ export function CaptionsPanel(): JSX.Element | null {
   const { running, progress, segments } = job
   const patch = useVideoJobs((s) => s.patch)
   const [showSetup, setShowSetup] = useState(false)
-  const [style, setStyle] = useState<CaptionStyle>(DEFAULT_CAPTION_STYLE)
+  // T-118: in the store, so Export and Clip Kit burn what is chosen here.
+  const style = useVideoStore((s) => s.captionStyle)
+  const updateStyle = useVideoStore((s) => s.setCaptionStyle)
   const [trimToClip, setTrimToClip] = useState(false)
   // Phase 4E: Whisper model auto-install state
   const { running: installing, progress: installProgress } = useVideoJobs((s) => s.model)
@@ -154,7 +156,7 @@ export function CaptionsPanel(): JSX.Element | null {
         videoPath: source.filePath,
         srtPath,
         outputPath,
-        // Legacy field — main process picks pixel size from style.fontSize
+        // Legacy field — main process takes the pixel size from style.fontSize
         // when it's set, falling back to fontSizePct * 10 otherwise.
         fontSizePct: style.fontSize / 10,
         style,
@@ -180,10 +182,6 @@ export function CaptionsPanel(): JSX.Element | null {
     } finally {
       patch('captions', { running: false, jobId: null })
     }
-  }
-
-  function updateStyle(patch: Partial<CaptionStyle>): void {
-    setStyle((prev) => ({ ...prev, ...patch }))
   }
 
   async function installModel(): Promise<void> {
@@ -437,7 +435,7 @@ export function CaptionsPanel(): JSX.Element | null {
               <button
                 key={preset.id}
                 title={preset.hint}
-                onClick={() => setStyle(preset.style)}
+                onClick={() => updateStyle(preset.style)}
                 className="px-2 py-0.5 rounded border border-ink-dim/30 hover:border-accent hover:bg-bg-hover text-xs transition-colors"
               >
                 {preset.label}
@@ -445,24 +443,21 @@ export function CaptionsPanel(): JSX.Element | null {
             ))}
           </div>
           <div className="grid grid-cols-2 gap-2">
-            {/* T-89: this was "Font px", and it is not pixels — libass scales
-                the number against a 288-line script, so the default 32 paints
-                ~120 px tall on 1080p. The stored value is unchanged; the label
-                says what it is and the line under it says what it comes to. */}
+            {/* T-118: the number is pixels of text height on the exported file. */}
             <div className="col-span-2 flex flex-col gap-0.5">
               <label className="flex items-center gap-1.5">
                 <span className="text-ink-muted w-14">Size</span>
                 <input
                   type="range"
-                  min={16}
-                  max={96}
+                  min={CAPTION_PX_MIN}
+                  max={CAPTION_PX_MAX}
                   step={1}
                   value={style.fontSize}
                   onChange={(e) => updateStyle({ fontSize: Number(e.target.value) })}
                   className="flex-1"
                   // M11 fix (round 15)
                   aria-label="Caption size"
-                  aria-valuetext={`${style.fontSize}, ${captionSizeReadout(style.fontSize)}`}
+                  aria-valuetext={captionSizeReadout(style.fontSize)}
                 />
                 <span className="font-mono w-8">{style.fontSize}</span>
               </label>
@@ -535,13 +530,11 @@ export function CaptionsPanel(): JSX.Element | null {
           Transcribe the source video, then save the text as .srt or burn it into a new MP4.
         </p>
       ) : null}
-      {/* T-89: two things the panel never said. The language is fixed (the
-          model is English-only), and a burn-in reads the ORIGINAL file — the
-          platform exports (Export, Clip Kit) are made separately and carry no
-          captions. */}
+      {/* T-89 / T-118: the language is fixed (the model is English-only), and
+          there are two places captions can go. */}
       <p className="text-xs text-ink-dim">
-        Captions are English only. Captions burn into the original video, not the platform
-        exports.
+        Captions are English only. Burn into video captions a copy of the original. For your
+        platform files, check Burn captions into exports in the Export panel.
       </p>
     </div>
   )

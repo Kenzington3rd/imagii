@@ -1,3 +1,4 @@
+import type { CaptionStyle } from './captions'
 import type { CustomPreset } from './customPresets'
 
 /** The six built-in platforms, as data. `ALL_PLATFORM_IDS` (renderer) and
@@ -95,6 +96,8 @@ export interface ExportJobSpec {
   /** T-119 — keep the clip's own vertical shape instead of the preset's, so a
    *  tall picture is never cut down to 16:9. */
   keepShape?: boolean
+  /** T-118 — burn this transcript into the exported file, after crop and scale. */
+  captions?: { srtPath: string; style: CaptionStyle }
 }
 
 export interface ExportProgress {
@@ -108,6 +111,8 @@ export interface ExportResult {
   jobId: string
   outputPath: string
   durationMs: number
+  /** Captions were asked for, but none fall in the clip's range (T-118). */
+  captionsSkipped?: boolean
 }
 
 /**

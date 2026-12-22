@@ -24,8 +24,7 @@ import type {
   ModelInstallProgress,
   TranscribeRequest,
   TranscribeResult,
-  BurnInRequest,
-  CaptionStyle
+  BurnInRequest
 } from '../../shared/captions'
 import {
   DEFAULT_CAPTION_STYLE,
@@ -34,14 +33,15 @@ import {
   WHISPER_MODEL_MIN_BYTES,
   WHISPER_MODEL_SHA256,
   WHISPER_MODEL_URL,
+  buildForceStyle,
   escapeSubtitlesPath,
+  rechunkSrt,
   shiftedSrtPath,
   shiftSrtToRange,
   tsToSeconds
 } from '../../shared/captions'
 import { createHash, randomUUID } from 'node:crypto'
 import { createReadStream } from 'node:fs'
-import { assert } from '../../shared/assert'
 import { CANCELLED_MESSAGE, CancelledError } from '../../shared/cancel'
 
 export type CaptionsProgressListener = (p: CaptionsProgress) => void
@@ -249,7 +249,9 @@ async function runTranscribeBody(
     if (!existsSync(srtPath)) {
       throw new Error(`Whisper did not produce ${srtPath}`)
     }
-    const srtContent = await readFile(srtPath, 'utf8')
+    // T-118: short cues, written back so Save .srt and every burn use them.
+    const srtContent = rechunkSrt(await readFile(srtPath, 'utf8'))
+    await writeFile(srtPath, srtContent, 'utf8')
     const segments = parseSrt(srtContent)
 
     onProgress({ jobId: req.jobId, phase: 'done', percent: 100 })
@@ -267,75 +269,24 @@ async function runTranscribeBody(
 }
 
 /**
- * Hex `#RRGGBB` → ASS `&HbbggrrAA&` (alpha bytes prepended; bytes are
- * little-endian BGR plus a 2-byte alpha at the front for 0=opaque).
- * libass uses 0=opaque so we always emit "00" in the alpha slot.
+ * How long the burn's output will be and how big its frame is. A source that
+ * cannot be read gives no length (ffmpeg then reports the real problem, and
+ * the bar stays indeterminate) and a 1080p frame for the style.
  */
-function hexToAssColor(hex: string): string {
-  // assert keeps the helper's preconditions auditable per Power-of-Ten rule 5
-  assert(/^#?[0-9a-fA-F]{6}$/.test(hex), `caption color must be #RRGGBB hex, got ${hex}`)
-  const clean = hex.startsWith('#') ? hex.slice(1) : hex
-  const r = clean.slice(0, 2)
-  const g = clean.slice(2, 4)
-  const b = clean.slice(4, 6)
-  return `&H00${b}${g}${r}&`.toLowerCase().replace('&h', '&H')
-}
-
-function alignmentForPosition(position: CaptionStyle['position']): number {
-  // libass INTERNAL alignment, not the numpad values an .ass style block
-  // takes: force_style writes this number straight through, skipping the
-  // numpad conversion the v4+ style parser applies. The representation is
-  // HALIGN_LEFT/CENTRE/RIGHT = 1/2/3 OR-ed with VALIGN_SUB/TOP/CENTER =
-  // 0/4/8, so centred is 2 | 0 = 2 (bottom), 2 | 4 = 6 (top), 2 | 8 = 10
-  // (middle). Round 21 shipped the numpad values (8/5/2) here, which made
-  // top render left+middle and middle render left+top. T-11.
-  switch (position) {
-    case 'top':
-      return 6
-    case 'middle':
-      return 10
-    case 'bottom':
-      return 2
-  }
-}
-
-function buildForceStyle(style: CaptionStyle, legacyFontSizePct: number): string {
-  // The legacy fontSizePct path scaled by 10 to get a pixel size; preserve
-  // that semantics when a fresh style isn't provided so old callers still work.
-  const fontSize =
-    style.fontSize > 0
-      ? Math.max(16, Math.min(96, Math.round(style.fontSize)))
-      : Math.max(16, Math.round(legacyFontSizePct * 10))
-  const primary = hexToAssColor(style.primaryColor)
-  const outline = hexToAssColor(style.outlineColor)
-  const alignment = alignmentForPosition(style.position)
-  const marginV = style.position === 'middle' ? 0 : 40
-  return [
-    `FontName=Arial`,
-    `FontSize=${fontSize}`,
-    `PrimaryColour=${primary}`,
-    `OutlineColour=${outline}`,
-    `Outline=2`,
-    `Shadow=0`,
-    `Alignment=${alignment}`,
-    `MarginV=${marginV}`
-  ].join(',')
-}
-
-/**
- * How long the burn's output will be, or null when the source cannot be read
- * (ffmpeg then reports the real problem, and the bar stays indeterminate).
- */
-async function burnSeconds(
+async function burnSource(
   videoPath: string,
   range: { startSec: number; endSec: number } | null
-): Promise<number | null> {
+): Promise<{ seconds: number | null; width: number; height: number }> {
   try {
-    const { duration } = await probeVideo(videoPath)
+    const { duration, width, height } = await probeVideo(videoPath)
     const seconds = range ? Math.min(range.endSec, duration) - range.startSec : duration
-    return seconds > 0 ? seconds : null
+    return {
+      seconds: seconds > 0 ? seconds : null,
+      width: width || 1920,
+      height: height || 1080
+    }
   } catch {
-    return null
+    return { seconds: null, width: 1920, height: 1080 }
   }
 }
 
@@ -358,7 +309,6 @@ async function burnIn(
   onProgress: CaptionsProgressListener
 ): Promise<{ outputPath: string; captioned: boolean }> {
   const style = req.style ?? DEFAULT_CAPTION_STYLE
-  const forceStyle = buildForceStyle(style, req.fontSizePct)
 
   // Phase 3.1: when the renderer asks to burn over a trimmed range, use
   // -ss/-to on the input so the output covers only that span. Same trick
@@ -370,7 +320,13 @@ async function burnIn(
       : null
 
   // T-107: progress is output time over output length, or no number at all.
-  const totalSec = await burnSeconds(req.videoPath, range)
+  const source = await burnSource(req.videoPath, range)
+  const totalSec = source.seconds
+  // The legacy fontSizePct * 10 stands in when a caller sends no usable size.
+  const forceStyle = buildForceStyle(
+    style.fontSize > 0 ? style : { ...style, fontSize: req.fontSizePct * 10 },
+    source
+  )
   const burningIn = (outSec: number): CaptionsProgress => ({
     jobId: req.jobId,
     phase: 'burning-in',
@@ -826,7 +782,3 @@ async function verifyAndFinalize(
   })
   return { ok: true, path: finalPath }
 }
-
-// Test-only export of internal helpers; prefer this over a separate file
-// since the helpers are tightly tied to the burn-in implementation.
-export const __testing__ = { hexToAssColor, alignmentForPosition, buildForceStyle }

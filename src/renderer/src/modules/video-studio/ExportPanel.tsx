@@ -9,6 +9,7 @@ import type {
 import type { CustomPreset } from '@shared/customPresets'
 import { expandFilenameTemplate } from '@shared/filename'
 import { countOf } from '@shared/plural'
+import { captionsSkippedMessage } from '@shared/captions'
 import { computeCropBox, cropFrameSize, findClippedSafeZones } from '@shared/safeZone'
 import { assertDefined } from '@shared/assert'
 import { WATERMARK_POSITIONS, buildWatermark, isWatermarkPosition } from '@shared/watermark'
@@ -130,6 +131,10 @@ export function ExportPanel(): JSX.Element | null {
   const togglePreset = useVideoStore((s) => s.togglePreset)
   const toggleCustomPreset = useVideoStore((s) => s.toggleCustomPreset)
   const pruneCustomPresets = useVideoStore((s) => s.pruneCustomPresets)
+  const srtPath = useVideoStore((s) => s.srtPath)
+  const captionStyle = useVideoStore((s) => s.captionStyle)
+  const burnCaptions = useVideoStore((s) => s.burnCaptionsOnExport)
+  const setBurnCaptions = useVideoStore((s) => s.setBurnCaptionsOnExport)
 
   const [customPresets, setCustomPresets] = useState<CustomPreset[]>([])
   const [pickedDir, setOutDir] = useState<string | null>(null)
@@ -270,7 +275,8 @@ export function ExportPanel(): JSX.Element | null {
           preset: target.info.id,
           customPreset: target.custom,
           watermark,
-          outputFilename: filename
+          outputFilename: filename,
+          ...(burnCaptions && srtPath && { captions: { srtPath, style: captionStyle } })
         })
         statuses.push({
           jobId,
@@ -290,8 +296,15 @@ export function ExportPanel(): JSX.Element | null {
     ensureVideoJobListeners()
     patch('export', { running: true, batchId: newBatchId, outDir, rows: statuses })
     try {
-      await window.api.video.exportBatch(queue, newBatchId)
+      const results = await window.api.video.exportBatch(queue, newBatchId)
       toast.success(`Exported ${countOf(queue.length, 'file')}`)
+      const skipped = results.filter((r) => r.captionsSkipped).length
+      if (skipped > 0) {
+        toast(captionsSkippedMessage(skipped), {
+          icon: <Icon name="warning" size={18} />,
+          duration: 6000
+        })
+      }
       // INIT-E (round 15): persist the choice on success so the next batch
       // defaults to the same folder.
       void window.api.settings.set('export.lastOutputDir', outDir)
@@ -420,6 +433,18 @@ export function ExportPanel(): JSX.Element | null {
       >
         Export
       </PanelHeader>
+
+      {srtPath ? (
+        <label className="flex items-center gap-2 text-xs self-end">
+          <input
+            type="checkbox"
+            checked={burnCaptions}
+            onChange={(e) => setBurnCaptions(e.target.checked)}
+          />
+          <span>Burn captions into exports</span>
+          <span className="text-ink-dim">Clip Kit too</span>
+        </label>
+      ) : null}
 
       <div className="flex items-center gap-2 text-xs">
         <span className="text-ink-muted">Watermark:</span>

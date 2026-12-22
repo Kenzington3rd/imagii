@@ -33,11 +33,8 @@ export type CaptionPosition = 'top' | 'middle' | 'bottom'
 
 export interface CaptionStyle {
   /**
-   * The size handed to libass `force_style` FontSize, 16-96. NOT pixels:
-   * libass measures it against a 288-line script, so the picture scales it —
-   * `effectiveCaptionPx` is what it comes to on a given frame (the default 32
-   * is ~120 px on 1080p). Stored as-is; only its label and the readout beside
-   * it changed in T-89.
+   * Text height in PIXELS on the exported frame, 24-160 (T-118). libass does
+   * not take pixels — `buildForceStyle` converts for the output's height.
    */
   fontSize: number
   /** Vertical placement: top/middle/bottom of the frame. */
@@ -48,8 +45,11 @@ export interface CaptionStyle {
   outlineColor: string
 }
 
+export const CAPTION_PX_MIN = 24
+export const CAPTION_PX_MAX = 160
+
 export const DEFAULT_CAPTION_STYLE: CaptionStyle = {
-  fontSize: 32,
+  fontSize: 64,
   position: 'bottom',
   primaryColor: '#ffffff',
   outlineColor: '#000000'
@@ -79,7 +79,7 @@ export const CAPTION_STYLE_PRESETS: readonly CaptionStylePreset[] = [
     // and default position to match.
     hint: 'Big white text, thick black outline, lower third — current TikTok convention.',
     style: {
-      fontSize: 56,
+      fontSize: 88,
       position: 'bottom',
       primaryColor: '#ffffff',
       outlineColor: '#000000'
@@ -90,7 +90,7 @@ export const CAPTION_STYLE_PRESETS: readonly CaptionStylePreset[] = [
     label: 'Reels minimal',
     hint: 'Smaller, lower-third, muted — fits Reels/IG aesthetics that punish loud captions.',
     style: {
-      fontSize: 28,
+      fontSize: 56,
       position: 'bottom',
       primaryColor: '#f5f5f5',
       outlineColor: '#222222'
@@ -101,7 +101,7 @@ export const CAPTION_STYLE_PRESETS: readonly CaptionStylePreset[] = [
     label: 'Subtle subtitle',
     hint: 'Classic small bottom subtitle. Use for podcasts/long-form where captions should never dominate.',
     style: {
-      fontSize: 24,
+      fontSize: 44,
       position: 'bottom',
       primaryColor: '#ffffff',
       outlineColor: '#000000'
@@ -112,7 +112,7 @@ export const CAPTION_STYLE_PRESETS: readonly CaptionStylePreset[] = [
     label: 'Big-outline accessibility',
     hint: 'High-contrast yellow with thick black outline — maximum readability for low-vision viewers.',
     style: {
-      fontSize: 48,
+      fontSize: 104,
       position: 'bottom',
       primaryColor: '#ffff00',
       outlineColor: '#000000'
@@ -169,27 +169,98 @@ export function captionPhaseLabel(phase: CaptionsProgress['phase']): string {
  */
 export const ASS_PLAY_RES_Y = 288
 
-/** The frame height the Size readout speaks in. */
-export const CAPTION_REFERENCE_HEIGHT = 1080
-
-/**
- * What a caption `fontSize` comes to in real pixels on a frame
- * `frameHeight` px tall: `fontSize * frameHeight / 288`. The default 32 is
- * ~120 px on 1080p and the slider's maximum, 96, is 360 px — a label that said
- * "px" was off by a factor of 3.75 at every setting.
- */
-export function effectiveCaptionPx(
-  fontSize: number,
-  frameHeight: number = CAPTION_REFERENCE_HEIGHT
-): number {
-  assert(Number.isFinite(fontSize) && fontSize > 0, 'fontSize must be a positive number')
-  assert(Number.isFinite(frameHeight) && frameHeight > 0, 'frameHeight must be a positive number')
-  return Math.round((fontSize * frameHeight) / ASS_PLAY_RES_Y)
-}
-
 /** The readout beside the Size slider. */
 export function captionSizeReadout(fontSize: number): string {
-  return `about ${effectiveCaptionPx(fontSize)} px tall on ${CAPTION_REFERENCE_HEIGHT}p`
+  return `${fontSize} px tall on the exported video`
+}
+
+/**
+ * Hex `#RRGGBB` → ASS `&H00BBGGRR&`. libass uses 0 = opaque, so the alpha
+ * slot is always "00".
+ */
+export function hexToAssColor(hex: string): string {
+  assert(/^#?[0-9a-fA-F]{6}$/.test(hex), `caption color must be #RRGGBB hex, got ${hex}`)
+  const clean = hex.startsWith('#') ? hex.slice(1) : hex
+  const r = clean.slice(0, 2)
+  const g = clean.slice(2, 4)
+  const b = clean.slice(4, 6)
+  return `&H00${b}${g}${r}&`.toLowerCase().replace('&h', '&H')
+}
+
+export function alignmentForPosition(position: CaptionPosition): number {
+  // libass INTERNAL alignment, not the numpad values an .ass style block
+  // takes: force_style writes this number straight through, skipping the
+  // numpad conversion the v4+ style parser applies. The representation is
+  // HALIGN_LEFT/CENTRE/RIGHT = 1/2/3 OR-ed with VALIGN_SUB/TOP/CENTER =
+  // 0/4/8, so centred is 2 | 0 = 2 (bottom), 2 | 4 = 6 (top), 2 | 8 = 10
+  // (middle). Round 21 shipped the numpad values (8/5/2) here, which made
+  // top render left+middle and middle render left+top. T-11.
+  switch (position) {
+    case 'top':
+      return 6
+    case 'middle':
+      return 10
+    case 'bottom':
+      return 2
+  }
+}
+
+/** Is this a caption style we may put into a filter graph? (IPC boundary.) */
+export function isValidCaptionStyle(v: unknown): v is CaptionStyle {
+  if (typeof v !== 'object' || v === null) return false
+  const s = v as Record<string, unknown>
+  const hex = /^#?[0-9a-fA-F]{6}$/
+  return (
+    typeof s.fontSize === 'number' &&
+    Number.isFinite(s.fontSize) &&
+    (s.position === 'top' || s.position === 'middle' || s.position === 'bottom') &&
+    typeof s.primaryColor === 'string' &&
+    hex.test(s.primaryColor) &&
+    typeof s.outlineColor === 'string' &&
+    hex.test(s.outlineColor)
+  )
+}
+
+/**
+ * The libass `force_style` for a frame of `output` size (T-118). An SRT has no
+ * script size, so libass reads every length against a 288-line frame and
+ * stretches it to the picture: each pixel figure is converted with
+ * `px * 288 / output.height`. The edge margin is 10% of the height on a
+ * portrait frame (phone apps draw their buttons down there) and 5% otherwise;
+ * the outline follows the text size.
+ */
+export function buildForceStyle(
+  style: CaptionStyle,
+  output: { width: number; height: number }
+): string {
+  assert(output.width > 0 && output.height > 0, 'output size must be positive')
+  const px = Math.max(CAPTION_PX_MIN, Math.min(CAPTION_PX_MAX, style.fontSize))
+  const toScript = (pixels: number): number => (pixels * ASS_PLAY_RES_Y) / output.height
+  const marginPx =
+    style.position === 'middle'
+      ? 0
+      : output.height * (output.height > output.width ? 0.1 : 0.05)
+  return [
+    `FontName=Arial`,
+    `FontSize=${Math.round(toScript(px))}`,
+    `PrimaryColour=${hexToAssColor(style.primaryColor)}`,
+    `OutlineColour=${hexToAssColor(style.outlineColor)}`,
+    `Outline=${Number(toScript(px * 0.07).toFixed(2))}`,
+    `Shadow=0`,
+    `Alignment=${alignmentForPosition(style.position)}`,
+    `MarginV=${Math.round(toScript(marginPx))}`
+  ].join(',')
+}
+
+/** A batch failed because the transcript file is gone (export time). */
+export const CAPTIONS_MISSING_MESSAGE =
+  'The captions file has been moved or deleted. Transcribe again, then export again.'
+
+/** Captions were asked for, but nobody speaks in `count` of the files' ranges. */
+export function captionsSkippedMessage(count: number): string {
+  return `No captions fall inside the clip's time range, so ${countOf(count, 'file')} ${
+    count === 1 ? 'was' : 'were'
+  } saved without captions.`
 }
 
 /** The toast after a transcription: lines of caption, counted properly. */
@@ -333,12 +404,21 @@ const SRT_TIME_LINE = /^\s*(\d+:\d+:\d+[.,]\d+)\s*-->\s*(\d+:\d+:\d+[.,]\d+)/
  * Arithmetic is in whole milliseconds, the SRT's own resolution, so a shift
  * never accumulates float error.
  *
+ * `speed` is the export's playback speed: `setpts` runs ahead of the subtitle
+ * stage there, so cue times are divided by it.
+ *
  * simplification: only the timestamps and the text survive. Cue settings
  * after the end time (X1:/Y1: coordinates) are not carried — libass's SRT
  * reader ignores them anyway. Upgrade path if that ever changes: capture the
  * tail of the time line in SRT_TIME_LINE and re-append it.
  */
-export function shiftSrtToRange(srt: string, startSec: number, endSec: number): string {
+export function shiftSrtToRange(
+  srt: string,
+  startSec: number,
+  endSec: number,
+  speed = 1
+): string {
+  assert(Number.isFinite(speed) && speed > 0, 'speed must be finite > 0')
   assert(Number.isFinite(startSec) && startSec >= 0, 'startSec must be finite >= 0')
   assert(Number.isFinite(endSec) && endSec > startSec, 'endSec must be finite > startSec')
   const startMs = Math.round(startSec * 1000)
@@ -354,7 +434,50 @@ export function shiftSrtToRange(srt: string, startSec: number, endSec: number): 
     const from = Math.max(Math.round(tsToSeconds(times[1]) * 1000), startMs) - startMs
     const to = Math.min(Math.round(tsToSeconds(times[2]) * 1000), endMs) - startMs
     if (to <= from) continue
-    cues.push(`${cues.length + 1}\n${msToSrtTimestamp(from)} --> ${msToSrtTimestamp(to)}\n${text.join('\n')}\n`)
+    const at0 = msToSrtTimestamp(Math.round(from / speed))
+    const at1 = msToSrtTimestamp(Math.round(to / speed))
+    cues.push(`${cues.length + 1}\n${at0} --> ${at1}\n${text.join('\n')}\n`)
   }
   return cues.join('\n')
+}
+
+/**
+ * T-118: short cues. A Whisper segment can be a whole sentence, which fills a
+ * phone screen. Any cue over `maxWords` words is split into consecutive cues
+ * whose spans tile the original; a cue over `maxLines` lines is rejoined.
+ * The file keeps its own line endings; cues are renumbered.
+ *
+ * simplification: linear split by word count; whisper word timestamps would be exact.
+ */
+export function rechunkSrt(srt: string, opts = { maxWords: 6, maxLines: 2 }): string {
+  assert(opts.maxWords >= 1 && opts.maxLines >= 1, 'rechunk limits must be >= 1')
+  const eol = srt.includes('\r\n') ? '\r\n' : '\n'
+  const cues: string[] = []
+  const push = (fromMs: number, toMs: number, lines: string[]): void => {
+    const times = `${msToSrtTimestamp(fromMs)} --> ${msToSrtTimestamp(toMs)}`
+    cues.push([cues.length + 1, times, ...lines].join(eol) + eol)
+  }
+  for (const block of srt.replace(/^\uFEFF/, '').split(/\r?\n[ \t]*\r?\n/)) {
+    const lines = block.split(/\r?\n/)
+    const at = lines.findIndex((l) => l.includes('-->'))
+    const times = at === -1 ? null : SRT_TIME_LINE.exec(lines[at] ?? '')
+    if (!times?.[1] || !times[2]) continue
+    const text = lines.slice(at + 1).filter((l) => l.trim() !== '')
+    const words = text.join(' ').split(/\s+/).filter(Boolean)
+    if (words.length === 0) continue
+    const from = Math.round(tsToSeconds(times[1]) * 1000)
+    const to = Math.round(tsToSeconds(times[2]) * 1000)
+    const parts = Math.ceil(words.length / opts.maxWords)
+    if (parts === 1) {
+      push(from, to, text.length <= opts.maxLines ? text : [words.join(' ')])
+      continue
+    }
+    const edge = (i: number): number => Math.round((i * words.length) / parts)
+    const timeAt = (word: number): number =>
+      from + Math.round(((to - from) * word) / words.length)
+    for (let i = 0; i < parts; i++) {
+      push(timeAt(edge(i)), timeAt(edge(i + 1)), [words.slice(edge(i), edge(i + 1)).join(' ')])
+    }
+  }
+  return cues.join(eol)
 }

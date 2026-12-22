@@ -503,3 +503,29 @@ describe('the overlay font reaches drawtext (T-113)', () => {
     expect(chainFor(font)).toContain(`fontfile='C\\:/Windows/Fonts/${file}'`)
   })
 })
+
+describe('the captions stage (T-118)', () => {
+  it('comes after crop, scale and watermark, with the path escaped', () => {
+    const clip: Clip = {
+      id: 'c1',
+      name: 'clip',
+      startSec: 0,
+      endSec: 3,
+      cropRect: null,
+      textOverlays: [],
+      selectedPresets: ['tiktok']
+    }
+    const chain = buildVideoFilter(
+      clip,
+      PLATFORM_PRESETS.tiktok,
+      { width: 1920, height: 1080 },
+      { text: 'x', position: 'bottom-right', opacity: 1, fontSizePct: 4 },
+      () => '/tmp/t.txt',
+      { srtPath: "/tmp/sam's.srt", forceStyle: 'FontSize=10' }
+    )
+    const stage = `,subtitles=${escapeSubtitlesPath("/tmp/sam's.srt")}:force_style='FontSize=10'`
+    expect(chain.endsWith(stage)).toBe(true)
+    expect(chain.indexOf('scale=')).toBeLessThan(chain.indexOf('subtitles='))
+    expect(chain.indexOf('drawtext=')).toBeLessThan(chain.indexOf('subtitles='))
+  })
+})

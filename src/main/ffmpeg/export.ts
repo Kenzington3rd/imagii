@@ -1,5 +1,6 @@
 import { spawn, type ChildProcess } from 'node:child_process'
 import { mkdirSync, unlinkSync, writeFileSync } from 'node:fs'
+import { readFile } from 'node:fs/promises'
 import path from 'node:path'
 import { tmpdir } from 'node:os'
 import { nanoid } from 'nanoid'
@@ -10,6 +11,12 @@ import { probeVideo } from './probe'
 import { cancelledOr, killAsCancelled } from './cancelMark'
 import { guardOutput } from './partialOutput'
 import { CancelledError } from '../../shared/cancel'
+import {
+  CAPTIONS_MISSING_MESSAGE,
+  buildForceStyle,
+  rechunkSrt,
+  shiftSrtToRange
+} from '../../shared/captions'
 import type { ExportJobSpec, ExportProgress, ExportResult } from '../../shared/clip'
 
 export type ProgressListener = (p: ExportProgress) => void
@@ -18,6 +25,23 @@ const activeJobs = new Map<string, ChildProcess>()
 
 function safeFileBase(name: string): string {
   return name.replace(/[\\/:*?"<>|]/g, '_').trim() || 'clip'
+}
+
+/**
+ * The job's transcript on the CLIP's clock (T-118): `-ss` before `-i` and
+ * `setpts` mean the subtitle stage counts from the clip's start at its speed,
+ * while the SRT is on the source's clock. '' = nobody speaks in the range.
+ */
+async function clipCaptions(job: ExportJobSpec, speed: number): Promise<string> {
+  if (!job.captions) return ''
+  let srt: string
+  try {
+    srt = await readFile(job.captions.srtPath, 'utf8')
+  } catch {
+    throw new Error(CAPTIONS_MISSING_MESSAGE)
+  }
+  // Rechunked here too: a project may carry a transcript from an older build.
+  return shiftSrtToRange(rechunkSrt(srt), job.clip.startSec, job.clip.endSec, speed)
 }
 
 function durationFromTimemark(timemark: string): number {
@@ -45,11 +69,27 @@ export async function runExportJob(
   // spawn and removed when the child is gone.
   const textDir = path.join(tmpdir(), 'imagii-export')
   const textFiles = new Map<string, string>()
-  const filterChain = buildVideoFilter(job.clip, preset, source, job.watermark, (text) => {
-    const file = path.join(textDir, `${nanoid()}.txt`)
-    textFiles.set(file, text)
-    return file
-  })
+  const cues = await clipCaptions(job, job.clip.speedMultiplier || 1)
+  let captions: { srtPath: string; forceStyle: string } | undefined
+  if (job.captions && cues) {
+    // Same folder as the text files: removed with them, swept after a crash.
+    const srtPath = path.join(textDir, `${nanoid()}.srt`)
+    textFiles.set(srtPath, cues)
+    captions = { srtPath, forceStyle: buildForceStyle(job.captions.style, preset) }
+  }
+  const captionsSkipped = job.captions !== undefined && !cues
+  const filterChain = buildVideoFilter(
+    job.clip,
+    preset,
+    source,
+    job.watermark,
+    (text) => {
+      const file = path.join(textDir, `${nanoid()}.txt`)
+      textFiles.set(file, text)
+      return file
+    },
+    captions
+  )
   const speedForDuration =
     job.clip.speedMultiplier && job.clip.speedMultiplier > 0 ? job.clip.speedMultiplier : 1
   // Progress is measured against OUTPUT time (ffmpeg's out_time), and a
@@ -176,7 +216,8 @@ export async function runExportJob(
         resolve({
           jobId: job.jobId,
           outputPath,
-          durationMs: Date.now() - startedAt
+          durationMs: Date.now() - startedAt,
+          ...(captionsSkipped && { captionsSkipped })
         })
       } else {
         // T-84: a child the cancel functions below killed rejects with the

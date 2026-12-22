@@ -2,6 +2,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { CANCELLED_MESSAGE } from '../../shared/cancel'
+import { CAPTIONS_MISSING_MESSAGE } from '../../shared/captions'
 
 /**
  * T-98 / T-112 — Cancel is a latch, and it is per batch. The runners are
@@ -127,5 +128,41 @@ describe('a Cancel that lands between two jobs', () => {
       speed: 1
     })
     expect(latched).toBe(true)
+  })
+})
+
+describe('captions on an export batch (T-118)', () => {
+  const style = { fontSize: 64, position: 'bottom', primaryColor: '#ffffff', outlineColor: '#000000' }
+  const captioned = (jobId: string, captions: unknown): Record<string, unknown> => ({
+    ...job(jobId),
+    captions
+  })
+  const srtPath = path.join(tmpdir(), 'a.srt')
+
+  it('refuses a path that is not a safe .srt, and a malformed style', async () => {
+    for (const captions of [
+      { srtPath: 'relative.srt', style },
+      { srtPath: path.join(tmpdir(), 'secrets.txt'), style },
+      { srtPath, style: { ...style, primaryColor: 'red' } }
+    ]) {
+      await expect(call('video:exportBatch', [captioned('a', captions)])).rejects.toThrow()
+    }
+    expect(runExportJob).not.toHaveBeenCalled()
+  })
+
+  it('a missing captions file fails its own job; the others still run, then it says why', async () => {
+    runExportJob.mockImplementationOnce(async () => {
+      throw new Error(CAPTIONS_MISSING_MESSAGE)
+    })
+    await expect(
+      call('video:exportBatch', [captioned('a', { srtPath, style }), job('b')], 'batch-captions')
+    ).rejects.toThrow(
+      'The captions file has been moved or deleted. Transcribe again, then export again.'
+    )
+    expect(runExportJob).toHaveBeenCalledTimes(2)
+    expect(sender.send).toHaveBeenCalledWith('video:jobComplete', {
+      jobId: 'b',
+      outputPath: '/out/a.mp4'
+    })
   })
 })

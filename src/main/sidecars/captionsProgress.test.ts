@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { EventEmitter } from 'node:events'
-import { existsSync, mkdtempSync, rmSync, writeFileSync, mkdirSync } from 'node:fs'
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync, mkdirSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import type { CaptionsProgress } from '../../shared/captions'
@@ -154,6 +154,20 @@ describe('runTranscribe — progress without invented numbers (T-89)', () => {
     const transcribing = events.filter((e) => e.phase === 'transcribing')
     expect(transcribing.length).toBeGreaterThanOrEqual(60)
     expect(transcribing.filter((e) => typeof e.percent === 'number')).toEqual([])
+  })
+})
+
+describe('runTranscribe — short cues (T-118)', () => {
+  it('returns and writes back a 14-word sentence as 3 cues', async () => {
+    const sentence = 'one two three four five six seven eight nine ten eleven twelve thirteen fourteen'
+    onSpawn = (child, _cmd, args) => {
+      const outputBase = args[args.indexOf('-of') + 1] as string
+      writeFileSync(`${outputBase}.srt`, `1\n00:00:00,000 --> 00:00:07,000\n${sentence}\n`, 'utf8')
+      child.emit('close', 0)
+    }
+    const result = await runTranscribe({ jobId: 'j4', sourcePath: '/tmp/in.mp4' }, () => undefined)
+    expect(result.segments).toHaveLength(3)
+    expect(readFileSync(result.srtPath, 'utf8').match(/-->/g)).toHaveLength(3)
   })
 })
 

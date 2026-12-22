@@ -1254,13 +1254,16 @@ test.describe('CaptionsPanel', () => {
         expect.arrayContaining([expect.stringContaining('Captions ready')])
       )
 
-      // T-89: two facts the panel never stated, visible before and after any
-      // setup. The language is fixed (the model is English-only), and a
-      // burn-in reads the ORIGINAL file — the platform exports are separate.
+      // T-89 / T-118: visible before and after any setup — the language is
+      // fixed (the model is English-only), and there are two places captions go.
       await expect(card.getByText('Captions are English only.')).toBeVisible()
       await expect(
-        card.getByText('Captions burn into the original video, not the platform exports.')
+        card.getByText('check Burn captions into exports in the Export panel.')
       ).toBeVisible()
+      // No transcript, no export checkbox.
+      await expect(
+        exportCard(window).getByRole('checkbox', { name: /Burn captions into exports/ })
+      ).toHaveCount(0)
       await expect(card.getByText(/determines languages/)).toHaveCount(0)
       await expect(card.getByText(/English only by default/)).toHaveCount(0)
 
@@ -1327,34 +1330,34 @@ test.describe('CaptionsPanel', () => {
       const colors = card.locator('input[type="color"]')
       // The subtree only exists because srtPath survived the project load.
       await expect(fontSlider).toBeVisible()
-      await expect(fontSlider).toHaveValue('32')
+      await expect(fontSlider).toHaveValue('64')
       await expect(card.getByText('Size', { exact: true })).toBeVisible()
       await expect(card.getByText('Font px')).toHaveCount(0)
-      await expect(card.getByText('about 120 px tall on 1080p')).toBeVisible()
+      await expect(card.getByText('64 px tall on the exported video')).toBeVisible()
       await expect(position).toHaveValue('bottom')
       await expect(colors.nth(0)).toHaveValue('#ffffff')
       await expect(colors.nth(1)).toHaveValue('#000000')
 
       // ── the four style presets, each a complete CaptionStyle ──
       await card.getByRole('button', { name: 'TikTok bold' }).click()
-      await expect(fontSlider).toHaveValue('56')
-      await expect(card.getByText('about 210 px tall on 1080p')).toBeVisible()
+      await expect(fontSlider).toHaveValue('88')
+      await expect(card.getByText('88 px tall on the exported video')).toBeVisible()
       await card.getByRole('button', { name: 'Reels minimal' }).click()
-      await expect(fontSlider).toHaveValue('28')
-      await expect(card.getByText('about 105 px tall on 1080p')).toBeVisible()
+      await expect(fontSlider).toHaveValue('56')
+      await expect(card.getByText('56 px tall on the exported video')).toBeVisible()
       await expect(colors.nth(0)).toHaveValue('#f5f5f5')
       await expect(colors.nth(1)).toHaveValue('#222222')
       await card.getByRole('button', { name: 'Big-outline accessibility' }).click()
       await expect(colors.nth(0)).toHaveValue('#ffff00')
       await card.getByRole('button', { name: 'Subtle subtitle' }).click()
-      await expect(fontSlider).toHaveValue('24')
+      await expect(fontSlider).toHaveValue('44')
       await expect(colors.nth(0)).toHaveValue('#ffffff')
 
       // ── the dials stay editable after a preset (the panel's promise) ──
       await fontSlider.fill('72')
       await expect(card.getByText('72', { exact: true })).toBeVisible()
-      await expect(card.getByText('about 270 px tall on 1080p')).toBeVisible()
-      await expect(fontSlider).toHaveAttribute('aria-valuetext', '72, about 270 px tall on 1080p')
+      await expect(card.getByText('72 px tall on the exported video')).toBeVisible()
+      await expect(fontSlider).toHaveAttribute('aria-valuetext', '72 px tall on the exported video')
       await position.selectOption('middle')
       await expect(position).toHaveValue('middle')
       await position.selectOption('top')
@@ -1445,6 +1448,107 @@ test.describe('CaptionsPanel', () => {
       await expect(card.getByText('Done', { exact: true })).toBeVisible()
       await expect(bar).toHaveAttribute('aria-valuenow', '100')
       await expect(card.getByRole('button', { name: 'Cancel', exact: true })).toHaveCount(0)
+    } finally {
+      await app.close()
+    }
+  })
+
+  test('"Burn captions into exports" puts the transcript on the exported file and on the kit (T-118)', async () => {
+    test.setTimeout(300_000)
+    const studio = await launchHome('t118exports')
+    const { app, window, userDataDir, outDir } = studio
+    try {
+      const srtPath = path.join(userDataDir, 'captions', 'exports.srt')
+      mkdirSync(path.dirname(srtPath), { recursive: true })
+      writeFileSync(srtPath, '1\n00:00:00,000 --> 00:00:02,000\nHELLO CHAT\n', 'utf8')
+      const projectPath = path.join(root, `t118-${Date.now().toString(36)}.imagii.json`)
+      writeFileSync(
+        projectPath,
+        JSON.stringify({
+          schemaVersion: 2,
+          savedAt: Date.now(),
+          appVersion: '1.0.0',
+          videoStudio: {
+            sourcePath: clipSrc,
+            clips: [
+              {
+                id: 'c1',
+                name: 'Talk',
+                startSec: 0,
+                endSec: 2,
+                cropRect: null,
+                textOverlays: [],
+                selectedPresets: ['tiktok']
+              }
+            ],
+            selectedClipId: 'c1',
+            watermark: null,
+            srtPath
+          }
+        }),
+        'utf8'
+      )
+      const plainDir = path.join(outDir, 'plain')
+      const captionedDir = path.join(outDir, 'captioned')
+      mkdirSync(plainDir)
+      mkdirSync(captionedDir)
+      await stubDialogs(app, { open: [projectPath, plainDir, captionedDir] })
+      await window.getByRole('button', { name: 'Open project' }).click()
+      await gotoVideoStudio(window)
+      await installToastLog(window)
+
+      const panel = exportCard(window)
+      const box = panel.getByRole('checkbox', { name: /Burn captions into exports/ })
+      await expect(box).not.toBeChecked({ timeout: 30_000 })
+      await expect(kitButton(window)).toBeVisible()
+
+      /** Export the one TikTok file into the next chooser answer. */
+      const exportInto = async (dir: string): Promise<string> => {
+        await panel.getByRole('button', { name: 'Export 1 file' }).click()
+        await expect.poll(() => readdirSync(dir).filter((f) => f.endsWith('.mp4')).length, {
+          timeout: 120_000
+        }).toBe(1)
+        await expect(panel.getByRole('button', { name: 'Export 1 file' })).toBeEnabled({
+          timeout: 120_000
+        })
+        return path.join(dir, readdirSync(dir)[0]!)
+      }
+      // The first export asks for a folder; the second picks another by hand.
+      const plain = await exportInto(plainDir)
+      await box.check()
+      await panel.getByRole('button', { name: /plain/ }).click()
+      const captioned = await exportInto(captionedDir)
+
+      /** Luma of the lower fifth at 1 s. */
+      const lowerFifth = async (file: string): Promise<Buffer> => {
+        const raw = `${file}.raw`
+        await ffmpeg([
+          '-y', '-ss', '1', '-i', file,
+          '-vf', 'crop=1080:384:0:1536,format=gray',
+          '-frames:v', '1', '-f', 'rawvideo', raw
+        ])
+        return readFileSync(raw)
+      }
+      const a = await lowerFifth(plain)
+      const b = await lowerFifth(captioned)
+      let changed = 0
+      for (let i = 0; i < a.length; i++) if (Math.abs((a[i] ?? 0) - (b[i] ?? 0)) > 60) changed++
+      expect(changed, 'pixels the captions changed').toBeGreaterThan(1000)
+
+      // ── Clip Kit honours the same box and says so ──
+      await expect(
+        clipListCard(window).getByTitle(
+          'Export this clip for all 6 platforms + 3 thumbnails into one folder, with captions'
+        )
+      ).toBeVisible()
+
+      // ── the transcript goes missing: the export says why, in words ──
+      rmSync(srtPath)
+      await panel.getByRole('button', { name: 'Export 1 file' }).click()
+      await expectToast(
+        window,
+        'The captions file has been moved or deleted. Transcribe again, then export again.'
+      )
     } finally {
       await app.close()
     }

@@ -4,6 +4,7 @@ import { nanoid } from 'nanoid'
 import path from 'path-browserify'
 import type { Clip } from '@shared/clip'
 import { sanitizeFilename } from '@shared/filename'
+import { captionsSkippedMessage } from '@shared/captions'
 import { buildWatermark } from '@shared/watermark'
 import { outputDurationSec, type PlatformInfo } from './presets'
 import {
@@ -52,6 +53,8 @@ export function srtNotBundledMessage(reason: string): string {
 export function ClipKitButton({ clip }: ClipKitButtonProps): JSX.Element | null {
   const source = useVideoStore((s) => s.source)
   const srtPath = useVideoStore((s) => s.srtPath)
+  const captionStyle = useVideoStore((s) => s.captionStyle)
+  const burnCaptions = useVideoStore((s) => s.burnCaptionsOnExport)
   // T-112: the running kit lives in the job store, so it is still here (with
   // its Cancel) after a trip to another studio or another clip.
   const kit = useVideoJobs((s) => s.clipKit)
@@ -83,6 +86,9 @@ export function ClipKitButton({ clip }: ClipKitButtonProps): JSX.Element | null 
   // T-119: a vertical clip makes one file fewer, so the button counts them.
   const fileCount = kitEffectivePresets(kitSource, clip).length
   const vertical = isVerticalClip(kitSource, clip)
+
+  const captions = burnCaptions && srtPath ? { srtPath, style: captionStyle } : undefined
+  const withCaptions = captions ? ', with captions' : ''
 
   function startKit(): void {
     if (!source) return
@@ -154,10 +160,11 @@ export function ClipKitButton({ clip }: ClipKitButtonProps): JSX.Element | null 
         kitDir,
         safeName,
         watermark,
+        captions,
         newJobId: () => nanoid(10)
       })
       stopIfCanceled()
-      await window.api.video.exportBatch(queue, batchId)
+      const results = await window.api.video.exportBatch(queue, batchId)
 
       // Three thumbnails at 25%, 50%, 75% of the clip duration. These run
       // sequentially — they're each ~200-500ms so the total is bounded
@@ -206,6 +213,13 @@ export function ClipKitButton({ clip }: ClipKitButtonProps): JSX.Element | null 
         { duration: vertical ? 10000 : 6000 }
       )
       // INIT-E (round 15): persist the parent on success.
+      const skipped = results.filter((r) => r.captionsSkipped).length
+      if (skipped > 0) {
+        toast(captionsSkippedMessage(skipped), {
+          icon: <Icon name="warning" size={18} />,
+          duration: 6000
+        })
+      }
       void window.api.settings.set('clipKit.lastOutputDir', parentDir)
       // Reveal the folder so the user can grab it for posting.
       const first = queue[0]?.outputFilename
@@ -227,8 +241,8 @@ export function ClipKitButton({ clip }: ClipKitButtonProps): JSX.Element | null 
         disabled={running}
         title={
           vertical
-            ? `Export this vertical clip for ${fileCount} platforms + 3 thumbnails into one folder (no YouTube 1080p: it gets a Short instead)`
-            : `Export this clip for all ${fileCount} platforms + 3 thumbnails into one folder`
+            ? `Export this vertical clip for ${fileCount} platforms + 3 thumbnails into one folder (no YouTube 1080p: it gets a Short instead)${withCaptions}`
+            : `Export this clip for all ${fileCount} platforms + 3 thumbnails into one folder${withCaptions}`
         }
         className="text-xs px-2 py-1 rounded border border-accent/40 bg-accent/10 hover:bg-accent/20 text-accent disabled:opacity-50 inline-flex items-center gap-1.5"
       >

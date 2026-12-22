@@ -336,7 +336,8 @@ export function buildVideoFilter(
   preset: PlatformPreset,
   source: SourceDimensions,
   watermark?: WatermarkSpec | null,
-  textFile: TextFileFor = noTextFile
+  textFile: TextFileFor = noTextFile,
+  captions?: { srtPath: string; forceStyle: string }
 ): string {
   const parts: string[] = []
   const speed = clip.speedMultiplier && clip.speedMultiplier > 0 ? clip.speedMultiplier : 1
@@ -361,6 +362,13 @@ export function buildVideoFilter(
   }
   if (watermark && watermark.text.trim()) {
     parts.push(watermarkFilter(watermark, preset, textFile))
+  }
+  // T-118: last, so the text is sized for the output and nothing crops it.
+  // The SRT must already be on the clip's clock (see runExportJob).
+  if (captions) {
+    parts.push(
+      `subtitles=${escapeSubtitlesPath(captions.srtPath)}:force_style='${captions.forceStyle}'`
+    )
   }
   return parts.join(',')
 }

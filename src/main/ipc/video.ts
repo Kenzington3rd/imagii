@@ -36,6 +36,7 @@ import { assert } from '../../shared/assert'
 import { CancelledError } from '../../shared/cancel'
 import { assertSafeAbsolutePath } from '../../shared/pathSafety'
 import { isValidTextOverlay } from '../../shared/projectValidation'
+import { CAPTIONS_MISSING_MESSAGE, isValidCaptionStyle } from '../../shared/captions'
 
 const REFRAME_POSITIONS = ['left', 'center', 'right'] as const
 const PIP_POSITIONS = ['top-left', 'top-right', 'bottom-left', 'bottom-right'] as const
@@ -98,6 +99,14 @@ function validateExportJob(job: unknown, idx: number): asserts job is ExportJobS
   // validate it at the boundary exactly like the platform id above.
   if (job.customPreset !== undefined && job.customPreset !== null) {
     assertCustomPreset(job.customPreset, `jobs[${idx}].customPreset`)
+  }
+  // T-118: the path is read by main and the style is written into the graph.
+  if (job.captions !== undefined) {
+    assertPlainObject(job.captions, `jobs[${idx}].captions`)
+    const { srtPath, style } = job.captions
+    assertSafeAbsolutePath(srtPath, `jobs[${idx}].captions.srtPath`)
+    assert(/\.srt$/i.test(String(srtPath)), `jobs[${idx}].captions.srtPath must be an .srt file`)
+    assert(isValidCaptionStyle(style), `jobs[${idx}].captions.style malformed`)
   }
 }
 
@@ -216,19 +225,29 @@ export function registerVideoIpc(): void {
       }
       const batchId = batch === undefined ? jobs[0]!.jobId : pickJobId(batch)
       const results: ExportResult[] = []
+      let captionsMissing = false
       try {
         for (const job of jobs) {
           // T-98: a Cancel between two jobs finds no child; the latch does.
           if (cancelledIds.has(batchId)) throw new CancelledError()
           runningBatchJob.set(batchId, job.jobId)
-          const result = await runExportJob(
-            job,
-            (progress) => e.sender.send('video:progress', progress),
-            isCancelledId(batchId)
-          )
+          let result: ExportResult
+          try {
+            result = await runExportJob(
+              job,
+              (progress) => e.sender.send('video:progress', progress),
+              isCancelledId(batchId)
+            )
+          } catch (err) {
+            // T-118: a missing transcript fails its own job, not the batch.
+            if (!(err instanceof Error && err.message === CAPTIONS_MISSING_MESSAGE)) throw err
+            captionsMissing = true
+            continue
+          }
           results.push(result)
           e.sender.send('video:jobComplete', { jobId: job.jobId, outputPath: result.outputPath })
         }
+        if (captionsMissing) throw new Error(CAPTIONS_MISSING_MESSAGE)
       } finally {
         runningBatchJob.delete(batchId)
       }

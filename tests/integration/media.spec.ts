@@ -3785,8 +3785,7 @@ describe('caption burn-in (real ffmpeg)', () => {
     // low number means "text is painted here" and a high one means
     // "untouched".
     //
-    // Geometry, measured rather than assumed: libass scales force_style's
-    // FontSize by PlayResY (288 by default), so a nominal 24 renders ~90 px
+    // Geometry: the size is pixels on the output (T-118), so 90 is ~90 px
     // tall on this 1080p source and the caption occupies ~70 rows. Each
     // position therefore lands wholly inside a 360-row third — top at rows
     // 160-230, middle at 505-575, bottom at 849-920 — which is what makes
@@ -3812,7 +3811,7 @@ describe('caption burn-in (real ffmpeg)', () => {
           srtPath: captionedSrt,
           outputPath,
           fontSizePct: 4,
-          style: { fontSize: 24, position, primaryColor: '#ffffff', outlineColor: '#000000' },
+          style: { fontSize: 90, position, primaryColor: '#ffffff', outlineColor: '#000000' },
           startSec: 0,
           endSec: 3
         },
@@ -4057,6 +4056,121 @@ describe('caption burn-in (real ffmpeg)', () => {
       )
     ).rejects.toThrow(/^ENOENT: no such file or directory, open .*no-such-file\.srt/)
     expect(existsSync(outputPath)).toBe(false)
+  })
+})
+
+// ---------------------------------------------------------------------------
+// T-118 — captions sized in output pixels, and burned into platform exports
+// ---------------------------------------------------------------------------
+
+describe('captions on exports (real ffmpeg, T-118)', () => {
+  const TOP_FIFTH = 'crop=1080:384:0:0'
+  const LOWER_FIFTH = 'crop=1080:384:0:1536'
+  const STYLE = {
+    fontSize: 64,
+    position: 'bottom' as const,
+    primaryColor: '#ffffff',
+    outlineColor: '#000000'
+  }
+  let barsSrc = ''
+  let blackSrc = ''
+  let srtPath = ''
+
+  beforeAll(async () => {
+    barsSrc = path.join(workDir, 't118-bars.mp4')
+    await ff(['-y', '-f', 'lavfi', '-i', 'smptebars=s=1920x1080:r=30:d=4', '-pix_fmt', 'yuv420p', barsSrc])
+    blackSrc = path.join(workDir, 't118-black.mp4')
+    await ff(['-y', '-f', 'lavfi', '-i', 'color=black:s=1080x1920:r=30:d=2', '-pix_fmt', 'yuv420p', blackSrc])
+    // An apostrophe in the name: the path reaches the filter graph.
+    srtPath = path.join(workDir, "t118 sam's.srt")
+    await writeFile(
+      srtPath,
+      '1\n00:00:00,200 --> 00:00:01,800\nFIRST CAPTION\n\n' +
+        '2\n00:00:02,000 --> 00:00:03,500\nSECOND CAPTION\n',
+      'utf8'
+    )
+  }, 120_000)
+
+  const clip = (over: Partial<Clip> = {}): Clip =>
+    makeClip({ startSec: 0, endSec: 3, selectedPresets: ['tiktok'], ...over })
+
+  function job(src: string, c: Clip, jobId: string, captions: boolean): ExportJobSpec {
+    return {
+      ...makeJob(src, 'tiktok', c, jobId),
+      outputFilename: `${jobId}.mp4`,
+      ...(captions && { captions: { srtPath, style: STYLE } })
+    }
+  }
+
+  it('burns into a 1080x1920 export: the lower fifth changes, the top fifth does not', async () => {
+    const control = await runExportJob(job(barsSrc, clip(), 't118-control', false), () => {})
+    const out = await runExportJob(job(barsSrc, clip(), 't118-captioned', true), () => {})
+    expect(out.captionsSkipped).toBeUndefined()
+    const lower = await regionPsnr(out.outputPath, control.outputPath, LOWER_FIFTH)
+    expect(lower, `lower fifth PSNR ${lower} dB`).toBeLessThan(30)
+    const top = await regionPsnr(out.outputPath, control.outputPath, TOP_FIFTH)
+    expect(top, `top fifth PSNR ${top} dB`).toBeGreaterThan(40)
+  }, 120_000)
+
+  it('draws 64 px text about 64 px tall on 1080x1920, clear of the bottom 10%', async () => {
+    const out = await runExportJob(
+      job(blackSrc, clip({ endSec: 1.5 }), 't118-size', true),
+      () => {}
+    )
+    const box = await brightBox(out.outputPath, 1, 1080, 1920)
+    // Capitals are about 70% of the line height. The old raw number drew
+    // these letters well over 150 px tall.
+    expect(box.h).toBeGreaterThan(30)
+    expect(box.h).toBeLessThan(70)
+    const bottomEdge = box.cy + box.h / 2
+    expect(bottomEdge).toBeLessThan(1920 * 0.9)
+    expect(bottomEdge).toBeGreaterThan(1920 * 0.8)
+  }, 120_000)
+
+  it('keeps the same pixel size in a burn into a vertical original', async () => {
+    const outputPath = path.join(workDir, 't118-burnin-size.mp4')
+    await runBurnIn(
+      { jobId: 't118-burn', videoPath: blackSrc, srtPath, outputPath, fontSizePct: 6.4, style: STYLE },
+      () => {}
+    )
+    const box = await brightBox(outputPath, 1, 1080, 1920)
+    expect(box.h).toBeGreaterThan(30)
+    expect(box.h).toBeLessThan(70)
+  }, 120_000)
+
+  it('times cues on the clip clock, at the clip speed', async () => {
+    // Source 1.5 -> 3.5 at 2x: cue 2 (source 2.0 -> 3.5) is output 0.25 -> 1.0,
+    // and cue 1 (source up to 1.8) is output 0 -> 0.15.
+    const c = clip({ startSec: 1.5, endSec: 3.5, speedMultiplier: 2 })
+    const control = await runExportJob(job(barsSrc, c, 't118-fast-control', false), () => {})
+    const out = await runExportJob(job(barsSrc, c, 't118-fast', true), () => {})
+    const painted = async (t: number): Promise<number> => {
+      const a = await samplePixels(out.outputPath, t, LOWER_FIFTH, 'gray')
+      const b = await samplePixels(control.outputPath, t, LOWER_FIFTH, 'gray')
+      let n = 0
+      for (let i = 0; i < a.length; i++) if (Math.abs((a[i] ?? 0) - (b[i] ?? 0)) > 60) n++
+      return n
+    }
+    expect(await painted(0.6), 'cue 2 is on screen at output 0.6 s').toBeGreaterThan(1000)
+    expect(await painted(0.2), 'between the two cues').toBeLessThan(100)
+  }, 180_000)
+
+  it('says so when nobody speaks in the range, and still writes the file', async () => {
+    const out = await runExportJob(
+      job(barsSrc, clip({ startSec: 3.6, endSec: 4 }), 't118-silent', true),
+      () => {}
+    )
+    expect(out.captionsSkipped).toBe(true)
+    expect(existsSync(out.outputPath)).toBe(true)
+  }, 120_000)
+
+  it('fails a job whose captions file is gone, in plain words, writing nothing', async () => {
+    const spec = job(barsSrc, clip(), 't118-gone', true)
+    spec.captions = { srtPath: path.join(workDir, 't118-gone.srt'), style: STYLE }
+    await expect(runExportJob(spec, () => {})).rejects.toThrow(
+      'The captions file has been moved or deleted. Transcribe again, then export again.'
+    )
+    expect(existsSync(path.join(workDir, 't118-gone.mp4'))).toBe(false)
   })
 })
 

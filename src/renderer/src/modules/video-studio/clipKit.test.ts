@@ -225,3 +225,16 @@ describe('the question\'s words', () => {
     expect(formatClipLength(-5)).toBe('0:00')
   })
 })
+
+describe('buildKitQueue — captions (T-118)', () => {
+  const captions = {
+    srtPath: '/c/a.srt',
+    style: { fontSize: 64, position: 'bottom' as const, primaryColor: '#ffffff', outlineColor: '#000000' }
+  }
+  const args = { source: LANDSCAPE, clip: CLIP, kitDir: '/out', safeName: 'c', watermark: null, newJobId: () => 'j' }
+
+  it('puts the transcript on every job when asked, and on none otherwise', () => {
+    for (const job of buildKitQueue({ ...args, captions })) expect(job.captions).toEqual(captions)
+    for (const job of buildKitQueue(args)) expect(job.captions).toBeUndefined()
+  })
+})

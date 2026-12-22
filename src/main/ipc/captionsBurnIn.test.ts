@@ -82,3 +82,12 @@ describe('captions:burnIn range validation (T-81)', () => {
     expect(runBurnIn).not.toHaveBeenCalled()
   })
 })
+
+describe('captions:burnIn style validation (T-118)', () => {
+  it('refuses a style that would write into the filter graph', async () => {
+    await expect(
+      burn({ style: { fontSize: 64, position: 'bottom', primaryColor: "red',x", outlineColor: '#000000' } })
+    ).rejects.toThrow(/style malformed/)
+    expect(runBurnIn).not.toHaveBeenCalled()
+  })
+})
