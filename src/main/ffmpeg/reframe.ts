@@ -1,5 +1,6 @@
 import { spawn, type ChildProcess } from 'node:child_process'
-import { ffmpegPath } from './paths'
+import path from 'node:path'
+import { ffmpegPath, uniqueOutputPath } from './paths'
 import { probeVideo } from './probe'
 import { even } from './filters'
 import { cancelledOr, killAsCancelled } from './cancelMark'
@@ -110,6 +111,11 @@ export async function runReframe(
   // reframe tests.
   const filter = `crop=${cropW}:${cropH}:${cropX}:${cropY},scale=${outW}:${outH}:flags=lanczos,setsar=1`
 
+  const outputPath = await uniqueOutputPath(
+    path.dirname(spec.outputPath),
+    path.basename(spec.outputPath)
+  )
+
   const args = [
     '-y',
     '-ss',
@@ -139,11 +145,11 @@ export async function runReframe(
     '-progress',
     'pipe:1',
     '-nostats',
-    spec.outputPath
+    outputPath
   ]
 
   const totalDuration = Math.max(0.1, spec.endSec - spec.startSec)
-  const discardPartial = await guardOutput(spec.outputPath)
+  const discardPartial = await guardOutput(outputPath)
   // T-98: a Cancel during the probe had no child to kill.
   if (isCancelled()) throw new CancelledError()
   onProgress({ jobId: spec.jobId, phase: 'rendering', percent: 0 })
@@ -194,5 +200,5 @@ export async function runReframe(
     })
   })
 
-  return { outputPath: spec.outputPath, durationMs: Date.now() - startedAt }
+  return { outputPath, durationMs: Date.now() - startedAt }
 }

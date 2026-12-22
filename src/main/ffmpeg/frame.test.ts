@@ -1,4 +1,5 @@
 import { EventEmitter } from 'node:events'
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import { describe, it, expect, vi, beforeEach } from 'vitest'
@@ -21,7 +22,7 @@ vi.mock('./probe', () => ({
   probeVideo: async () => ({ width: 1920, height: 1080 })
 }))
 
-const { extractFrame } = await import('./frame')
+const { extractFrame, makeKitDir } = await import('./frame')
 const out = path.join(os.tmpdir(), 'imagii-frame-test', 't.jpg')
 const vf = (): string | undefined => {
   const args = calls[calls.length - 1] ?? []
@@ -56,5 +57,20 @@ describe('extractFrame — a thumbnail is the picture the clip shows', () => {
   it('with no options it takes the frame as it is', async () => {
     await extractFrame('/v/a.mp4', 1, out)
     expect(vf()).toBeUndefined()
+  })
+})
+
+describe('makeKitDir — a second kit does not write over the first (T-117)', () => {
+  it('gives the same clip on the same day a new folder', async () => {
+    const parent = await mkdtemp(path.join(os.tmpdir(), 'imagii-kitdir-'))
+    try {
+      const first = await makeKitDir(parent, 'Clip 1')
+      await writeFile(path.join(first, 'Clip_1_thumb_1.jpg'), 'kept')
+      const second = await makeKitDir(parent, 'Clip 1')
+      expect(second).toBe(`${first} (2)`)
+      expect(await readFile(path.join(first, 'Clip_1_thumb_1.jpg'), 'utf8')).toBe('kept')
+    } finally {
+      await rm(parent, { recursive: true, force: true })
+    }
   })
 })

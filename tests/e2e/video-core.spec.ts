@@ -1530,7 +1530,7 @@ test.describe('Video Studio core editing surface', () => {
         .poll(async () => (await videoState(window)).ready, { timeout: 20_000 })
         .toBeGreaterThan(0)
 
-      const frame = window.locator('[data-tutorial="video-player"] .bg-black')
+      const frame = window.locator('[data-tutorial="video-player"] .bg-bg-base')
       // The safe-zone SVG, pinned by the labels it draws: every Icon in the
       // player is an <svg> too, and none of them contains a <text>.
       const guides = window.locator('[data-tutorial="video-player"] svg:has(g > text)')

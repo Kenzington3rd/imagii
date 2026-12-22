@@ -30,6 +30,10 @@ export default {
         // context, so the token now exists in both files like the rest.
         // 9.99:1 on bg-hover, 7.35:1 on the accent/25 clip-range fill.
         ember: '#fbbf24',
+        signal: {
+          pink: '#f472b6', // highlight "Chat" bar, 9:16 guide
+          cyan: '#22d3ee' // 4:5 guide
+        },
         // T-71: the semantic tier. Values are the raw rose/amber/emerald
         // palette classes these replace, so the migration is a rename and
         // not a redesign. DEFAULT = the readable text tone; `strong` = the

@@ -3,7 +3,7 @@ import { mkdirSync, unlinkSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 import { tmpdir } from 'node:os'
 import { nanoid } from 'nanoid'
-import { ffmpegPath } from './paths'
+import { ffmpegPath, uniqueOutputPath } from './paths'
 import { encodeRate, keepShapeVariant, resolveExportPreset } from './presets'
 import { buildVideoFilter, buildAudioSpeedFilter } from './filters'
 import { probeVideo } from './probe'
@@ -65,7 +65,8 @@ export async function runExportJob(
     job.outputFilename && job.outputFilename.trim()
       ? job.outputFilename
       : `${safeFileBase(sourceBase)}_${safeFileBase(job.clip.name)}_${presetTag}.mp4`
-  const outputPath = path.join(job.outDir, outputName)
+  // T-117: never over a file that is already there.
+  const outputPath = await uniqueOutputPath(job.outDir, outputName)
 
   const speed =
     job.clip.speedMultiplier && job.clip.speedMultiplier > 0 ? job.clip.speedMultiplier : 1

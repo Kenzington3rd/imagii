@@ -297,7 +297,7 @@ export function Player({ onVideoElement }: PlayerProps): JSX.Element | null {
 
       <div
         ref={setFrameEl}
-        className="relative bg-black rounded-xl overflow-hidden flex items-center justify-center"
+        className="relative bg-bg-base rounded-xl overflow-hidden flex items-center justify-center"
       >
         <video
           ref={attachVideo}

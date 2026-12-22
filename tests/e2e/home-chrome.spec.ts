@@ -1576,7 +1576,7 @@ test.describe('T-21 Home, Welcome, and shared chrome', () => {
         alertColor: 'rgb(236, 228, 226)', // #ece4e2
         usesClasses: '',
         buttonBackground: 'rgb(255, 49, 49)', // #ff3131
-        messageColor: 'rgb(248, 113, 113)'
+        messageColor: 'rgb(253, 164, 175)'
       })
 
       // ── the Details disclosure expands: the thrown message, then the stack ──

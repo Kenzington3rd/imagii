@@ -4343,3 +4343,94 @@ describe('T-107: length, text, frame size, rotation, audio codec (real ffmpeg)',
     expect([p.width, p.height]).toEqual([1080, 1920])
   })
 })
+
+// T-117: every output name was fixed by the job's settings, so running a job
+// twice (or two clips that shared a name) replaced the first file.
+describe('a second job never overwrites the first (real ffmpeg, T-117)', () => {
+  const freshDir = (): Promise<string> => mkdtemp(path.join(workDir, 't117-'))
+  const videoCodec = async (file: string): Promise<string | undefined> =>
+    (await ffprobeJson(file)).streams.find((s) => s.codec_type === 'video')?.codec_name
+
+  /** Run the job twice: two files, the second ending " (2)", both playable,
+   *  and the first still the bytes it was. */
+  async function twice(run: (n: number) => Promise<string>, codec: string): Promise<void> {
+    const first = await run(1)
+    const before = await readFile(first)
+    const second = await run(2)
+    const ext = path.extname(first)
+    expect(second).toBe(`${first.slice(0, -ext.length)} (2)${ext}`)
+    expect((await readFile(first)).equals(before)).toBe(true)
+    expect(await videoCodec(first)).toBe(codec)
+    expect(await videoCodec(second)).toBe(codec)
+    expect((await readdir(path.dirname(first))).length).toBe(2)
+  }
+
+  it('export: the same clip twice into one folder', async () => {
+    const outDir = await freshDir()
+    const clip = makeClip({ startSec: 0, endSec: 1 })
+    await twice(async (n) => {
+      const job = { ...makeJob(landscapeSrc, 'youtube', clip, `t117-x${n}`), outDir }
+      return (await runExportJob(job, () => {})).outputPath
+    }, 'h264')
+  })
+
+  it('GIF: the same settings twice', async () => {
+    const outDir = await freshDir()
+    await twice(async (n) => {
+      const spec = { jobId: `t117-g${n}`, sourcePath: landscapeSrc, outDir }
+      return (
+        await runGifExport({ ...spec, startSec: 0, endSec: 1, width: 160, fps: 8, speed: 1 })
+      ).outputPath
+    }, 'gif')
+  })
+
+  it('compilation: the same source twice', async () => {
+    const outDir = await freshDir()
+    await twice(async (n) => {
+      const res = await runConcat({
+        jobId: `t117-c${n}`,
+        sourcePath: landscapeSrc,
+        outDir,
+        segments: [{ startSec: 0, endSec: 1, name: 'a' }],
+        fadeMs: 0,
+        width: 640,
+        height: 360
+      })
+      return res.outputPath
+    }, 'h264')
+  })
+
+  it('reframe: the same settings twice', async () => {
+    const outDir = await freshDir()
+    await twice(async (n) => {
+      const res = await runReframe(
+        {
+          jobId: `t117-r${n}`,
+          sourcePath: landscapeSrc,
+          outputPath: path.join(outDir, 'vertical.mp4'),
+          position: 'center',
+          startSec: 0,
+          endSec: 1,
+          outputWidth: 360,
+          outputHeight: 640
+        },
+        () => {}
+      )
+      return res.outputPath
+    }, 'h264')
+  })
+
+  it('picture-in-picture: the same base twice', async () => {
+    const outDir = await freshDir()
+    await twice(async (n) => {
+      const res = await runPipComposite(
+        `t117-p${n}`,
+        rampSrc,
+        pipOverlaySrc,
+        path.join(outDir, 'base_pip.mp4'),
+        { overlayWidth: 160, position: 'top-left', margin: 10 }
+      )
+      return res.outputPath
+    }, 'h264')
+  })
+})

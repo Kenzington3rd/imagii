@@ -3,7 +3,7 @@ import { nanoid } from 'nanoid'
 import type { PointerEvent as ReactPointerEvent } from 'react'
 import type { VideoProbe } from '@shared/api'
 import type { ChatSpike } from '@shared/chatLog'
-import { DEFAULT_COLOR_GRADE } from '@shared/clip'
+import { DEFAULT_COLOR_GRADE, nextClipName } from '@shared/clip'
 import type { Clip, ColorGrade, CropRect, PlatformId, TextOverlay } from '@shared/clip'
 import type { CaptionSegment, CaptionsProgress, ModelInstallProgress } from '@shared/captions'
 import type { AudioCandidate } from '@shared/highlights'
@@ -73,15 +73,10 @@ interface VideoStudioState {
   setSrtPath: (p: string | null) => void
 
   addClip: () => void
-  /** True when a clip was actually added, false when the range was refused
-   *  (no source, non-finite, reversed, or collapsed after clamping). The
-   *  panels that call it report success from this answer rather than
-   *  assuming one — a refusal used to be silent while the caller toasted
-   *  "Clip added" anyway (T-48). */
-  addClipFromRange: (name: string, startSec: number, endSec: number) => boolean
-  /** T-94 — the highlight scanners' add. Same range rules and the same one
-   *  undo step as `addClipFromRange`, plus one more thing the scanners are
-   *  entitled to: if the untouched whole-video clip that `loadSource` created
+  /** T-94 — the highlight scanners' add. A range that cannot be a clip (no
+   *  source, non-finite, reversed, or collapsed after clamping) is refused, so
+   *  the panel never claims a clip it did not make (T-48). One undo step, plus
+   *  one thing the scanners are entitled to: if the untouched whole-video clip that `loadSource` created
    *  is still in the list, it steps aside IN THE SAME ACTION. Someone who
    *  scans a VOD for highlights and presses "+ Clip" wants those excerpts, not
    *  the 3-hour original re-encoded beside them in every export. The answer
@@ -164,14 +159,10 @@ export function playableDuration(
   return source?.probe.duration ?? 0
 }
 
-function defaultClipName(index: number): string {
-  return `Clip ${index}`
-}
-
-function makeDefaultClip(duration: number, index: number): Clip {
+function makeDefaultClip(duration: number, name: string): Clip {
   return {
     id: nanoid(8),
-    name: defaultClipName(index),
+    name,
     startSec: 0,
     endSec: duration,
     cropRect: null,
@@ -189,10 +180,14 @@ export type ScannedClipResult = 'refused' | 'added' | 'added-dropped-whole-video
 export const WHOLE_VIDEO_DROPPED_MESSAGE =
   'Removed the whole-video clip — the highlights are your clips now. Press Ctrl+Z to keep it.'
 
+/** Ids of clips made with "+ Add clip": the user's, never a scanner's to
+ *  retire, even when untouched and named "Clip 1" (T-117). */
+const handAddedIds = new Set<string>()
+
 /**
  * T-94 — is this the whole-video clip `loadSource` made, untouched since?
  *
- * "Pristine" is exact: `makeDefaultClip(duration, 1)` and nothing else. It is
+ * "Pristine" is exact: `makeDefaultClip(duration, 'Clip 1')` and nothing else. It is
  * the one clip in the list the user never chose to make — loading a file
  * creates it so the editor has something to select — which is what lets a
  * highlight scan retire it without second-guessing anyone. Every field a user
@@ -212,7 +207,7 @@ export function isPristineWholeVideoClip(clip: Clip, durationSec: number): boole
       grade.saturation === DEFAULT_COLOR_GRADE.saturation &&
       grade.temperature === DEFAULT_COLOR_GRADE.temperature)
   return (
-    clip.name === defaultClipName(1) &&
+    clip.name === nextClipName([]) &&
     clip.startSec === 0 &&
     clip.endSec === durationSec &&
     !clip.cropRect &&
@@ -267,44 +262,6 @@ export const useVideoStore = create<VideoStudioState>((set, get) => {
     })
   }
 
-  /** The one add-a-clip-from-a-range path: `addClipFromRange` (manual and
-   *  programmatic callers) and `addScannedClip` (the highlight scanners) share
-   *  it, so the guards and the single undo step cannot drift apart. */
-  function appendRange(
-    name: string,
-    startSec: number,
-    endSec: number,
-    retirePristine: boolean,
-    peakSec?: number
-  ): ScannedClipResult {
-    const { source, clips } = get()
-    if (!source) return 'refused'
-    // Bug-fix (Phase 2.12): callers (auto-highlight finder, chat-spike
-    // panel, future scripts) sometimes hand us a reversed range. Reject
-    // outright rather than producing a clip with negative duration that
-    // breaks export math downstream.
-    if (!Number.isFinite(startSec) || !Number.isFinite(endSec)) return 'refused'
-    if (endSec <= startSec) return 'refused'
-    const duration = source.probe.duration
-    const safeStart = Math.max(0, Math.min(startSec, duration))
-    const safeEnd = Math.max(safeStart + 0.1, Math.min(endSec, duration))
-    const base = makeDefaultClip(duration, clips.length + 1)
-    const next: Clip = { ...base, name, startSec: safeStart, endSec: safeEnd }
-    if (peakSec !== undefined && Number.isFinite(peakSec)) next.peakSec = peakSec
-    const kept = retirePristine
-      ? clips.filter((c) => !isPristineWholeVideoClip(c, duration))
-      : clips
-    // ONE snapshot of the state before either change: the retirement and the
-    // add are a single undo step, so Ctrl+Z puts the whole-video clip back and
-    // takes the highlight away together (T-94).
-    set({
-      ...snapshot(null),
-      clips: [...kept, next],
-      selectedClipId: next.id
-    })
-    return kept.length < clips.length ? 'added-dropped-whole-video' : 'added'
-  }
-
   return {
     source: null,
     currentTime: 0,
@@ -319,7 +276,7 @@ export const useVideoStore = create<VideoStudioState>((set, get) => {
     loadSource: async (filePath: string) => {
       const probe = await window.api.video.probe(filePath)
       const url = window.api.video.fileUrl(filePath)
-      const initial = makeDefaultClip(probe.duration, 1)
+      const initial = makeDefaultClip(probe.duration, nextClipName([]))
       // Loading a new source invalidates any prior SRT — captions belong
       // to the previous video, not this one. It also resets undo history:
       // steps recorded against the old source's duration make no sense here.
@@ -385,17 +342,45 @@ export const useVideoStore = create<VideoStudioState>((set, get) => {
     addClip: () => {
       const { source, clips } = get()
       if (!source) return
-      const next = makeDefaultClip(source.probe.duration, clips.length + 1)
+      const next = makeDefaultClip(
+        source.probe.duration,
+        nextClipName(clips.map((c) => c.name))
+      )
+      handAddedIds.add(next.id)
       set({
         ...snapshot(null),
         clips: [...clips, next],
         selectedClipId: next.id
       })
     },
-    addClipFromRange: (name, startSec, endSec) =>
-      appendRange(name, startSec, endSec, false) !== 'refused',
-    addScannedClip: (name, startSec, endSec, peakSec) =>
-      appendRange(name, startSec, endSec, true, peakSec),
+    // The highlight scanners' add: one range, one undo step (T-94).
+    addScannedClip: (name, startSec, endSec, peakSec) => {
+      const { source, clips } = get()
+      if (!source) return 'refused'
+      // Bug-fix (Phase 2.12): callers (auto-highlight finder, chat-spike
+      // panel) sometimes hand us a reversed range. Reject outright rather than
+      // producing a clip with negative duration that breaks export math.
+      if (!Number.isFinite(startSec) || !Number.isFinite(endSec)) return 'refused'
+      if (endSec <= startSec) return 'refused'
+      const duration = source.probe.duration
+      const safeStart = Math.max(0, Math.min(startSec, duration))
+      const safeEnd = Math.max(safeStart + 0.1, Math.min(endSec, duration))
+      const base = makeDefaultClip(duration, name)
+      const next: Clip = { ...base, startSec: safeStart, endSec: safeEnd }
+      if (peakSec !== undefined && Number.isFinite(peakSec)) next.peakSec = peakSec
+      const kept = clips.filter(
+        (c) => handAddedIds.has(c.id) || !isPristineWholeVideoClip(c, duration)
+      )
+      // ONE snapshot of the state before either change: the retirement and the
+      // add are a single undo step, so Ctrl+Z puts the whole-video clip back
+      // and takes the highlight away together (T-94).
+      set({
+        ...snapshot(null),
+        clips: [...kept, next],
+        selectedClipId: next.id
+      })
+      return kept.length < clips.length ? 'added-dropped-whole-video' : 'added'
+    },
     removeClip: (id) => {
       const { clips, selectedClipId } = get()
       const filtered = clips.filter((c) => c.id !== id)

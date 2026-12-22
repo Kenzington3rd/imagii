@@ -109,3 +109,15 @@ export interface ExportResult {
   outputPath: string
   durationMs: number
 }
+
+/**
+ * T-117 — the lowest "Clip N" no clip is using. Counting the list instead
+ * handed out a name twice after a delete, and two clips with one name export
+ * to one file name.
+ */
+export function nextClipName(existingNames: readonly string[]): string {
+  const used = new Set(existingNames)
+  let n = 1
+  while (used.has(`Clip ${n}`)) n++
+  return `Clip ${n}`
+}

@@ -1,7 +1,7 @@
 import { spawn, type ChildProcess } from 'node:child_process'
 import { mkdir } from 'node:fs/promises'
 import path from 'node:path'
-import { ffmpegPath } from './paths'
+import { ffmpegPath, uniqueOutputPath } from './paths'
 import { cancelledOr, killAsCancelled } from './cancelMark'
 import { guardOutput } from './partialOutput'
 import { cropToFrame } from './filters'
@@ -129,7 +129,8 @@ export async function makeKitDir(parentDir: string, clipName: string): Promise<s
   const safe = sanitizeFilename(clipName)
   const stamp = new Date().toISOString().slice(0, 10).replace(/-/g, '')
   const subDir = `${safe}-kit-${stamp}`
-  const fullPath = path.join(parentDir, subDir)
+  // T-117: a second kit today gets its own folder; the first one's files stay.
+  const fullPath = await uniqueOutputPath(parentDir, subDir)
   await mkdir(fullPath, { recursive: true })
   return fullPath
 }

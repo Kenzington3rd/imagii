@@ -359,8 +359,6 @@ export function registerRecordingIpc(): void {
         'recording:appendChunk chunk must be an ArrayBuffer or typed array'
       )
       const session = streamSessions.get(id)
-      // Plain throws (not assert) for session state: assert() only warns in
-      // production, and continuing here would write into a dead stream.
       if (!session) {
         throw new Error(
           'recording:appendChunk unknown session (already finalized or abandoned?)'

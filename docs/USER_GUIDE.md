@@ -356,7 +356,9 @@ Gather inspiration and grab ready-made stream assets. References has three tabs.
   re-centers itself if the display it was on is no longer connected. That
   happens whatever you choose in the restore banner.
 - **Exports are normal files on your disk.** Video, GIF, compilation, reframe,
-  and Clip Kit files go into the output folder you choose. Audio exports, caption
+  and Clip Kit files go into the output folder you choose, and never replace a
+  file that is already there: a repeat gets ` (2)`, ` (3)` and so on (a second
+  Clip Kit of the same clip on the same day gets its own folder). Audio exports, caption
   files, burned-in videos, recordings, and projects ask where to save them.
   Stream Graphics images are the exception: they download without asking.
 

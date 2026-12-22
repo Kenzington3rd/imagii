@@ -14,6 +14,32 @@ Entries are grouped by date. Most recent first.
 
 ---
 
+## 2026-12-22 — T-117: names that repeated, outputs that overwrote, and checks that could be switched off
+
+**Symptoms.** Exporting, making a GIF, compiling, reframing or compositing
+twice replaced the first file (ffmpeg runs with `-y` and every name came from
+the settings). Two clips could both be "Clip 2" (`clips.length + 1` after a
+delete) and so export to one path. `video:exportBatch` checked neither the crop
+nor the file name. `NODE_ENV=production` in the user's own environment turned
+every `assert()` behind the IPC validators into a console warning.
+
+**Fixes.** `uniqueOutputPath` (`main/ffmpeg/paths.ts`) adds ` (2)` before the
+extension, used by every ffmpeg output and by the Clip Kit folder, whose
+thumbnails and captions were overwritten the same way. `nextClipName` takes the
+lowest number not in use. Since that can hand "Clip 1" to a clip made by hand,
+the store remembers hand-added ids so a highlight scan never retires one.
+`assert()` always throws.
+
+**Also.** `addClipFromRange` (T-101) had no caller and is gone; its guards are
+tested through `addScannedClip`. Raw colors (T-104) are out of the renderer and
+`noRawColors.test.ts` keeps them out; artwork colors are its listed exception.
+
+**Rules.** An output name derived from settings is not a new name: ask the disk.
+A number derived from a list's length is not unique once things can be removed.
+A guard must not read the user's environment to decide whether to guard. A
+colour scanner needs its own positive cases: `\brgba(` misses the Tailwind
+`shadow-[0_0_4px_rgba(…)]` form, because `_` is a word character.
+
 ## 2026-12-22 — T-113: "+ Add text" made an export that could not run
 
 ### Bug (T-113) — default text was refused, controls did nothing, and keys and clips ignored the user

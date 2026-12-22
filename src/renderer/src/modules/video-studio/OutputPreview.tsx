@@ -5,6 +5,7 @@ import { outputSourceRect } from '@shared/safeZone'
 import { useVideoStore } from './store/videoStore'
 import { ALL_PLATFORM_IDS, PLATFORM_INFO } from './presets'
 import { PanelHeader } from '../../components/PanelHeader'
+import { BG_BASE } from '../../styles/tokens'
 
 /** Longest side of the preview canvas, in CSS pixels. */
 const PREVIEW_MAX_DIM = 240
@@ -52,7 +53,7 @@ export function OutputPreview({ videoElement }: OutputPreviewProps): JSX.Element
     const previewScale = previewScaleFor(targetW, targetH)
     canvas.width = Math.round(targetW * previewScale)
     canvas.height = Math.round(targetH * previewScale)
-    ctx.fillStyle = '#000'
+    ctx.fillStyle = BG_BASE
     ctx.fillRect(0, 0, canvas.width, canvas.height)
     try {
       ctx.drawImage(

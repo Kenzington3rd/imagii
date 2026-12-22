@@ -2153,6 +2153,20 @@ E2E names are "T-113: ..." in `video-core.spec.ts` unless stated.
 - **Video 4g - Find chat spikes (merge changed):** `chatLog.test.ts`; the existing panel tests.
 
 
+## Dispositions — T-117 (names, outputs, refusals)
+
+- **Video 4c - "+ Add clip" (naming changed):** takes the lowest "Clip N" not in use, and a clip added by hand is
+  never retired by a highlight scan: `videoStore.test.ts` "default clip names are never reused while in use",
+  `clip.test.ts`. The button's E2E rows are unchanged.
+- **Video 4k - Export / Clip Kit, 4g - GIF, Compile, Reframe, PiP (a repeat no longer replaces the file):**
+  media.spec.ts "a second job never overwrites the first" (two runs, two files, the first byte-identical);
+  `paths.test.ts`; the Clip Kit folder in `frame.test.ts`.
+- **Video 4k - Export refusal (negative):** `videoCropPayload.test.ts` "video:exportBatch refuses what it must not
+  write" asserts the exact toast sentence for a path-shaped file name and for a damaged crop, and that no job ran.
+  The panel cannot build a bad file name, and a damaged crop needs a hand-edited project, so there is no E2E.
+- **`addScannedClip` is now the only range-to-clip store action;** the `addClipFromRange` mentions in older rows
+  above are history.
+
 ## Dispositions — T-109 (the shell's guards)
 
 - **Renderer-crash dialog ("imagii had a problem and reloaded." / OK, Show recording):** shell.spec.ts "a

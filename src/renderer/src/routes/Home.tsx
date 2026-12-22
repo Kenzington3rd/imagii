@@ -12,6 +12,7 @@ import { useGlobalUndo } from '../hooks/useGlobalUndo'
 import { reportFailure } from '../lib/reportFailure'
 import { confirmReplaceWork } from '../lib/replaceWork'
 import { ERROR_TOAST_MS } from '@shared/userFacingError'
+import { ACCENT, ACCENT_MUTED, DANGER_STRONG, INK_MUTED, withAlpha } from '../styles/tokens'
 
 /** The one line for a project file imagii could not read (T-84). The validator's
  *  own reason ("videoStudio.clips not array") goes to the console. */
@@ -118,35 +119,35 @@ export function Home(): JSX.Element {
           title="Record"
           description="Record your screen or a window, with your webcam and mic, to one video file. Game and desktop sound are not captured."
           icon={<Icon name="record" size={26} />}
-          accent="rgba(244, 63, 94, 0.18)"
+          accent={withAlpha(DANGER_STRONG, 0.18)}
         />
         <NavCard
           to="/video"
           title="Video Studio"
           description="Trim and clip video, then export for TikTok, Reels, YouTube, X, or Facebook."
           icon={<Icon name="video" size={26} />}
-          accent="rgba(255, 49, 49, 0.18)"
+          accent={withAlpha(ACCENT, 0.18)}
         />
         <NavCard
           to="/audio"
           title="Audio Studio"
           description="Clean noise, level volume, and polish audio to podcast quality."
           icon={<Icon name="audio" size={26} />}
-          accent="rgba(168, 162, 158, 0.18)"
+          accent={withAlpha(INK_MUTED, 0.18)}
         />
         <NavCard
           to="/image"
           title="Stream Graphics"
           description="Templates for thumbnails, Twitch overlays, banners, and emotes — start from a preset or import your own image."
           icon={<Icon name="image" size={26} />}
-          accent="rgba(220, 38, 38, 0.18)"
+          accent={withAlpha(ACCENT_MUTED, 0.18)}
         />
         <NavCard
           to="/references"
           title="References"
           description="Search inspiration, save mood boards, and drop them onto the canvas as reference layers."
           icon={<Icon name="sparkle" size={26} />}
-          accent="rgba(168, 162, 158, 0.18)"
+          accent={withAlpha(INK_MUTED, 0.18)}
         />
       </div>
 

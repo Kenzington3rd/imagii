@@ -73,6 +73,8 @@ function validateExportJob(job: unknown, idx: number): asserts job is ExportJobS
   assertSafeAbsolutePath(job.outDir, `jobs[${idx}].outDir`)
   assertPlainObject(job.clip, `jobs[${idx}].clip`)
   const clip = job.clip
+  assertExportFileName(job.outputFilename)
+  assertExportCrop(clip, `jobs[${idx}].clip.cropRect`)
   assertFiniteNonNeg(clip.startSec, `jobs[${idx}].clip.startSec`)
   assertFiniteNonNeg(clip.endSec, `jobs[${idx}].clip.endSec`)
   assert((clip.endSec as number) > (clip.startSec as number), `jobs[${idx}].clip range invalid (endSec must exceed startSec)`)
@@ -96,6 +98,43 @@ function validateExportJob(job: unknown, idx: number): asserts job is ExportJobS
   // validate it at the boundary exactly like the platform id above.
   if (job.customPreset !== undefined && job.customPreset !== null) {
     assertCustomPreset(job.customPreset, `jobs[${idx}].customPreset`)
+  }
+}
+
+// T-117: these two refusals are read by the user, so they are thrown as whole
+// sentences rather than through assert() (T-84).
+
+/** `outputFilename` is joined onto the chosen folder, so it must stay in it.
+ *  Dots inside a name ("Wait..._youtube.mp4") are fine: without a separator
+ *  only "." and ".." themselves lead anywhere. */
+function assertExportFileName(name: unknown): void {
+  if (name === undefined) return
+  const plain =
+    typeof name === 'string' &&
+    name.trim() !== '' &&
+    name !== '.' &&
+    name !== '..' &&
+    !name.includes('\\') &&
+    path.basename(name) === name
+  if (!plain) {
+    throw new Error(
+      "Couldn't start that export: the file name has to be a plain name, not a path. " +
+        'Rename the clip and try again.'
+    )
+  }
+}
+
+/** A hand-edited project file can carry any crop; it becomes `crop=` args. */
+function assertExportCrop(clip: Record<string, unknown>, field: string): void {
+  try {
+    assertOptionalCropRect(clip.cropRect, field)
+  } catch (err) {
+    console.error('[export] refused crop:', err)
+    const name = String(clip.name ?? '').replace(/\s+/g, ' ').slice(0, 40)
+    throw new Error(
+      `Couldn't start that export: the crop on "${name}" is damaged. ` +
+        'Tick Crop above the player, press Reset, then export again.'
+    )
   }
 }
 

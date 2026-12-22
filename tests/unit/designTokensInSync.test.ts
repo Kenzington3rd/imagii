@@ -7,6 +7,8 @@ import {
   ACCENT,
   ACCENT_MUTED,
   EMBER,
+  SIGNAL_CYAN,
+  SIGNAL_PINK,
   INK_BASE,
   INK_MUTED,
   INK_DIM,
@@ -56,6 +58,11 @@ describe('design tokens stay in sync (tokens.ts vs tailwind.config.js)', () => {
 
   // T-56: `bg-ember` is what the Timeline playhead is drawn with, so the
   // className half of the ember token has to exist and has to match.
+  it('the signal marks match', () => {
+    const { signal } = tailwindConfig.theme.extend.colors
+    expect(signal).toEqual({ pink: SIGNAL_PINK, cyan: SIGNAL_CYAN })
+  })
+
   it('the ember highlight matches', () => {
     expect(colors.ember).toBe(EMBER)
   })

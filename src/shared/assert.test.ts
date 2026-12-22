@@ -32,11 +32,10 @@ describe('assert in production', () => {
     process.env.NODE_ENV = prevEnv
   })
 
-  it('warns instead of throwing when NODE_ENV=production', () => {
-    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined)
-    expect(() => assert(false, 'prod should warn')).not.toThrow()
-    expect(warn).toHaveBeenCalledWith(expect.stringContaining('prod should warn'))
-    warn.mockRestore()
+  it('still throws when NODE_ENV=production (T-117)', () => {
+    // A user's environment can set NODE_ENV; it must not turn every IPC
+    // validator into a warning.
+    expect(() => assert(false, 'prod must throw')).toThrow(AssertionError)
   })
 })
 

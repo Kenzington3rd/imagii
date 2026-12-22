@@ -4,6 +4,7 @@ import type { TutorialDef, TutorialStep } from '../tutorials/types'
 import { useFocusTrap } from '../hooks/useFocusTrap'
 import { Icon } from './Icon'
 import { ACCENT } from '../styles/tokens'
+import { BG_BASE, withAlpha } from '../styles/tokens'
 
 /** A box in viewport coordinates — the thing a step points at. */
 export interface Rect {
@@ -209,7 +210,7 @@ export function Tutorial({ def, onClose }: TutorialProps): JSX.Element | null {
         <rect
           width="100%"
           height="100%"
-          fill="rgba(12, 8, 8, 0.78)"
+          fill={withAlpha(BG_BASE, 0.78)}
           mask="url(#tutorial-mask)"
           onClick={() => next()}
         />

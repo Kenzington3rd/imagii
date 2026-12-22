@@ -1,5 +1,5 @@
 import { computeCropBox, type CropBox } from '@shared/safeZone'
-import { ACCENT } from '../../styles/tokens'
+import { ACCENT, EMBER, SIGNAL_CYAN, SIGNAL_PINK } from '../../styles/tokens'
 
 interface SafeZoneOverlayProps {
   /** The picture's rectangle inside the player box, in CSS pixels — see
@@ -17,9 +17,9 @@ export const RATIO_VALUE: Record<string, number> = {
 }
 
 const RATIO_COLOR: Record<string, string> = {
-  '9:16': '#f472b6',
-  '1:1': '#fbbf24',
-  '4:5': '#22d3ee',
+  '9:16': SIGNAL_PINK,
+  '1:1': EMBER,
+  '4:5': SIGNAL_CYAN,
   '16:9': ACCENT
 }
 

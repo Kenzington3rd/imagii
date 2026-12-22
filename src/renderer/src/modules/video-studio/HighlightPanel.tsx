@@ -17,7 +17,7 @@ import {
 import { Icon } from '../../components/Icon'
 import { PanelHeader } from '../../components/PanelHeader'
 import { reportFailure } from '../../lib/reportFailure'
-import { ACCENT } from '../../styles/tokens'
+import { ACCENT, EMBER, SIGNAL_PINK } from '../../styles/tokens'
 
 function formatTime(seconds: number): string {
   const m = Math.floor(seconds / 60)
@@ -232,8 +232,8 @@ export function HighlightPanel(): JSX.Element | null {
               </div>
               <div className="grid grid-cols-3 gap-2 mt-0.5">
                 <SignalBar label="Audio" value={h.signals.audioScore} color={ACCENT} />
-                <SignalBar label="Chat" value={h.signals.chatDensityScore} color="#f472b6" />
-                <SignalBar label="Hype" value={h.signals.hypeWordScore} color="#fbbf24" />
+                <SignalBar label="Chat" value={h.signals.chatDensityScore} color={SIGNAL_PINK} />
+                <SignalBar label="Hype" value={h.signals.hypeWordScore} color={EMBER} />
               </div>
               {h.topChatMessages.length > 0 ? (
                 <div className="text-ink-dim italic truncate">

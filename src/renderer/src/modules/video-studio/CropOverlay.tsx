@@ -1,6 +1,7 @@
 import { Rnd } from 'react-rnd'
 import type { CropBox } from '@shared/safeZone'
 import { useVideoStore } from './store/videoStore'
+import { BG_BASE, withAlpha } from '../../styles/tokens'
 
 export type AspectMode = 'free' | '16:9' | '9:16' | '1:1' | '4:5'
 
@@ -190,7 +191,7 @@ export function CropOverlay({ rect, aspect }: CropOverlayProps): JSX.Element | n
         }}
         className="pointer-events-auto border-2 border-accent"
         style={{
-          boxShadow: '0 0 0 9999px rgba(0,0,0,0.5)',
+          boxShadow: `0 0 0 9999px ${withAlpha(BG_BASE, 0.5)}`,
           boxSizing: 'border-box'
         }}
       />

@@ -38,6 +38,8 @@ a rename, not a redesign.
 | `warn` | `#fcd34d` | Caution / "this needs setup" — **text**. 12.6:1 on `bg-elevated`, 10.4:1 on an `ember/10` wash. |
 | `ok` | `#6ee7b7` | Healthy, ready, passed — **text**. 12.0:1 on `bg-elevated`, 8.2:1 on an `ok-strong/20` wash. |
 | `ok-strong` | `#34d399` | Ok as a **mark**: meter bars, status dots, borders, washes. 10.1:1 on `bg-base`. |
+| `signal-pink` | `#f472b6` | Telling signals apart: the highlight "Chat" bar, the 9:16 guide. 6.9:1 on `bg-elevated`. |
+| `signal-cyan` | `#22d3ee` | The 4:5 guide. 10:1 on `bg-elevated`. |
 
 There is deliberately **no `warn-strong`** — `amber-400` is `ember` to the
 byte, so warning surfaces use the ember token rather than a second name
@@ -67,26 +69,17 @@ copied from. In a className, use Tailwind's own `/NN` suffix
 **Font:** Inter (`font-sans`), with `system-ui` fallbacks. One family,
 weights 400/500/600.
 
-**Documented raw-color exceptions.** Four places use raw hex / rgba
-deliberately; nowhere else may:
-
-- **NavCard accent washes.** Per-studio NavCard accents on the Home
-  screen use one-off rgba values (each studio has a tint).
-- **AppToaster.** The toast styling passes raw hex because the toaster
-  renders outside the Tailwind-themed tree.
-- **ErrorBoundary.** The render-error fallback (`components/ErrorBoundary.tsx`)
-  uses inline-style raw hex on purpose — the error may originate in
-  layout itself, so the fallback avoids Tailwind classes that depend on
-  shared layout context.
-- **Document content** (T-71). `image-studio/templates.ts`,
-  `references/assetCatalog.ts`, and the blank page's `background:
-  '#ffffff'` in `canvasStore.ts` describe **artwork**, not chrome: they
-  are compositions with per-template alphas that a designer tuned by eye,
-  and they end up as pixels inside the user's exported PNG. A chrome
-  retheme must not silently redesign a shipped template. The line: the
-  app's own **default marks** — the fill and stroke a freshly drawn
-  rect / ellipse / line / text layer comes out in — DO follow the tokens,
-  because a user expects new shapes to arrive in imagii's colors.
+**Documented raw-color exception: document content** (T-71, T-117).
+`image-studio/templates.ts`, `references/assetCatalog.ts`, the blank canvas's
+white paper (`canvasStore.ts`, `BlankCanvasDialog.tsx`) and a new text
+overlay's white (`TextOverlayEditor.tsx`) describe **the user's artwork**, not
+chrome: they end up as pixels inside an exported PNG or video, and a chrome
+retheme must not silently redesign them. The line: the app's own **default
+marks** — the fill and stroke a freshly drawn rect / ellipse / line / text
+layer comes out in — DO follow the tokens. Nothing else may use raw color:
+`tests/unit/noRawColors.test.ts` scans `src/renderer` for hex, `rgb()` and
+`black`/`white` classes, and its allowlist is this paragraph. A video
+letterbox and every scrim use `bg-base`, not pure black.
 
 **Text on a semantic fill.** Any token used as a `bg-*` under text needs
 its own pairing checked — the fill tones (`accent`, `danger-strong`,
@@ -128,7 +121,7 @@ SafeZoneWarningModal, FixWizard, ThumbnailVariants, CustomPresetManager,
 HotkeyOverlay and NameDialog all use `<Modal>`. The only "modal-shaped"
 UIs that DON'T use it are the image-studio and audio-studio export bars,
 which are inline panels, not dialogs. If you find yourself writing
-`fixed inset-0 bg-black/70` again, stop — that's a bug.
+`fixed inset-0 bg-bg-base/70` again, stop — that's a bug.
 
 **A dialog with nothing to decide has one dismiss control, and it says "Close"**
 (T-92). Not "Esc", "✕", "Done" or "Cancel": the header's Close is the control, and
@@ -160,7 +153,7 @@ third layer; compose `<Modal>` and inherit the one that exists.
 - **Side panels** use a responsive grid:
   `grid-cols-1 lg:grid-cols-[1fr_clamp(MIN,PCT,MAX)]`. Never a fixed
   pixel panel width — see "Resolution" below.
-- **Modals** are `fixed inset-0` with a `bg-black/70` scrim, a centered
+- **Modals** are `fixed inset-0` with a `bg-bg-base/70` scrim, a centered
   `bg-elevated` card, `max-w-*` + `max-h-[NNvh]`, and a header row with
   a close control.
 - **Spacing** is Tailwind's scale. Cards: `p-3` to `p-6`. Gaps between

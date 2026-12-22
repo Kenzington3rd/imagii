@@ -292,7 +292,7 @@ export function MoodBoardPanel(): JSX.Element {
                           onError={() => markMissing([item.cachedThumbPath!])}
                         />
                       )}
-                      <div className="absolute inset-0 opacity-0 group-hover:opacity-100 transition-opacity bg-black/60 flex flex-col items-center justify-center gap-2 p-2 text-center">
+                      <div className="absolute inset-0 opacity-0 group-hover:opacity-100 transition-opacity bg-bg-base/60 flex flex-col items-center justify-center gap-2 p-2 text-center">
                         <span className="text-xs text-ink-base line-clamp-2">{item.title}</span>
                         <button
                           className="btn-primary px-3 py-1 text-xs"

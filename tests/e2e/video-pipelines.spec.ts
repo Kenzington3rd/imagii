@@ -876,7 +876,7 @@ test.describe('ChatHighlightPanel', () => {
       // addPeak clamps BOTH ends to the source now. This log's spike sits at
       // 0:30 — past the end of a 2 s video — so the clamped range collapses
       // and there is no clip to make. Before T-48 the end was clamped and
-      // the start was not, the range came out reversed, addClipFromRange
+      // the start was not, the range came out reversed, the store
       // refused it in silence, and the panel toasted "Clip added" anyway.
       await card.locator('textarea').fill(chatLogWithOneSpike())
       await analyze.click()

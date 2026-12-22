@@ -1,5 +1,6 @@
 import { Link } from 'react-router-dom'
 import type { ReactNode } from 'react'
+import { ACCENT, withAlpha } from '../styles/tokens'
 
 interface NavCardProps {
   to: string
@@ -17,7 +18,7 @@ export function NavCard({ to, title, description, icon, accent }: NavCardProps):
     >
       <div
         className="w-12 h-12 rounded-lg flex items-center justify-center text-2xl"
-        style={{ background: accent ?? 'rgba(255, 49, 49, 0.15)' }}
+        style={{ background: accent ?? withAlpha(ACCENT, 0.15) }}
       >
         {icon}
       </div>

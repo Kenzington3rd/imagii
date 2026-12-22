@@ -264,8 +264,8 @@ describe('T-94 — only the highlight scanners retire the whole-video clip', () 
   // The store's unit tests prove WHAT addScannedClip does; this pins WHO calls
   // it. The distinction is the whole feature: a manual "+ Add clip" is the
   // user making a clip on purpose and must never delete one, and a scanner's
-  // "+ Clip" that quietly went back to addClipFromRange would put the
-  // three-hour VOD back into every export. E2E: video-pipelines.spec.ts.
+  // "+ Clip" that went through the manual `addClip` would put the three-hour
+  // VOD back into every export. E2E: video-pipelines.spec.ts.
   const scanners = [
     'modules/video-studio/HighlightPanel.tsx',
     'modules/video-studio/ChatHighlightPanel.tsx'
@@ -274,7 +274,6 @@ describe('T-94 — only the highlight scanners retire the whole-video clip', () 
   it.each(scanners)('%s adds through addScannedClip, and says so when it retired a clip', (file) => {
     const panel = read(file)
     expect(panel).toMatch(/useVideoStore\(\(s\) => s\.addScannedClip\)/)
-    expect(panel).not.toMatch(/addClipFromRange/)
     expect(panel).toMatch(/added === 'added-dropped-whole-video'/)
     expect(panel).toMatch(/toast\(WHOLE_VIDEO_DROPPED_MESSAGE/)
   })

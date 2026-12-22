@@ -1,6 +1,6 @@
 import { spawn, type ChildProcess } from 'node:child_process'
 import path from 'node:path'
-import { ffmpegPath } from './paths'
+import { ffmpegPath, uniqueOutputPath } from './paths'
 import { cropToFrame, type SourceDimensions } from './filters'
 import { probeVideo } from './probe'
 import { cancelledOr, killAsCancelled } from './cancelMark'
@@ -54,7 +54,7 @@ export async function runGifExport(
   isCancelled: () => boolean = () => false
 ): Promise<{ outputPath: string }> {
   const base = path.parse(spec.sourcePath).name
-  const outputPath = path.join(
+  const outputPath = await uniqueOutputPath(
     spec.outDir,
     `${base}_${spec.width}px_${Math.round(spec.fps)}fps.gif`
   )

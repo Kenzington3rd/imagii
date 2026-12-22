@@ -408,7 +408,7 @@ export function Canvas(): JSX.Element {
         onMouseMove={handleMouseMove}
         onMouseUp={handleMouseUp}
         style={{
-          boxShadow: '0 8px 32px rgba(0,0,0,0.4)',
+          boxShadow: `0 8px 32px ${withAlpha(BG_BASE, 0.4)}`,
           // See-through canvases show a checkerboard so their edges are
           // visible. CSS only, so it never reaches an export (T-54).
           background:

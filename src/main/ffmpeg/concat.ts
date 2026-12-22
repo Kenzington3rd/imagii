@@ -2,7 +2,7 @@ import { spawn, type ChildProcess } from 'node:child_process'
 import { writeFile, unlink } from 'node:fs/promises'
 import path from 'node:path'
 import { tmpdir } from 'node:os'
-import { ffmpegPath } from './paths'
+import { ffmpegPath, uniqueOutputPath } from './paths'
 import { cropToFrame, even, EVEN_DIMENSIONS_FILTER, type SourceDimensions } from './filters'
 import { probeVideo } from './probe'
 import { cancelledOr, killAsCancelled } from './cancelMark'
@@ -185,7 +185,7 @@ export async function runConcat(
   await writeFile(listFilePath, listContent, 'utf8')
 
   const base = path.parse(spec.sourcePath).name
-  const outputPath = path.join(spec.outDir, `${base}_compilation.mp4`)
+  const outputPath = await uniqueOutputPath(spec.outDir, `${base}_compilation.mp4`)
   const discardPartial = await guardOutput(outputPath)
   if (isCancelled()) throw new CancelledError()
 
@@ -257,7 +257,7 @@ export async function runPipComposite(
   jobId: string,
   basePath: string,
   overlayPath: string,
-  outputPath: string,
+  requestedPath: string,
   options: {
     overlayWidth: number
     position: 'top-left' | 'top-right' | 'bottom-left' | 'bottom-right'
@@ -277,6 +277,10 @@ export async function runPipComposite(
   if (isCancelled()) throw new CancelledError()
   const { duration: baseDuration } = await probeVideo(basePath)
 
+  const outputPath = await uniqueOutputPath(
+    path.dirname(requestedPath),
+    path.basename(requestedPath)
+  )
   const discardPartial = await guardOutput(outputPath)
   // T-98: a Cancel during the probe had no child to kill.
   if (isCancelled()) throw new CancelledError()

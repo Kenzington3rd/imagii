@@ -12,6 +12,7 @@ import { tmpdir } from 'node:os'
 const handlers = new Map<string, (e: unknown, req: unknown) => Promise<unknown>>()
 const runConcat = vi.fn(async () => ({ outputPath: '/out/compilation.mp4' }))
 const runGifExport = vi.fn(async () => ({ outputPath: '/out/clip.gif' }))
+const runExportJob = vi.fn(async () => ({ outputPath: '/out/a.mp4' }))
 
 vi.mock('electron', () => ({
   ipcMain: {
@@ -32,6 +33,12 @@ vi.mock('../ffmpeg/concat', () => ({
 vi.mock('../ffmpeg/gif', () => ({
   runGifExport: (...args: unknown[]) => (runGifExport as (...a: unknown[]) => unknown)(...args),
   cancelGifJob: vi.fn()
+}))
+
+vi.mock('../ffmpeg/export', () => ({
+  runExportJob: (...args: unknown[]) => (runExportJob as (...a: unknown[]) => unknown)(...args),
+  cancelExportJob: vi.fn(),
+  cancelAllExportJobs: vi.fn()
 }))
 
 const { registerVideoIpc } = await import('./video')
@@ -71,6 +78,7 @@ const gif = (extra: Record<string, unknown>): Promise<unknown> =>
 beforeEach(() => {
   runConcat.mockClear()
   runGifExport.mockClear()
+  runExportJob.mockClear()
   handlers.clear()
   registerVideoIpc()
 })
@@ -139,4 +147,54 @@ describe('video:exportGif crop (T-96)', () => {
     await expect(gif({ cropRect: crop })).rejects.toThrow(/cropRect/)
     expect(runGifExport).not.toHaveBeenCalled()
   })
+})
+
+// T-117: the export batch is the third door a crop and a file name come
+// through, and it was the one that checked neither.
+describe('video:exportBatch refuses what it must not write', () => {
+  const batch = (
+    over: Record<string, unknown>,
+    clip: Record<string, unknown> = {}
+  ): Promise<unknown> =>
+    call('video:exportBatch', [
+      {
+        jobId: 'job-1',
+        sourcePath: source,
+        outDir,
+        preset: 'youtube',
+        clip: { id: 'c', name: 'Clip 1', startSec: 0, endSec: 2, textOverlays: [], ...clip },
+        ...over
+      }
+    ] as unknown as Record<string, unknown>)
+
+  it.each([
+    ['../x.mp4'],
+    ['sub/x.mp4'],
+    ['sub\\x.mp4'],
+    [path.join(outDir, 'x.mp4')],
+    ['..'],
+    ['.'],
+    ['   '],
+    [42]
+  ])('a file name of %j, in plain words', async (outputFilename) => {
+    await expect(batch({ outputFilename })).rejects.toThrow(
+      /^Couldn't start that export: the file name has to be a plain name, not a path\./
+    )
+    expect(runExportJob).not.toHaveBeenCalled()
+  })
+
+  it('a damaged crop, naming the clip and the way out', async () => {
+    await expect(batch({}, { cropRect: { x: 0, y: 0, w: 5, h: 1 } })).rejects.toThrow(
+      /^Couldn't start that export: the crop on "Clip 1" is damaged\. Tick Crop above the player, press Reset/
+    )
+    expect(runExportJob).not.toHaveBeenCalled()
+  })
+
+  it.each([['source_Wait..._youtube.mp4'], ['clip (2).mp4']])(
+    'but lets an ordinary name like %j through',
+    async (outputFilename) => {
+      await batch({ outputFilename }, { cropRect: GOOD_CROP })
+      expect(runExportJob).toHaveBeenCalledTimes(1)
+    }
+  )
 })

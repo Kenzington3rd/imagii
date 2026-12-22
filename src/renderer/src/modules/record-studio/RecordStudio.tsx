@@ -848,7 +848,7 @@ export function RecordStudio(): JSX.Element {
         <div className="relative flex flex-col gap-4">
           <video
             ref={previewRef}
-            className="w-full max-h-[60vh] bg-black rounded"
+            className="w-full max-h-[60vh] bg-bg-base rounded"
             muted
             playsInline
           />

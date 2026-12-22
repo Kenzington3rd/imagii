@@ -128,7 +128,7 @@ export function Modal({
   // coachmark is clickable rather than dimmed underneath it.
   return (
     <div
-      className="fixed inset-0 z-[1200] bg-black/70 flex items-center justify-center p-6"
+      className="fixed inset-0 z-[1200] bg-bg-base/70 flex items-center justify-center p-6"
       onClick={() => {
         if (closeOnScrimClick) onClose()
       }}
