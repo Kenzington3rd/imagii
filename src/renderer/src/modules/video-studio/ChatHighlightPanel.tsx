@@ -1,16 +1,14 @@
-import { useState } from 'react'
 import toast from 'react-hot-toast'
 import { parseChatLog, type ChatMessage } from '@shared/chatLog'
 import { countOf } from '@shared/plural'
-import { WHOLE_VIDEO_DROPPED_MESSAGE, useVideoStore } from './store/videoStore'
+import {
+  WHOLE_VIDEO_DROPPED_MESSAGE,
+  useVideoJobs,
+  useVideoStore,
+  type ChatPeak
+} from './store/videoStore'
 import { Icon } from '../../components/Icon'
 import { PanelHeader } from '../../components/PanelHeader'
-
-interface ChatPeak {
-  bucketStart: number
-  count: number
-  topMessages: string[]
-}
 
 function findPeaks(msgs: ChatMessage[], bucketSec: number, padSec: number): ChatPeak[] {
   if (msgs.length === 0) return []
@@ -58,10 +56,13 @@ function formatTime(seconds: number): string {
 export function ChatHighlightPanel(): JSX.Element | null {
   const source = useVideoStore((s) => s.source)
   const addScannedClip = useVideoStore((s) => s.addScannedClip)
-  const [chatText, setChatText] = useState('')
-  const [bucketSec, setBucketSec] = useState(10)
-  const [padSec, setPadSec] = useState(15)
-  const [peaks, setPeaks] = useState<ChatPeak[] | null>(null)
+  // T-112: the pasted log and the spikes found in it outlive this panel.
+  const { chatText, bucketSec, padSec, peaks } = useVideoJobs((s) => s.chatSpikes)
+  const patch = useVideoJobs((s) => s.patch)
+  const setChatText = (next: string): void => patch('chatSpikes', { chatText: next })
+  const setBucketSec = (next: number): void => patch('chatSpikes', { bucketSec: next })
+  const setPadSec = (next: number): void => patch('chatSpikes', { padSec: next })
+  const setPeaks = (next: ChatPeak[]): void => patch('chatSpikes', { peaks: next })
 
   if (!source) return null
 

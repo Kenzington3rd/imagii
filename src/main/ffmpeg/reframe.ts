@@ -3,6 +3,8 @@ import { ffmpegPath } from './paths'
 import { probeVideo } from './probe'
 import { even } from './filters'
 import { cancelledOr, killAsCancelled } from './cancelMark'
+import { guardOutput } from './partialOutput'
+import { CancelledError } from '../../shared/cancel'
 
 export type ReframePosition = 'left' | 'center' | 'right'
 
@@ -71,7 +73,8 @@ function computeCropOffset(
 
 export async function runReframe(
   spec: ReframeJobSpec,
-  onProgress: (p: ReframeProgress) => void
+  onProgress: (p: ReframeProgress) => void,
+  isCancelled: () => boolean = () => false
 ): Promise<{ outputPath: string; durationMs: number }> {
   const startedAt = Date.now()
   onProgress({ jobId: spec.jobId, phase: 'analyzing', percent: 0 })
@@ -140,6 +143,9 @@ export async function runReframe(
   ]
 
   const totalDuration = Math.max(0.1, spec.endSec - spec.startSec)
+  const discardPartial = await guardOutput(spec.outputPath)
+  // T-98: a Cancel during the probe had no child to kill.
+  if (isCancelled()) throw new CancelledError()
   onProgress({ jobId: spec.jobId, phase: 'rendering', percent: 0 })
 
   await new Promise<void>((resolve, reject) => {
@@ -174,7 +180,7 @@ export async function runReframe(
 
     child.on('error', (e) => {
       activeJobs.delete(spec.jobId)
-      reject(cancelledOr(child, e))
+      void discardPartial().then(() => reject(cancelledOr(child, e)))
     })
     child.on('close', (code) => {
       activeJobs.delete(spec.jobId)
@@ -182,7 +188,8 @@ export async function runReframe(
         onProgress({ jobId: spec.jobId, phase: 'done', percent: 100 })
         resolve()
       } else {
-        reject(cancelledOr(child, new Error(`reframe exit ${code}: ${stderr.slice(-500)}`)))
+        const failure = new Error(`reframe exit ${code}: ${stderr.slice(-500)}`)
+        void discardPartial().then(() => reject(cancelledOr(child, failure)))
       }
     })
   })

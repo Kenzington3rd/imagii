@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import WaveSurfer from 'wavesurfer.js'
 import RegionsPlugin, { type Region } from 'wavesurfer.js/dist/plugins/regions.esm.js'
 import { useAudioStore } from './state/audioStore'
+import { audioCodecLabel } from '@shared/audio'
 import { VolumeMeter } from './VolumeMeter'
 import { Icon } from '../../components/Icon'
 import { ACCENT, ACCENT_MUTED, EMBER, withAlpha } from '../../styles/tokens'
@@ -168,7 +169,7 @@ export function WaveformView(): JSX.Element | null {
           {formatTime(time)} / {formatTime(source.probe.duration)}
         </div>
         <div className="ml-auto text-xs text-ink-dim">
-          {source.probe.sampleRate} Hz · {source.probe.channels} ch · {source.probe.codec}
+          {source.probe.sampleRate} Hz · {source.probe.channels} ch · {audioCodecLabel(source.probe.codec)}
         </div>
       </div>
       <VolumeMeter audioElement={mediaEl} />

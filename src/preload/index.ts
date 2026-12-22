@@ -33,13 +33,22 @@ const api: ImagiiApi = {
   video: {
     probe: (filePath: string) => ipcRenderer.invoke('video:probe', filePath),
     pickFile: () => ipcRenderer.invoke('video:pickFile'),
-    convertForImport: (filePath: string) => ipcRenderer.invoke('video:convertForImport', filePath),
+    convertForImport: (filePath: string, jobId?: string) =>
+      ipcRenderer.invoke('video:convertForImport', { filePath, jobId }),
+    cancelConvert: (jobId: string) => ipcRenderer.invoke('video:cancelConvert', jobId),
+    onConvertProgress: (handler) => {
+      const listener = (_e: unknown, p: Parameters<typeof handler>[0]): void => handler(p)
+      ipcRenderer.on('video:convertProgress', listener)
+      return () => ipcRenderer.removeListener('video:convertProgress', listener)
+    },
     pickOutputDir: () => ipcRenderer.invoke('video:pickOutputDir'),
     // Bug-fix (2026-08-14): must be the SAME builder the protocol
     // handler's parser mirrors. The old inline copy here disagreed with
     // the handler and no media ever loaded — see src/shared/fileUrl.ts.
     fileUrl: (filePath: string) => pathToImagiiFileUrl(filePath),
-    exportBatch: (jobs: ExportJobSpec[]) => ipcRenderer.invoke('video:exportBatch', jobs),
+    exportBatch: (jobs: ExportJobSpec[], batchId?: string) =>
+      ipcRenderer.invoke('video:exportBatch', jobs, batchId),
+    cancelBatch: (batchId: string) => ipcRenderer.invoke('video:cancelBatch', batchId),
     cancel: (jobId: string) => ipcRenderer.invoke('video:cancel', jobId),
     cancelAll: () => ipcRenderer.invoke('video:cancelAll'),
     revealInFolder: (filePath: string) => ipcRenderer.invoke('video:revealInFolder', filePath),
@@ -135,6 +144,7 @@ const api: ImagiiApi = {
     openModelsFolder: () => ipcRenderer.invoke('captions:openModelsFolder'),
     // Round 17 B6: cancel an in-flight caption burn-in from the panel.
     cancelBurnIn: () => ipcRenderer.invoke('captions:cancelBurnIn'),
+    cancelTranscribe: (jobId: string) => ipcRenderer.invoke('captions:cancelTranscribe', jobId),
     onProgress: (handler: (p: CaptionsProgress) => void) => {
       const listener = (_e: unknown, p: CaptionsProgress): void => handler(p)
       ipcRenderer.on('captions:progress', listener)

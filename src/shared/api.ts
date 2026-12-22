@@ -84,10 +84,15 @@ export interface ImagiiApi {
     probe(filePath: string): Promise<VideoProbe>
     pickFile(): Promise<string | null>
     /** Round 20: transcode a non-native container to an mp4 working copy. */
-    convertForImport(filePath: string): Promise<string>
+    convertForImport(filePath: string, jobId?: string): Promise<string>
+    cancelConvert(jobId: string): Promise<boolean>
+    /** `percent` is absent when the source's length is unknown. */
+    onConvertProgress(handler: (p: { jobId: string; percent?: number }) => void): Unsubscribe
     pickOutputDir(): Promise<string | null>
     fileUrl(filePath: string): string
-    exportBatch(jobs: ExportJobSpec[]): Promise<ExportResult[]>
+    exportBatch(jobs: ExportJobSpec[], batchId?: string): Promise<ExportResult[]>
+    /** Stop one batch (its running job, its thumbnails and all not yet started). */
+    cancelBatch(batchId: string): Promise<void>
     cancel(jobId: string): Promise<boolean>
     cancelAll(): Promise<void>
     revealInFolder(filePath: string): Promise<void>
@@ -124,6 +129,7 @@ export interface ImagiiApi {
       sourcePath: string
       timeSec: number
       outputPath: string
+      batchId?: string
     }): Promise<{ outputPath: string }>
     makeKitDir(params: { parentDir: string; clipName: string }): Promise<string>
     onHighlightProgress(
@@ -213,6 +219,7 @@ export interface ImagiiApi {
     openBinFolder(): Promise<void>
     openModelsFolder(): Promise<void>
     // Round 17 B6
+    cancelTranscribe(jobId: string): Promise<boolean>
     cancelBurnIn(): Promise<boolean>
     onProgress(handler: (p: CaptionsProgress) => void): Unsubscribe
     installModel(): Promise<{ ok: true; path: string } | { ok: false; reason: string }>

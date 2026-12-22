@@ -1,5 +1,6 @@
 import { create } from 'zustand'
 import type {
+  AudioJobProgress,
   AudioProbe,
   ChainSpec,
   CutRegion,
@@ -83,17 +84,20 @@ export const useAudioStore = create<AudioStudioState>((set, get) => ({
         history: { past: [], future: [] },
         currentTime: 0
       })
+      useAudioJob.getState().resetForNewSource()
     } finally {
       set({ loading: false })
     }
   },
-  clearSource: () =>
+  clearSource: () => {
+    useAudioJob.getState().resetForNewSource()
     set({
       source: null,
       chain: DEFAULT_CHAIN_SPEC,
       history: { past: [], future: [] },
       currentTime: 0
-    }),
+    })
+  },
   setCurrentTime: (t) => set({ currentTime: t }),
 
   patchChain: (patch) => {
@@ -164,3 +168,84 @@ export const useAudioStore = create<AudioStudioState>((set, get) => ({
   canUndo: () => get().history.past.length > 0,
   canRedo: () => get().history.future.length > 0
 }))
+
+// ─── T-112: the running export ────────────────────────────────────────────
+//
+// Kept outside the panel so leaving Audio Studio and coming back shows the
+// same bar and a working Cancel, and outside `useAudioStore` so progress never
+// re-arms the autosave or reaches a project file.
+
+type AudioPass = AudioJobProgress['pass']
+
+/** Which passes this export will make; decides each one's share of the bar. */
+export interface AudioPassPlan {
+  /** Loudness is on, so a measuring pass comes first. */
+  measure: boolean
+  /** Video re-attach that must re-encode the picture (the chain has cuts). */
+  mux: boolean
+}
+
+/**
+ * One continuous bar over passes that each count from 0 (T-100): measuring is
+ * the first 30%, rendering the rest, and a picture re-encode, when there is
+ * one, takes the last 40%.
+ */
+export function audioOverallPercent(pass: AudioPass, percent: number, plan: AudioPassPlan): number {
+  const renderEnd = plan.mux ? 60 : 100
+  const renderStart = plan.measure ? (plan.mux ? 20 : 30) : 0
+  const [from, to] =
+    pass === 'measure'
+      ? [0, renderStart]
+      : pass === 'render'
+        ? [renderStart, renderEnd]
+        : [renderEnd, 100]
+  return from + ((to - from) * Math.min(100, Math.max(0, percent))) / 100
+}
+
+export interface AudioExportJob {
+  jobId: string
+  pass: AudioPass
+  plan: AudioPassPlan
+  /** Of the whole export, not of the current pass. */
+  percent: number
+  outputPath?: string
+  stopped?: 'Canceled' | 'Failed'
+}
+
+interface AudioJobState {
+  running: boolean
+  job: AudioExportJob | null
+  start: (job: AudioExportJob) => void
+  finish: (patch: Partial<AudioExportJob>) => void
+  progress: (p: AudioJobProgress) => void
+  resetForNewSource: () => void
+}
+
+export const useAudioJob = create<AudioJobState>((set, get) => ({
+  running: false,
+  job: null,
+  start: (job) => set({ running: true, job }),
+  finish: (patch) => {
+    const job = get().job
+    set({ running: false, job: job ? { ...job, ...patch } : null })
+  },
+  progress: (p) => {
+    const job = get().job
+    if (!job || job.jobId !== p.jobId) return
+    const overall = audioOverallPercent(p.pass, p.percent, job.plan)
+    // Never backwards.
+    set({ job: { ...job, pass: p.pass, percent: Math.max(job.percent, overall) } })
+  },
+  resetForNewSource: () => {
+    if (!get().running) set({ job: null })
+  }
+}))
+
+let audioListenerOn = false
+
+/** Registered once for the life of the app; see ensureVideoJobListeners. */
+export function ensureAudioJobListener(): void {
+  if (audioListenerOn) return
+  audioListenerOn = true
+  window.api.audio.onProgress((p) => useAudioJob.getState().progress(p))
+}

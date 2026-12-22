@@ -2,6 +2,7 @@ import { describe, it, expect } from 'vitest'
 import {
   AUDIO_FORMAT_LABELS,
   AUDIO_PASS_LABELS,
+  audioCodecLabel,
   AUDIO_SAVE_FORMATS,
   audioFileExtension,
   clampLufs,
@@ -64,5 +65,13 @@ describe('the loudness target field (T-111)', () => {
     for (const text of ['', '  ', '-', 'loud', 'Infinity']) {
       expect(clampLufsTarget(text, -14)).toBe(-14)
     }
+  })
+})
+
+describe('audioCodecLabel (T-100)', () => {
+  it('names the format, never the codec id', () => {
+    expect(
+      ['pcm_s16le', 'pcm_f32le', 'aac', 'mp3', 'opus', 'flac', 'wmav2'].map(audioCodecLabel)
+    ).toEqual(['WAV', 'WAV', 'AAC', 'MP3', 'Opus', 'FLAC', 'audio'])
   })
 })

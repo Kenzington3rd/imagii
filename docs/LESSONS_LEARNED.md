@@ -95,6 +95,53 @@ green string-shape tests.
 > `testsrc2=size=641x361` silently encodes as 640x360, and the first version of these tests passed against
 > the bug because of it.
 
+## 2026-12-22 — T-112 + T-98 + T-100: a job belongs to the app, not to the screen that started it
+
+### Bug (T-112) — leaving a studio orphaned its job, and one panel's Cancel killed another's batch
+
+- **Bug.** Start an export, look at another studio, come back: no bar, no results, no Cancel, and an idle
+  Export button that started a second batch on top of the first. Clip Kit's Cancel also killed the Export
+  panel's batch. Transcribe had no Cancel, import conversion had no progress or Cancel, a transcript that
+  finished after the video was replaced attached to the new one, and audio extraction outlived quit.
+- **Root cause.** Running, progress and job ids were `useState` in the panel, and progress listeners
+  unmounted with it. Cancel was `video:cancelAll`. The extract child was in no registry.
+- **Fix.** Job state lives in `useVideoJobs` / `useAudioJob`, with listeners registered once per app.
+  These are SEPARATE stores, not a slice of the studio stores: autosave and global undo subscribe to the
+  whole studio store, so a progress tick several times a second would keep resetting autosave's debounce.
+  Cancel is `video:cancelBatch(batchId)`; transcribe and import have their own cancel IPC; a result for a
+  video that is no longer open is dropped with a plain toast.
+- **Test.** `store/videoJobs.test.ts`, `main/ipc/videoBatchCancel.test.ts`, `main/audio/extract.test.ts`,
+  `cancelSentinel.test.ts`; E2E "running jobs (T-112 / T-98 / T-100)".
+- **Lesson.** **State that outlives a screen must not be owned by it.** If main keeps working after a
+  component unmounts, the renderer's record of that work has to keep living too.
+
+### Bug (T-98) — Cancel clicked between jobs cancelled nothing
+
+- **Bug.** Between two jobs of a batch, during a runner's probe, or during Clip Kit's thumbnails there was no
+  child to kill, so the Cancel was lost and the work carried on.
+- **Root cause.** Cancel meant "kill the running process". It was never remembered.
+- **Fix.** Main latches the batch or job id; the loop checks it before each job, runners check
+  `isCancelled()` after probing and before spawning, and frame extracts are killable by batch.
+- **Test.** `videoBatchCancel.test.ts`, `leftovers.test.ts`; E2E lands the cancel inside the "job finished"
+  send and asserts exactly one file.
+- **Lesson.** **A cancel is a decision, not a signal to a process.** Store it, and check it at every point
+  where new work would start.
+
+### Bug (T-100) — half-written files, red "Canceled" bars, and internal ids on screen
+
+- **Bug.** A cancelled or failed render left a broken file under the finished name; a cancel looked like a
+  failure; the audio bar restarted at 0 between its passes; a cancelled burn-in froze at "Burning in… N%";
+  "pcm_s16le", raw reframe phase ids and a raw SRT reason reached the user.
+- **Fix.** `ffmpeg/partialOutput.ts` removes the file a cancelled or failed export, GIF, reframe, compile,
+  composite or frame run created or rewrote. **Deliberate exception:** a file of the same name that the run
+  never reopened (an earlier, finished export) is left alone, which is why the guard compares size and
+  modification time. Canceled bars are neutral; the audio bar is continuous and labeled; the words are plain.
+- **Still open.** Audio export (`audio/process.ts`) and caption burn-in (`whisperManager.ts`) do not yet
+  delete their partial output, and an audio Cancel during the initial probe is not latched.
+- **Test.** `leftovers.test.ts`, `shared/audio.test.ts`, `videoJobs.test.ts`; Layer 5 "cancelled work leaves
+  nothing half-written"; E2E as above plus the audio export and waveform rows.
+- **Lesson.** **Cleanup belongs to whoever created the file, and only for the file it actually touched.**
+
 ---
 
 ## 2026-10-10 — T-96 + T-97 (round 57): a crop that stopped at the export grid, and a grid that judged the file instead of the picture

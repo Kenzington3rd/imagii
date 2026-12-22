@@ -1,6 +1,6 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useState } from 'react'
 import { nanoid } from 'nanoid'
-import { useVideoStore } from './store/videoStore'
+import { ensureVideoJobListeners, useVideoJobs, useVideoStore } from './store/videoStore'
 import { OutputDirLabel } from '../../components/OutputDirLabel'
 import { PanelHeader } from '../../components/PanelHeader'
 import { reportFailure } from '../../lib/reportFailure'
@@ -21,24 +21,25 @@ const POSITIONS: Array<{ id: ReframePosition; label: string; hint: string }> = [
   { id: 'right', label: 'Right', hint: 'A 9:16 strip nearer the right edge' }
 ]
 
+/** Plain words for the phase a reframe is in (never the raw id, T-100). */
+export function reframePhaseLabel(phase: string): string {
+  if (phase === 'rendering') return 'Rendering…'
+  if (phase === 'analyzing') return 'Checking the video…'
+  if (phase === 'done') return 'Done'
+  return 'Starting…'
+}
+
 export function ReframePanel(): JSX.Element | null {
   const source = useVideoStore((s) => s.source)
   const clips = useVideoStore((s) => s.clips)
   const selectedClipId = useVideoStore((s) => s.selectedClipId)
   const [position, setPosition] = useState<ReframePosition>('center')
-  const [running, setRunning] = useState(false)
-  const [progress, setProgress] = useState(0)
-  const [phase, setPhase] = useState<string>('')
   const [outDir, setOutDir] = useState<string | null>(null)
-  // Round 17 B1: hold the in-flight jobId so the Cancel button can target it.
-  const jobIdRef = useRef<string | null>(null)
+  // T-112: the running job (and the id its Cancel targets) outlives the panel.
+  const { running, percent: progress, phase, jobId: runningId } = useVideoJobs((s) => s.reframe)
 
   useEffect(() => {
-    const off = window.api.video.onReframeProgress((p) => {
-      setProgress(p.percent)
-      setPhase(p.phase)
-    })
-    return off
+    ensureVideoJobListeners()
   }, [])
 
   if (!source) return null
@@ -67,11 +68,11 @@ export function ReframePanel(): JSX.Element | null {
       setOutDir(picked)
       resolvedOutDir = picked
     }
-    setRunning(true)
-    setProgress(0)
-    setPhase('starting')
+    if (useVideoJobs.getState().reframe.running) return
     const jobId = nanoid(10)
-    jobIdRef.current = jobId
+    const { patch } = useVideoJobs.getState()
+    ensureVideoJobListeners()
+    patch('reframe', { running: true, jobId, percent: 0, phase: 'starting' })
     try {
       const result = await window.api.video.reframe({
         jobId,
@@ -87,15 +88,13 @@ export function ReframePanel(): JSX.Element | null {
     } catch (err) {
       reportFailure(err, { failed: 'Reframe failed.', canceled: 'Reframe canceled.' })
     } finally {
-      setRunning(false)
-      jobIdRef.current = null
+      patch('reframe', { running: false, jobId: null })
     }
   }
 
   async function cancel(): Promise<void> {
-    const id = jobIdRef.current
-    if (!id) return
-    await window.api.video.cancelReframe(id)
+    if (!runningId) return
+    await window.api.video.cancelReframe(runningId)
   }
 
   return (
@@ -144,11 +143,25 @@ export function ReframePanel(): JSX.Element | null {
       </div>
       {running ? (
         <div className="flex items-center gap-2 text-xs text-ink-muted">
-          <span className="uppercase tracking-wide">{phase}</span>
-          <div className="flex-1 h-1.5 bg-bg-hover rounded-full overflow-hidden">
-            <div className="h-full bg-accent" style={{ width: `${Math.round(progress)}%` }} />
+          <span>{reframePhaseLabel(phase)}</span>
+          {/* Only the render can be measured; before it there is no number. */}
+          <div
+            className="flex-1 h-1.5 bg-bg-hover rounded-full overflow-hidden"
+            role="progressbar"
+            aria-label={reframePhaseLabel(phase)}
+            aria-valuemin={0}
+            aria-valuemax={100}
+            aria-valuenow={phase === 'rendering' ? Math.round(progress) : undefined}
+          >
+            {phase === 'rendering' || phase === 'done' ? (
+              <div className="h-full bg-accent" style={{ width: `${Math.round(progress)}%` }} />
+            ) : (
+              <div className="h-full bg-accent progress-indeterminate" />
+            )}
           </div>
-          <span className="font-mono w-10 text-right">{Math.round(progress)}%</span>
+          {phase === 'rendering' || phase === 'done' ? (
+            <span className="font-mono w-10 text-right">{Math.round(progress)}%</span>
+          ) : null}
           {/* Round 17 B1 */}
           <button
             className="btn-ghost px-2 py-1.5 text-xs text-danger hover:text-danger-soft"

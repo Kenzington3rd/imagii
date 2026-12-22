@@ -4,7 +4,6 @@ import { nanoid } from 'nanoid'
 import type {
   Clip,
   ExportJobSpec,
-  ExportProgress,
   WatermarkSpec
 } from '@shared/clip'
 import type { CustomPreset } from '@shared/customPresets'
@@ -13,7 +12,12 @@ import { countOf } from '@shared/plural'
 import { computeCropBox, cropFrameSize, findClippedSafeZones } from '@shared/safeZone'
 import { assertDefined } from '@shared/assert'
 import { WATERMARK_POSITIONS, buildWatermark, isWatermarkPosition } from '@shared/watermark'
-import { useVideoStore } from './store/videoStore'
+import {
+  ensureVideoJobListeners,
+  useVideoJobs,
+  useVideoStore,
+  type ExportRow
+} from './store/videoStore'
 import { ALL_PLATFORM_IDS, PLATFORM_INFO, customPresetInfo, type PlatformInfo } from './presets'
 import { SuccessIndicator } from './SuccessIndicator'
 import { CustomPresetManager } from './CustomPresetManager'
@@ -113,23 +117,6 @@ export function findSafeZoneIssues(
   return rows
 }
 
-interface JobStatus {
-  jobId: string
-  clipName: string
-  /** What the queue row shows — a platform's label or the user's own
-   *  preset name. Carried rather than looked up, because a custom preset
-   *  deleted mid-batch would otherwise leave the row with nothing to
-   *  render (T-50). */
-  presetLabel: string
-  percent: number
-  outputPath?: string
-  /** Why the row did not finish — the sentence the toast showed. Set on a
-   *  failure AND a cancel; `canceled` says which, and decides the word on the
-   *  row ("Failed" / "Canceled"). The row outlives the toast (T-84). */
-  error?: string
-  canceled?: boolean
-}
-
 export function ExportPanel(): JSX.Element | null {
   const source = useVideoStore((s) => s.source)
   const clips = useVideoStore((s) => s.clips)
@@ -139,9 +126,11 @@ export function ExportPanel(): JSX.Element | null {
   const pruneCustomPresets = useVideoStore((s) => s.pruneCustomPresets)
 
   const [customPresets, setCustomPresets] = useState<CustomPreset[]>([])
-  const [outDir, setOutDir] = useState<string | null>(null)
-  const [jobs, setJobs] = useState<JobStatus[]>([])
-  const [running, setRunning] = useState(false)
+  const [pickedDir, setOutDir] = useState<string | null>(null)
+  // T-112: the queue belongs to the app, not to this mount of the panel.
+  const { running, rows: jobs, batchId, outDir: queueDir } = useVideoJobs((s) => s.export)
+  // While a batch runs, the folder button names where it is writing.
+  const outDir = running ? queueDir : (pickedDir ?? queueDir)
   const [watermarkText, setWatermarkText] = useState<string>('')
   const [watermarkPosition, setWatermarkPosition] = useState<WatermarkSpec['position']>(
     'bottom-right'
@@ -198,22 +187,7 @@ export function ExportPanel(): JSX.Element | null {
   }, [refreshCustomPresets])
 
   useEffect(() => {
-    const offProgress = window.api.video.onProgress((p: ExportProgress) => {
-      setJobs((prev) =>
-        prev.map((j) => (j.jobId === p.jobId ? { ...j, percent: p.percent } : j))
-      )
-    })
-    const offDone = window.api.video.onJobComplete(({ jobId, outputPath }) => {
-      setJobs((prev) =>
-        prev.map((j) =>
-          j.jobId === jobId ? { ...j, outputPath, percent: 100 } : j
-        )
-      )
-    })
-    return () => {
-      offProgress()
-      offDone()
-    }
+    ensureVideoJobListeners()
   }, [])
 
   if (!source) return null
@@ -247,9 +221,13 @@ export function ExportPanel(): JSX.Element | null {
     await runExportQueue()
   }
 
+  function cancelBatch(): void {
+    if (batchId) void window.api.video.cancelBatch(batchId)
+  }
+
   async function runExportQueue(): Promise<void> {
     if (!source) return
-    if (!outDir) return
+    if (!outDir || useVideoJobs.getState().export.running) return
     // T-85: the same constructor Clip Kit uses on the saved values, so the
     // panel and the kit cannot stamp two different looks.
     const watermark: WatermarkSpec | null = buildWatermark(watermarkText, watermarkPosition)
@@ -260,7 +238,7 @@ export function ExportPanel(): JSX.Element | null {
     if (filenameTemplate) await window.api.settings.set('filenameTemplate', filenameTemplate)
     const sourceBase = source.fileName.replace(/\.[^.]+$/, '')
     const queue: ExportJobSpec[] = []
-    const statuses: JobStatus[] = []
+    const statuses: ExportRow[] = []
     for (const clip of clips) {
       // Platform presets first, then the clip's custom presets — one job per
       // target, whichever kind it is (T-50). `target.custom` is what tells
@@ -302,10 +280,12 @@ export function ExportPanel(): JSX.Element | null {
     // zero, so the queue can never arrive here empty. T-49 deleted the
     // nothing-queued toast that used to sit here — copy no path can reach is
     // copy nobody notices going wrong.
-    setJobs(statuses)
-    setRunning(true)
+    const newBatchId = nanoid(10)
+    const { patch } = useVideoJobs.getState()
+    ensureVideoJobListeners()
+    patch('export', { running: true, batchId: newBatchId, outDir, rows: statuses })
     try {
-      await window.api.video.exportBatch(queue)
+      await window.api.video.exportBatch(queue, newBatchId)
       toast.success(`Exported ${countOf(queue.length, 'file')}`)
       // INIT-E (round 15): persist the choice on success so the next batch
       // defaults to the same folder.
@@ -318,11 +298,15 @@ export function ExportPanel(): JSX.Element | null {
         failed: 'Export failed.',
         canceled: 'Export canceled. Files already finished are in your folder.'
       })
-      setJobs((prev) =>
-        prev.map((j) => (j.percent < 100 ? { ...j, error: message, canceled: cancelled } : j))
-      )
+      patch('export', {
+        rows: useVideoJobs
+          .getState()
+          .export.rows.map((j) =>
+            j.percent < 100 ? { ...j, error: message, canceled: cancelled } : j
+          )
+      })
     } finally {
-      setRunning(false)
+      patch('export', { running: false })
     }
   }
 
@@ -375,7 +359,7 @@ export function ExportPanel(): JSX.Element | null {
           className="btn-primary px-3 py-1.5 text-sm"
           onClick={() => {
             setShowCancelConfirm(false)
-            void window.api.video.cancelAll()
+            cancelBatch()
           }}
         >
           Cancel jobs
@@ -409,9 +393,9 @@ export function ExportPanel(): JSX.Element | null {
             </button>
             {running ? (
               // B8 fix (round 15) + INIT-I (round 16): a long batch had no
-              // abort path. Cancel calls cancelAll, but a misclick during a
-              // 20-clip batch was too costly — confirm before nuking >=2
-              // running jobs.
+              // abort path, and a misclick during a 20-clip batch was too
+              // costly — confirm before stopping >=2 jobs. T-112: only THIS
+              // batch stops; a Clip Kit running beside it carries on.
               <button
                 className="btn-ghost px-3 py-1.5 text-sm"
                 onClick={() => {
@@ -419,7 +403,7 @@ export function ExportPanel(): JSX.Element | null {
                   if (remaining >= 2) {
                     setShowCancelConfirm(true)
                   } else {
-                    void window.api.video.cancelAll()
+                    cancelBatch()
                   }
                 }}
               >
@@ -556,7 +540,9 @@ export function ExportPanel(): JSX.Element | null {
               </span>
               <div className="w-40 h-1.5 bg-bg-hover rounded-full overflow-hidden">
                 <div
-                  className={`h-full ${j.error ? 'bg-danger-strong' : 'bg-accent'}`}
+                  className={`h-full ${
+                    j.canceled ? 'bg-ink-dim' : j.error ? 'bg-danger-strong' : 'bg-accent'
+                  }`}
                   style={{ width: `${Math.round(j.percent)}%` }}
                 />
               </div>

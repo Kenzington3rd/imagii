@@ -4,6 +4,8 @@ import type { PointerEvent as ReactPointerEvent } from 'react'
 import type { VideoProbe } from '@shared/api'
 import { DEFAULT_COLOR_GRADE } from '@shared/clip'
 import type { Clip, ColorGrade, CropRect, PlatformId, TextOverlay } from '@shared/clip'
+import type { CaptionSegment, CaptionsProgress, ModelInstallProgress } from '@shared/captions'
+import type { AudioCandidate } from '@shared/highlights'
 
 export interface VideoSource {
   filePath: string
@@ -331,8 +333,10 @@ export const useVideoStore = create<VideoStudioState>((set, get) => {
         history: EMPTY_HISTORY,
         historyKey: null
       })
+      useVideoJobs.getState().resetForNewSource()
     },
-    clearSource: () =>
+    clearSource: () => {
+      useVideoJobs.getState().resetForNewSource()
       set({
         source: null,
         currentTime: 0,
@@ -343,7 +347,8 @@ export const useVideoStore = create<VideoStudioState>((set, get) => {
         srtPath: null,
         history: EMPTY_HISTORY,
         historyKey: null
-      }),
+      })
+    },
     setCurrentTime: (t: number) => set({ currentTime: t }),
     setMediaDuration: (seconds: number) =>
       set({
@@ -641,4 +646,178 @@ export function handleGestureEndPointerUp(event: ReactPointerEvent<HTMLElement>)
     if (!endsGestureOnPointerUp(target.tagName, type, target === document.activeElement)) return
   }
   useVideoStore.getState().endGesture()
+}
+
+// ─── T-112: running jobs ──────────────────────────────────────────────────
+//
+// What a panel is DOING lives here, not in the panel, so visiting another
+// studio and coming back shows the same bar and the same working Cancel.
+//
+// A store of its own, on purpose: none of this is project state (captureProject
+// never sees it), none of it is undoable, and progress arriving several times a
+// second must not keep re-arming the autosave debounce on `useVideoStore`.
+
+/** One row of the Export queue. */
+export interface ExportRow {
+  jobId: string
+  clipName: string
+  /** What the queue row shows — a platform's label or the user's own preset
+   *  name. Carried rather than looked up, because a custom preset deleted
+   *  mid-batch would otherwise leave the row with nothing to render (T-50). */
+  presetLabel: string
+  percent: number
+  outputPath?: string
+  /** Why the row did not finish — the sentence the toast showed. Set on a
+   *  failure AND a cancel; `canceled` says which. */
+  error?: string
+  canceled?: boolean
+}
+
+export interface ChatPeak {
+  bucketStart: number
+  count: number
+  topMessages: string[]
+}
+
+export interface VideoJobs {
+  export: { running: boolean; batchId: string | null; outDir: string | null; rows: ExportRow[] }
+  clipKit: {
+    running: boolean
+    batchId: string | null
+    clipId: string | null
+    clipName: string
+    phase: string
+    cancelRequested: boolean
+  }
+  highlights: {
+    running: boolean
+    percent: number
+    candidates: AudioCandidate[] | null
+    /** The pasted chat log. It is the user's text, so no reset clears it. */
+    chatText: string
+  }
+  chatSpikes: { chatText: string; bucketSec: number; padSec: number; peaks: ChatPeak[] | null }
+  captions: {
+    running: boolean
+    kind: 'transcribe' | 'burn' | null
+    jobId: string | null
+    cancelRequested: boolean
+    /** The video the running or finished transcription belongs to. */
+    forPath: string | null
+    progress: CaptionsProgress | null
+    segments: CaptionSegment[] | null
+    /** How the last job ended when it did not finish. */
+    stopped: 'Transcription canceled' | 'Transcription failed' | 'Burn-in canceled' | 'Burn-in failed' | null
+  }
+  model: { running: boolean; progress: ModelInstallProgress | null }
+  reframe: { running: boolean; jobId: string | null; phase: string; percent: number }
+  gif: { running: boolean; jobId: string | null }
+  compile: { running: boolean; jobId: string | null }
+  import: { running: boolean; jobId: string | null; fileName: string; percent: number | null }
+}
+
+function idleJobs(): VideoJobs {
+  return {
+    export: { running: false, batchId: null, outDir: null, rows: [] },
+    clipKit: {
+      running: false,
+      batchId: null,
+      clipId: null,
+      clipName: '',
+      phase: '',
+      cancelRequested: false
+    },
+    highlights: { running: false, percent: 0, candidates: null, chatText: '' },
+    chatSpikes: { chatText: '', bucketSec: 10, padSec: 15, peaks: null },
+    captions: {
+      running: false,
+      kind: null,
+      jobId: null,
+      cancelRequested: false,
+      forPath: null,
+      progress: null,
+      segments: null,
+      stopped: null
+    },
+    model: { running: false, progress: null },
+    reframe: { running: false, jobId: null, phase: '', percent: 0 },
+    gif: { running: false, jobId: null },
+    compile: { running: false, jobId: null },
+    import: { running: false, jobId: null, fileName: '', percent: null }
+  }
+}
+
+interface VideoJobsState extends VideoJobs {
+  patch: <K extends keyof VideoJobs>(key: K, patch: Partial<VideoJobs[K]>) => void
+  /** A different video: finished results go, running jobs and typed text stay. */
+  resetForNewSource: () => void
+  /** Attach a finished transcription, unless the user has since loaded another
+   *  video (T-112). False means it was dropped. */
+  applyTranscript: (
+    startedForPath: string,
+    result: { srtPath: string; segments: CaptionSegment[] }
+  ) => boolean
+}
+
+export const useVideoJobs = create<VideoJobsState>((set, get) => ({
+  ...idleJobs(),
+  patch: (key, patch) =>
+    set((state) => ({ [key]: { ...state[key], ...patch } }) as Partial<VideoJobsState>),
+  resetForNewSource: () => {
+    const state = get()
+    const idle = idleJobs()
+    set({
+      export: state.export.running ? state.export : idle.export,
+      highlights: state.highlights.running
+        ? { ...state.highlights, candidates: null }
+        : { ...idle.highlights, chatText: state.highlights.chatText },
+      chatSpikes: { ...state.chatSpikes, peaks: null },
+      captions: state.captions.running ? { ...state.captions, segments: null } : idle.captions
+    })
+  },
+  applyTranscript: (startedForPath, result) => {
+    if (useVideoStore.getState().source?.filePath !== startedForPath) return false
+    useVideoStore.getState().setSrtPath(result.srtPath)
+    get().patch('captions', { segments: result.segments, forPath: startedForPath })
+    return true
+  }
+}))
+
+let jobListenersOn = false
+
+/**
+ * Hear main's progress events for as long as the app runs. Registered once,
+ * from whichever panel mounts first, and never removed: a listener that lived
+ * with the panel stopped hearing the job the moment the user looked away.
+ */
+export function ensureVideoJobListeners(): void {
+  if (jobListenersOn) return
+  jobListenersOn = true
+  const jobs = (): VideoJobsState => useVideoJobs.getState()
+  const patchRow = (jobId: string, patch: Partial<ExportRow>): void => {
+    const rows = jobs().export.rows
+    // Clip Kit's jobs report on the same channel; they have no row here.
+    if (!rows.some((r) => r.jobId === jobId)) return
+    jobs().patch('export', { rows: rows.map((r) => (r.jobId === jobId ? { ...r, ...patch } : r)) })
+  }
+  window.api.video.onProgress((p) => patchRow(p.jobId, { percent: p.percent }))
+  window.api.video.onJobComplete(({ jobId, outputPath }) =>
+    patchRow(jobId, { outputPath, percent: 100 })
+  )
+  window.api.video.onHighlightProgress((p) => jobs().patch('highlights', { percent: p.percent }))
+  window.api.video.onReframeProgress((p) => {
+    if (p.jobId === jobs().reframe.jobId) {
+      jobs().patch('reframe', { percent: p.percent, phase: p.phase })
+    }
+  })
+  window.api.video.onConvertProgress((p) => {
+    if (p.jobId === jobs().import.jobId) jobs().patch('import', { percent: p.percent ?? null })
+  })
+  window.api.captions.onProgress((p) => {
+    const captions = jobs().captions
+    // While a job runs, only its own events move the bar.
+    if (captions.running && captions.jobId && p.jobId !== captions.jobId) return
+    jobs().patch('captions', { progress: p })
+  })
+  window.api.captions.onModelProgress((p) => jobs().patch('model', { progress: p }))
 }

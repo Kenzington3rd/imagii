@@ -7,7 +7,12 @@ import {
   type AudioCandidate,
   type ScoredHighlight
 } from '@shared/highlights'
-import { WHOLE_VIDEO_DROPPED_MESSAGE, useVideoStore } from './store/videoStore'
+import {
+  WHOLE_VIDEO_DROPPED_MESSAGE,
+  ensureVideoJobListeners,
+  useVideoJobs,
+  useVideoStore
+} from './store/videoStore'
 import { Icon } from '../../components/Icon'
 import { PanelHeader } from '../../components/PanelHeader'
 import { reportFailure } from '../../lib/reportFailure'
@@ -49,22 +54,24 @@ const CHAT_DEBOUNCE_MS = 300
 export function HighlightPanel(): JSX.Element | null {
   const source = useVideoStore((s) => s.source)
   const addScannedClip = useVideoStore((s) => s.addScannedClip)
-  const [scanning, setScanning] = useState(false)
-  const [progress, setProgress] = useState(0)
-  const [audioCandidates, setAudioCandidates] = useState<AudioCandidate[] | null>(null)
-  const [chatText, setChatText] = useState('')
+  // T-112: the scan, its results and the pasted log outlive this panel.
+  const {
+    running: scanning,
+    percent: progress,
+    candidates: audioCandidates,
+    chatText
+  } = useVideoJobs((s) => s.highlights)
+  const patch = useVideoJobs((s) => s.patch)
+  const setChatText = (next: string): void => patch('highlights', { chatText: next })
   // Bug fix: parseChatLog + scoreHighlights are O(n) and can run hundreds
   // of times per second on a fast typist with a 50KB chat log pasted in.
   // Debounce the value used for scoring so each keystroke only triggers
   // one rerun after the user stops typing.
-  const [debouncedChat, setDebouncedChat] = useState('')
+  const [debouncedChat, setDebouncedChat] = useState(chatText)
   const [showChatInput, setShowChatInput] = useState(false)
 
   useEffect(() => {
-    const off = window.api.video.onHighlightProgress((p) => {
-      setProgress(p.percent)
-    })
-    return off
+    ensureVideoJobListeners()
   }, [])
 
   useEffect(() => {
@@ -85,11 +92,18 @@ export function HighlightPanel(): JSX.Element | null {
   if (!source) return null
 
   async function scan(): Promise<void> {
-    if (!source) return
-    setScanning(true)
-    setProgress(0)
+    if (!source || useVideoJobs.getState().highlights.running) return
+    const scannedPath = source.filePath
+    ensureVideoJobListeners()
+    patch('highlights', { running: true, percent: 0 })
     try {
-      const candidates = await window.api.video.findHighlights(source.filePath)
+      const candidates = await window.api.video.findHighlights(scannedPath)
+      if (useVideoStore.getState().source?.filePath !== scannedPath) {
+        toast('That scan was for the previous video, so its highlights were not added', {
+          duration: 6000
+        })
+        return
+      }
       // The IPC layer's signature returns reason as `string` but in
       // practice it's our union type — narrow defensively.
       const narrowed: AudioCandidate[] = candidates.map((c) => ({
@@ -98,7 +112,7 @@ export function HighlightPanel(): JSX.Element | null {
         peakDb: c.peakDb,
         reason: c.reason === 'sustained-loud' ? 'sustained-loud' : 'loud'
       }))
-      setAudioCandidates(narrowed)
+      patch('highlights', { candidates: narrowed })
       if (narrowed.length === 0) {
         toast('No standout moments detected', { icon: <Icon name="search" size={18} /> })
       } else {
@@ -107,7 +121,7 @@ export function HighlightPanel(): JSX.Element | null {
     } catch (err) {
       reportFailure(err, { failed: 'Scan failed.', canceled: 'Scan canceled.' })
     } finally {
-      setScanning(false)
+      patch('highlights', { running: false })
     }
   }
 

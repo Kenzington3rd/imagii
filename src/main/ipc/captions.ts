@@ -4,6 +4,7 @@ import { copyFile } from 'node:fs/promises'
 import { existsSync } from 'node:fs'
 import {
   cancelBurnIn,
+  cancelTranscribe,
   cancelWhisperModelInstall,
   getCaptionsStatus,
   installWhisperModel,
@@ -104,6 +105,12 @@ export function registerCaptionsIpc(): void {
 
   // Tech-debt fix: cancel an in-flight model download.
   ipcMain.handle('captions:cancelInstall', () => cancelWhisperModelInstall())
+
+  // T-112: the panel's Cancel while a transcription runs.
+  ipcMain.handle('captions:cancelTranscribe', (_e, jobId: string) => {
+    assertNonEmptyString(jobId, 'captions:cancelTranscribe jobId')
+    return cancelTranscribe(jobId)
+  })
 
   // Round 17 B6: per-job cancel for the CaptionsPanel "Cancel burn-in" button.
   // No jobId required — only one burn-in runs at a time (the renderer's

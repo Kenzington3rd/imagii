@@ -1,19 +1,12 @@
 import { useEffect, useState } from 'react'
 import toast from 'react-hot-toast'
 import { nanoid } from 'nanoid'
-import type { AudioJobProgress, AudioOutputFormat } from '@shared/audio'
+import type { AudioOutputFormat } from '@shared/audio'
 import { AUDIO_FORMAT_LABELS, AUDIO_PASS_LABELS } from '@shared/audio'
 import { assertDefined } from '@shared/assert'
-import { useAudioStore } from './state/audioStore'
+import { ensureAudioJobListener, useAudioJob, useAudioStore } from './state/audioStore'
 import { PanelHeader } from '../../components/PanelHeader'
 import { reportFailure } from '../../lib/reportFailure'
-
-interface JobState {
-  jobId: string
-  pass: 'measure' | 'render' | 'mux'
-  percent: number
-  outputPath?: string
-}
 
 const FORMATS: AudioOutputFormat[] = ['mp3', 'wav', 'flac', 'aac']
 
@@ -23,14 +16,11 @@ export function ExportDialog(): JSX.Element | null {
   const [format, setFormat] = useState<AudioOutputFormat>('mp3')
   const [bitrate, setBitrate] = useState('192k')
   const [muxBack, setMuxBack] = useState(true)
-  const [job, setJob] = useState<JobState | null>(null)
-  const [running, setRunning] = useState(false)
+  const job = useAudioJob((s) => s.job)
+  const running = useAudioJob((s) => s.running)
 
   useEffect(() => {
-    const off = window.api.audio.onProgress((p: AudioJobProgress) => {
-      setJob((prev) => (prev && prev.jobId === p.jobId ? { ...prev, ...p } : prev))
-    })
-    return off
+    ensureAudioJobListener()
   }, [])
 
   if (!source) return null
@@ -57,8 +47,18 @@ export function ExportDialog(): JSX.Element | null {
     // The first phase is the measuring pass when loudness is on (the render
     // can only start once it is done) — naming "Rendering…" first would say
     // the wrong thing for as long as the measure takes.
-    setJob({ jobId, pass: chain.loudnorm ? 'measure' : 'render', percent: 0 })
-    setRunning(true)
+    // The Save dialog was open for a while; another export may have started.
+    if (useAudioJob.getState().running) return
+    ensureAudioJobListener()
+    useAudioJob.getState().start({
+      jobId,
+      pass: chain.loudnorm ? 'measure' : 'render',
+      plan: {
+        measure: chain.loudnorm,
+        mux: Boolean(source.fromVideo && muxBack && chain.cutRegions.length > 0)
+      },
+      percent: 0
+    })
     try {
       let result
       if (source.fromVideo && muxBack) {
@@ -84,14 +84,16 @@ export function ExportDialog(): JSX.Element | null {
       if (result.loudnessSkipped) {
         toast('This audio is silent, so volume levelling was skipped', { duration: 8000 })
       }
-      setJob((prev) => (prev ? { ...prev, percent: 100, outputPath } : prev))
+      useAudioJob.getState().finish({ percent: 100, outputPath })
     } catch (err) {
       // T-84: a Cancel arrives here too — the killed ffmpeg rejects this
       // call — carrying the sentinel, so the neutral line is raised from ONE
       // place (cancelExport below only asks main to stop).
-      reportFailure(err, { failed: 'Export failed.', canceled: 'Audio export canceled.' })
-    } finally {
-      setRunning(false)
+      const { cancelled } = reportFailure(err, {
+        failed: 'Export failed.',
+        canceled: 'Audio export canceled.'
+      })
+      useAudioJob.getState().finish({ stopped: cancelled ? 'Canceled' : 'Failed' })
     }
   }
 
@@ -181,10 +183,31 @@ export function ExportDialog(): JSX.Element | null {
 
       {job ? (
         <div className="flex items-center gap-3 text-sm">
-          <span className="text-xs text-ink-muted w-36">{AUDIO_PASS_LABELS[job.pass]}</span>
-          <div className="flex-1 h-1.5 bg-bg-hover rounded-full overflow-hidden">
+          {/* T-100: the same two words as the video queue for a bar that stopped. */}
+          <span
+            className={`text-xs w-36 ${
+              job.stopped === 'Failed' ? 'text-danger font-medium' : 'text-ink-muted'
+            }`}
+            role="status"
+          >
+            {job.stopped ?? AUDIO_PASS_LABELS[job.pass]}
+          </span>
+          <div
+            className="flex-1 h-1.5 bg-bg-hover rounded-full overflow-hidden"
+            role="progressbar"
+            aria-label="Audio export progress"
+            aria-valuemin={0}
+            aria-valuemax={100}
+            aria-valuenow={Math.round(job.percent)}
+          >
             <div
-              className="h-full bg-accent"
+              className={`h-full ${
+                job.stopped === 'Canceled'
+                  ? 'bg-ink-dim'
+                  : job.stopped
+                    ? 'bg-danger-strong'
+                    : 'bg-accent'
+              }`}
               style={{ width: `${Math.round(job.percent)}%` }}
             />
           </div>

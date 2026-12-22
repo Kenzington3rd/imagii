@@ -1,10 +1,11 @@
 import { spawn, type ChildProcess } from 'node:child_process'
 import path from 'node:path'
 import { tmpdir } from 'node:os'
-import { mkdir } from 'node:fs/promises'
+import { mkdir, unlink } from 'node:fs/promises'
 import { nanoid } from 'nanoid'
 import { ffmpegPath } from './paths'
 import { EVEN_DIMENSIONS_FILTER } from './filters'
+import { probeVideo } from './probe'
 import { CancelledError } from '../../shared/cancel'
 
 /**
@@ -22,6 +23,13 @@ import { CancelledError } from '../../shared/cancel'
 
 export interface ConvertProgress {
   percent: number
+  /** Seconds of output written so far — the measurement `percent` is not. */
+  elapsedSec?: number
+}
+
+/** An import's progress: `percent` only when the source's length is known. */
+export interface ImportProgress {
+  percent?: number
 }
 
 /**
@@ -81,7 +89,12 @@ interface ActiveConvert {
   child: ChildProcess
   owner: ConvertOwner
   cancelled: boolean
+  /** Set for an import, so its own Cancel can find it. */
+  jobId?: string
 }
+
+/** Import jobs cancelled before their child existed (during the probe). */
+const cancelledImports = new Set<string>()
 
 const activeConverts = new Set<ActiveConvert>()
 
@@ -89,7 +102,8 @@ export function convertToMp4(
   owner: ConvertOwner,
   inputPath: string,
   mp4Path: string,
-  onProgress: (p: ConvertProgress) => void
+  onProgress: (p: ConvertProgress) => void,
+  jobId?: string
 ): Promise<void> {
   return new Promise<void>((resolve, reject) => {
     const child = spawn(
@@ -119,7 +133,7 @@ export function convertToMp4(
       ],
       { windowsHide: true }
     )
-    const active: ActiveConvert = { child, owner, cancelled: false }
+    const active: ActiveConvert = { child, owner, cancelled: false, jobId }
     activeConverts.add(active)
     let stderr = ''
     let durationSec = 0
@@ -134,7 +148,7 @@ export function convertToMp4(
             // No prior probe of duration — emit a coarse 1% per second so the
             // UI knows something is happening. The renderer caps the bar.
             durationSec = elapsed
-            onProgress({ percent: Math.min(99, durationSec * 2) })
+            onProgress({ percent: Math.min(99, durationSec * 2), elapsedSec: elapsed })
           }
         }
       }
@@ -166,14 +180,47 @@ export function convertToMp4(
  */
 export async function convertForImport(
   inputPath: string,
-  onProgress: (p: ConvertProgress) => void = () => {}
+  onProgress: (p: ImportProgress) => void = () => {},
+  jobId?: string
 ): Promise<string> {
   const dir = path.join(tmpdir(), 'imagii-import')
   await mkdir(dir, { recursive: true })
   const base = path.basename(inputPath, path.extname(inputPath))
   const mp4Path = path.join(dir, `${base}-${nanoid(8)}.mp4`)
-  await convertToMp4('import', inputPath, mp4Path, onProgress)
+  try {
+    // The length the percentage is measured against. A probe that fails just
+    // means no number; the convert itself will say what is wrong with the file.
+    const duration = await probeVideo(inputPath).then(
+      (p) => p.duration,
+      () => 0
+    )
+    if (jobId && cancelledImports.has(jobId)) throw new ConvertCancelledError()
+    await convertToMp4(
+      'import',
+      inputPath,
+      mp4Path,
+      ({ elapsedSec }) =>
+        onProgress(
+          duration > 0 && elapsedSec !== undefined
+            ? { percent: Math.min(99, (elapsedSec / duration) * 100) }
+            : {}
+        ),
+      jobId
+    )
+  } catch (err) {
+    // This job's own half-written working copy; its name is unique to it.
+    await unlink(mp4Path).catch(() => {})
+    throw err
+  } finally {
+    if (jobId) cancelledImports.delete(jobId)
+  }
   return mp4Path
+}
+
+/** The Importer's Cancel: that one import, whether or not ffmpeg has started. */
+export function cancelImport(jobId: string): boolean {
+  cancelledImports.add(jobId)
+  return cancelWhere((active) => active.owner === 'import' && active.jobId === jobId)
 }
 
 function cancelWhere(match: (active: ActiveConvert) => boolean): boolean {

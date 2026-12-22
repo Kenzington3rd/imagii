@@ -3,18 +3,26 @@ import { mkdir } from 'node:fs/promises'
 import path from 'node:path'
 import { ffmpegPath } from './paths'
 import { cancelledOr, killAsCancelled } from './cancelMark'
+import { guardOutput } from './partialOutput'
+import { CancelledError } from '../../shared/cancel'
 import { assert } from '../../shared/assert'
 import { sanitizeFilename } from '../../shared/filename'
 
-// B4 fix (round 16): single-slot tracker for the in-flight extractFrame
-// process. extractFrame is sequential (Clip Kit awaits one before the next),
-// so one slot is enough. Lets before-quit and Clip Kit cancel hard-kill the
-// in-flight ffmpeg child instead of orphaning it.
-let activeFrame: ChildProcess | null = null
+// Every in-flight extract, with the Clip Kit that asked for it (T-98): a
+// kit's Cancel stops its own extracts and no one else's; before-quit takes all.
+const activeFrames = new Map<ChildProcess, string | undefined>()
+
+export function cancelFrameJobs(batchId: string): void {
+  for (const [child, owner] of activeFrames) {
+    if (owner !== batchId) continue
+    killAsCancelled(child)
+    activeFrames.delete(child)
+  }
+}
 
 export function cancelAllFrameJobs(): void {
-  if (activeFrame && activeFrame.exitCode === null) killAsCancelled(activeFrame)
-  activeFrame = null
+  for (const [child] of activeFrames) killAsCancelled(child)
+  activeFrames.clear()
 }
 
 /**
@@ -28,7 +36,9 @@ export function cancelAllFrameJobs(): void {
 export async function extractFrame(
   sourcePath: string,
   timeSec: number,
-  outputPath: string
+  outputPath: string,
+  batchId?: string,
+  isCancelled: () => boolean = () => false
 ): Promise<{ outputPath: string }> {
   assert(typeof sourcePath === 'string' && sourcePath.length > 0, 'sourcePath required')
   assert(Number.isFinite(timeSec) && timeSec >= 0, 'timeSec must be finite >= 0')
@@ -52,9 +62,12 @@ export async function extractFrame(
     outputPath
   ]
 
+  const discardPartial = await guardOutput(outputPath)
+  if (isCancelled()) throw new CancelledError()
+
   await new Promise<void>((resolve, reject) => {
     const child = spawn(ffmpegPath, args, { windowsHide: true })
-    activeFrame = child
+    activeFrames.set(child, batchId)
     let stderr = ''
     child.stderr.setEncoding('utf8')
     child.stderr.on('data', (c: string) => {
@@ -62,16 +75,15 @@ export async function extractFrame(
       if (stderr.length > 16384) stderr = stderr.slice(-16384)
     })
     child.on('error', (err) => {
-      if (activeFrame === child) activeFrame = null
-      reject(cancelledOr(child, err))
+      activeFrames.delete(child)
+      void discardPartial().then(() => reject(cancelledOr(child, err)))
     })
     child.on('close', (code, signal) => {
-      if (activeFrame === child) activeFrame = null
+      activeFrames.delete(child)
       if (code === 0) resolve()
       else {
-        reject(
-          cancelledOr(child, new Error(`extractFrame exit ${code ?? signal}: ${stderr.slice(-500)}`))
-        )
+        const failure = new Error(`extractFrame exit ${code ?? signal}: ${stderr.slice(-500)}`)
+        void discardPartial().then(() => reject(cancelledOr(child, failure)))
       }
     })
   })

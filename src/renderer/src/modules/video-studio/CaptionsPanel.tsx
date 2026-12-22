@@ -3,12 +3,9 @@ import toast from 'react-hot-toast'
 import { nanoid } from 'nanoid'
 import path from 'path-browserify'
 import type {
-  CaptionSegment,
   CaptionsInstallStatus,
-  CaptionsProgress,
   CaptionStyle,
-  CaptionPosition,
-  ModelInstallProgress
+  CaptionPosition
 } from '@shared/captions'
 import {
   DEFAULT_CAPTION_STYLE,
@@ -18,10 +15,11 @@ import {
   captionSizeReadout,
   captionsReadyMessage
 } from '@shared/captions'
-import { useVideoStore } from './store/videoStore'
+import { ensureVideoJobListeners, useVideoJobs, useVideoStore } from './store/videoStore'
 import { Icon } from '../../components/Icon'
 import { PanelHeader } from '../../components/PanelHeader'
 import { reportFailure } from '../../lib/reportFailure'
+import { CancelledError } from '@shared/cancel'
 
 function formatTime(seconds: number): string {
   const m = Math.floor(seconds / 60)
@@ -37,39 +35,24 @@ export function CaptionsPanel(): JSX.Element | null {
   // across sessions via project save/load and (b) is available to other
   // panels (like Clip Kit) that want to bundle the SRT.
   const srtPath = useVideoStore((s) => s.srtPath)
-  const setSrtPath = useVideoStore((s) => s.setSrtPath)
   const [status, setStatus] = useState<CaptionsInstallStatus | null>(null)
-  const [running, setRunning] = useState(false)
-  const [progress, setProgress] = useState<CaptionsProgress | null>(null)
-  const [segments, setSegments] = useState<CaptionSegment[] | null>(null)
+  // T-112: the job, its progress and its transcript outlive this panel; the
+  // store drops a finished transcript when a different video is loaded.
+  const job = useVideoJobs((s) => s.captions)
+  const { running, progress, segments } = job
+  const patch = useVideoJobs((s) => s.patch)
   const [showSetup, setShowSetup] = useState(false)
   const [style, setStyle] = useState<CaptionStyle>(DEFAULT_CAPTION_STYLE)
   const [trimToClip, setTrimToClip] = useState(false)
   // Phase 4E: Whisper model auto-install state
-  const [installing, setInstalling] = useState(false)
-  const [installProgress, setInstallProgress] = useState<ModelInstallProgress | null>(null)
+  const { running: installing, progress: installProgress } = useVideoJobs((s) => s.model)
 
   useEffect(() => {
     void window.api.captions.status().then(setStatus)
   }, [])
 
-  // Bug fix: clear local segment + progress state when the source video
-  // changes. Without this, after loading a new video, the captions panel
-  // showed segments transcribed from the *previous* video. The store's
-  // srtPath already clears on loadSource — segments needs to follow.
   useEffect(() => {
-    setSegments(null)
-    setProgress(null)
-  }, [source?.filePath])
-
-  useEffect(() => {
-    const off = window.api.captions.onProgress((p) => setProgress(p))
-    return off
-  }, [])
-
-  useEffect(() => {
-    const off = window.api.captions.onModelProgress((p) => setInstallProgress(p))
-    return off
+    ensureVideoJobListeners()
   }, [])
 
   if (!source) return null
@@ -85,21 +68,49 @@ export function CaptionsPanel(): JSX.Element | null {
       setShowSetup(true)
       return
     }
-    setRunning(true)
-    setProgress(null)
+    if (useVideoJobs.getState().captions.running) return
+    const startedForPath = source.filePath
+    const jobId = nanoid(10)
+    ensureVideoJobListeners()
+    patch('captions', {
+      running: true,
+      kind: 'transcribe',
+      jobId,
+      cancelRequested: false,
+      forPath: startedForPath,
+      progress: null,
+      stopped: null
+    })
     try {
-      const result = await window.api.captions.transcribe({
-        jobId: nanoid(10),
-        sourcePath: source.filePath
-      })
-      setSegments(result.segments)
-      setSrtPath(result.srtPath)
+      const result = await window.api.captions.transcribe({ jobId, sourcePath: startedForPath })
+      // A Cancel that lost the race with the last step still means "no".
+      if (useVideoJobs.getState().captions.cancelRequested) throw new CancelledError()
+      if (!useVideoJobs.getState().applyTranscript(startedForPath, result)) {
+        patch('captions', { progress: null })
+        toast('Captions were made for the previous video and were not applied', {
+          duration: 6000
+        })
+        return
+      }
       toast.success(captionsReadyMessage(result.segments.length))
     } catch (err) {
-      reportFailure(err, { failed: 'Transcription failed.', canceled: 'Transcription canceled.' })
+      const { cancelled } = reportFailure(err, {
+        failed: 'Transcription failed.',
+        canceled: 'Transcription canceled.'
+      })
+      patch('captions', {
+        progress: null,
+        stopped: cancelled ? 'Transcription canceled' : 'Transcription failed'
+      })
     } finally {
-      setRunning(false)
+      patch('captions', { running: false, jobId: null })
     }
+  }
+
+  function cancelTranscribe(): void {
+    if (!job.jobId) return
+    patch('captions', { cancelRequested: true })
+    void window.api.captions.cancelTranscribe(job.jobId)
   }
 
   async function saveSrt(): Promise<void> {
@@ -126,10 +137,20 @@ export function CaptionsPanel(): JSX.Element | null {
       toast.error('Pick a clip first to use trim-to-clip burn-in.')
       return
     }
-    setRunning(true)
+    if (useVideoJobs.getState().captions.running) return
+    const jobId = nanoid(10)
+    ensureVideoJobListeners()
+    patch('captions', {
+      running: true,
+      kind: 'burn',
+      jobId,
+      forPath: source.filePath,
+      progress: null,
+      stopped: null
+    })
     try {
       const result = await window.api.captions.burnIn({
-        jobId: nanoid(10),
+        jobId,
         videoPath: source.filePath,
         srtPath,
         outputPath,
@@ -150,9 +171,14 @@ export function CaptionsPanel(): JSX.Element | null {
         toast(burnInDoneMessage(false), { icon: <Icon name="warning" size={18} />, duration: 6000 })
       }
     } catch (err) {
-      reportFailure(err, { failed: 'Burn-in failed.', canceled: 'Burn-in canceled.' })
+      const { cancelled } = reportFailure(err, {
+        failed: 'Burn-in failed.',
+        canceled: 'Burn-in canceled.'
+      })
+      // T-100: the bar does not stay frozen at "Burning in… N%".
+      patch('captions', { progress: null, stopped: cancelled ? 'Burn-in canceled' : 'Burn-in failed' })
     } finally {
-      setRunning(false)
+      patch('captions', { running: false, jobId: null })
     }
   }
 
@@ -161,8 +187,9 @@ export function CaptionsPanel(): JSX.Element | null {
   }
 
   async function installModel(): Promise<void> {
-    setInstalling(true)
-    setInstallProgress({ phase: 'starting', percent: 0 })
+    if (useVideoJobs.getState().model.running) return
+    ensureVideoJobListeners()
+    patch('model', { running: true, progress: { phase: 'starting', percent: 0 } })
     try {
       const result = await window.api.captions.installModel()
       if (result.ok) {
@@ -182,11 +209,10 @@ export function CaptionsPanel(): JSX.Element | null {
         canceled: 'Download canceled.'
       })
     } finally {
-      setInstalling(false)
       // Tech-debt fix: clear stale progress so a re-attempted install
       // doesn't briefly show the prior run's state before the first
       // event of the new run lands.
-      setInstallProgress(null)
+      patch('model', { running: false, progress: null })
     }
   }
 
@@ -205,7 +231,11 @@ export function CaptionsPanel(): JSX.Element | null {
             onClick={transcribe}
             disabled={running}
           >
-            {running ? 'Transcribing…' : segments ? 'Re-transcribe' : 'Transcribe'}
+            {running && job.kind === 'transcribe'
+              ? 'Transcribing…'
+              : segments
+                ? 'Re-transcribe'
+                : 'Transcribe'}
           </button>
         }
       >
@@ -327,6 +357,29 @@ export function CaptionsPanel(): JSX.Element | null {
         </div>
       ) : null}
 
+      {running && job.forPath !== source.filePath ? (
+        <p className="text-xs text-ink-muted">
+          Still working on {path.basename((job.forPath ?? '').replace(/\\/g, '/'))}.
+        </p>
+      ) : null}
+      {job.stopped ? (
+        <p className="text-xs text-ink-muted" role="status">
+          {job.stopped}
+        </p>
+      ) : null}
+
+      {/* T-112: a transcription can be stopped from its first second, before
+          main has reported any progress at all. */}
+      {running && job.kind === 'transcribe' ? (
+        <button
+          className="btn-ghost px-2 py-1.5 text-xs self-start text-danger hover:text-danger-soft"
+          onClick={cancelTranscribe}
+          title="Cancel transcription"
+        >
+          Cancel
+        </button>
+      ) : null}
+
       {progress ? (
         <div className="flex items-center gap-2 text-xs text-ink-muted">
           <span>{captionPhaseLabel(progress.phase)}</span>
@@ -347,9 +400,7 @@ export function CaptionsPanel(): JSX.Element | null {
           {determinate ? (
             <span className="font-mono w-10 text-right">{Math.round(percent)}%</span>
           ) : null}
-          {/* Round 17 B6: burn-in is the only phase the user can usefully
-              abort (transcribe is short). Show Cancel while the burn-in
-              phase is in flight. */}
+          {/* Round 17 B6: the burn-in's Cancel sits on its own bar. */}
           {progress.phase === 'burning-in' ? (
             <button
               className="btn-ghost px-2 py-1.5 text-xs text-danger hover:text-danger-soft"

@@ -1,7 +1,7 @@
-import { useRef, useState } from 'react'
+import { useState } from 'react'
 import { nanoid } from 'nanoid'
 import { countOf } from '@shared/plural'
-import { useVideoStore } from './store/videoStore'
+import { useVideoJobs, useVideoStore } from './store/videoStore'
 import { OutputDirLabel } from '../../components/OutputDirLabel'
 import { PanelHeader } from '../../components/PanelHeader'
 import { reportFailure } from '../../lib/reportFailure'
@@ -12,9 +12,8 @@ export function CompilationPanel(): JSX.Element | null {
   const clips = useVideoStore((s) => s.clips)
   const [fadeMs, setFadeMs] = useState(300)
   const [outDir, setOutDir] = useState<string | null>(null)
-  const [busy, setBusy] = useState(false)
-  // Round 17 B4: track the in-flight jobId for the Cancel button.
-  const jobIdRef = useRef<string | null>(null)
+  // T-112: the running job (and the id its Cancel targets) outlives the panel.
+  const { running: busy, jobId: runningId } = useVideoJobs((s) => s.compile)
 
   if (!source) return null
   // T-92: the card used to appear only at the second clip, so a person with one
@@ -35,9 +34,10 @@ export function CompilationPanel(): JSX.Element | null {
       if (!dir) return
       setOutDir(dir)
     }
-    setBusy(true)
+    if (useVideoJobs.getState().compile.running) return
     const jobId = nanoid(10)
-    jobIdRef.current = jobId
+    const { patch } = useVideoJobs.getState()
+    patch('compile', { running: true, jobId })
     try {
       const targetW = 1920
       const targetH = 1080
@@ -60,15 +60,13 @@ export function CompilationPanel(): JSX.Element | null {
     } catch (err) {
       reportFailure(err, { failed: 'Compilation failed.', canceled: 'Compilation canceled.' })
     } finally {
-      setBusy(false)
-      jobIdRef.current = null
+      patch('compile', { running: false, jobId: null })
     }
   }
 
   async function cancel(): Promise<void> {
-    const id = jobIdRef.current
-    if (!id) return
-    await window.api.video.cancelConcat(id)
+    if (!runningId) return
+    await window.api.video.cancelConcat(runningId)
   }
 
   return (

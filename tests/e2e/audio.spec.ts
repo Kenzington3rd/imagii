@@ -526,7 +526,9 @@ test.describe('imagii Audio Studio', () => {
       // Probe readout — these numbers came back over IPC from ffprobe.
       await expect(window.locator(WAVEFORM)).toContainText('44100 Hz')
       await expect(window.locator(WAVEFORM)).toContainText('1 ch')
-      await expect(window.locator(WAVEFORM)).toContainText('pcm_s16le')
+      // T-100: the format in words, not the codec id.
+      await expect(window.locator(WAVEFORM)).toContainText('1 ch · WAV')
+      await expect(window.locator(WAVEFORM)).not.toContainText('pcm_')
       const transport = window.locator(`${WAVEFORM} .font-mono`).first()
       await expect(transport).toHaveText(`0:00.00 / 0:0${FIXTURE_SECONDS}.00`)
       await expect
@@ -1687,6 +1689,16 @@ test.describe('imagii Audio Studio', () => {
       const cancel = exportPanel.getByRole('button', { name: 'Cancel', exact: true })
       await expect(cancel).toBeVisible({ timeout: 30_000 })
       await expect(exportPanel.getByRole('button', { name: 'Exporting…' })).toBeDisabled()
+
+      // T-112: leave the studio mid-export; the bar and Cancel are still here.
+      await window.getByRole('link', { name: 'Home' }).click()
+      await window.locator('a', { hasText: 'Audio Studio' }).first().click()
+      await expect(exportPanel.getByRole('button', { name: 'Exporting…' })).toBeDisabled()
+      const bar = exportPanel.getByRole('progressbar', { name: 'Audio export progress' })
+      await expect(bar).toBeVisible()
+      await expect(exportPanel.getByRole('status')).toHaveText('Measuring loudness…')
+      // T-100: one bar, and measuring is only its first stretch.
+      expect(Number(await bar.getAttribute('aria-valuenow'))).toBeLessThanOrEqual(30)
       await cancel.click()
 
       // Raised from ONE place — the export call's rejection — not also by the
@@ -1707,6 +1719,9 @@ test.describe('imagii Audio Studio', () => {
       await expect(cancel).toHaveCount(0)
       expect(existsSync(out)).toBe(false)
       expect(entries.map((e) => e.text)).not.toContain('Cleaned audio exported')
+      // T-100: the row says why it stopped, in a neutral color.
+      await expect(exportPanel.getByRole('status')).toHaveText('Canceled')
+      await expect(exportPanel.locator('.bg-danger-strong')).toHaveCount(0)
     } finally {
       await closeStudio(studio)
     }

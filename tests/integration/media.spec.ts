@@ -6,7 +6,7 @@ import os from 'node:os'
 import path from 'node:path'
 
 import { ffmpegPath, ffprobePath } from '../../src/main/ffmpeg/paths'
-import { runExportJob } from '../../src/main/ffmpeg/export'
+import { runExportJob, cancelExportJob } from '../../src/main/ffmpeg/export'
 import { runGifExport } from '../../src/main/ffmpeg/gif'
 import { runAudioExport, runAudioMux, runAudioReattach } from '../../src/main/audio/process'
 import { probeVideo } from '../../src/main/ffmpeg/probe'
@@ -15,6 +15,7 @@ import {
   convertForImport,
   convertToMp4,
   cancelConverts,
+  cancelImport,
   ConvertCancelledError
 } from '../../src/main/ffmpeg/convert'
 import { extractAudioFromVideo } from '../../src/main/audio/extract'
@@ -2895,6 +2896,84 @@ describe('job-scoped convert cancellation (real ffmpeg, T-60)', () => {
       expect(rec.err, 'the recording convert was cancelled').toBeInstanceOf(ConvertCancelledError)
     },
     240_000
+  )
+})
+
+describe('cancelled work leaves nothing half-written (real ffmpeg, T-100/T-112)', () => {
+  /** 120 s of 720p: long enough to still be encoding when the Cancel lands. */
+  async function longSource(name: string): Promise<string> {
+    const seed = path.join(workDir, `${name}-seed.mp4`)
+    await ff([
+      '-y',
+      '-f', 'lavfi', '-i', 'testsrc2=duration=10:size=1280x720:rate=30',
+      '-f', 'lavfi', '-i', 'sine=frequency=440:duration=10',
+      '-shortest', '-c:v', 'libx264', '-preset', 'ultrafast', '-c:a', 'aac',
+      seed
+    ])
+    const long = path.join(workDir, `${name}.flv`)
+    await ff(['-y', '-stream_loop', '11', '-i', seed, '-c', 'copy', long])
+    return long
+  }
+
+  it(
+    'an import reports a percentage of the real length, and its Cancel removes the working copy',
+    async () => {
+      const src = await longSource('t112-import')
+      const importDir = path.join(os.tmpdir(), 'imagii-import')
+      const mine = async (): Promise<string[]> =>
+        (await readdir(importDir).catch(() => [])).filter((f) => f.startsWith('t112-import-'))
+      const seen: number[] = []
+      const run = convertForImport(
+        src,
+        ({ percent }) => {
+          if (percent === undefined) return
+          seen.push(percent)
+          if (percent > 5) cancelImport('t112')
+        },
+        't112'
+      )
+      await expect(run).rejects.toBeInstanceOf(ConvertCancelledError)
+      // Measured against 120 s: the first reading past 5% is nowhere near the
+      // old "two percent per second encoded" guess, which hit 99 at 50 s in.
+      expect(seen.length).toBeGreaterThan(0)
+      expect(Math.max(...seen)).toBeLessThan(90)
+      expect(await mine()).toEqual([])
+    },
+    120_000
+  )
+
+  it(
+    'a cancelled export removes its own file and keeps the finished one beside it',
+    async () => {
+      const src = await longSource('t100-export')
+      const outDir = await mkdtemp(path.join(workDir, 't100-'))
+      const finished = path.join(outDir, 'finished.mp4')
+      await writeFile(finished, 'an earlier job of the same batch')
+      const clip: Clip = {
+        id: 'c',
+        name: 'c',
+        startSec: 0,
+        endSec: 120,
+        cropRect: null,
+        textOverlays: [],
+        selectedPresets: ['youtube']
+      }
+      const out = path.join(outDir, 'cut.mp4')
+      let existedMidway = false
+      const run = runExportJob(
+        { jobId: 't100', sourcePath: src, outDir, clip, preset: 'youtube', outputFilename: 'cut.mp4' },
+        ({ percent }) => {
+          if (percent > 1 && percent < 100) {
+            existedMidway = existsSync(out)
+            cancelExportJob('t100')
+          }
+        }
+      )
+      await expect(run).rejects.toThrow('imagii:cancelled')
+      expect(existedMidway).toBe(true)
+      expect(await readdir(outDir)).toEqual(['finished.mp4'])
+    },
+    120_000
   )
 })
 

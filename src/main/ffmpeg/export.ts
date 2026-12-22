@@ -8,6 +8,8 @@ import { resolveExportPreset } from './presets'
 import { buildVideoFilter, buildAudioSpeedFilter } from './filters'
 import { probeVideo } from './probe'
 import { cancelledOr, killAsCancelled } from './cancelMark'
+import { guardOutput } from './partialOutput'
+import { CancelledError } from '../../shared/cancel'
 import type { ExportJobSpec, ExportProgress, ExportResult } from '../../shared/clip'
 
 export type ProgressListener = (p: ExportProgress) => void
@@ -27,7 +29,8 @@ function durationFromTimemark(timemark: string): number {
 
 export async function runExportJob(
   job: ExportJobSpec,
-  onProgress: ProgressListener
+  onProgress: ProgressListener,
+  isCancelled: () => boolean = () => false
 ): Promise<ExportResult> {
   // T-50: a job that carries a custom preset encodes at ITS geometry and
   // bitrates. The resolved preset is a full PlatformPreset, so every filter
@@ -100,6 +103,10 @@ export async function runExportJob(
     outputPath
   )
 
+  const discardPartial = await guardOutput(outputPath)
+  // T-98: the probe above has no child to kill, so a Cancel that landed
+  // during it is read here. Nothing awaits between this and the spawn.
+  if (isCancelled()) throw new CancelledError()
   const startedAt = Date.now()
 
   if (textFiles.size > 0) mkdirSync(textDir, { recursive: true })
@@ -154,7 +161,7 @@ export async function runExportJob(
     child.on('error', (err) => {
       activeJobs.delete(job.jobId)
       removeTextFiles()
-      reject(cancelledOr(child, err))
+      void discardPartial().then(() => reject(cancelledOr(child, err)))
     })
 
     child.on('close', (code) => {
@@ -170,7 +177,8 @@ export async function runExportJob(
       } else {
         // T-84: a child the cancel functions below killed rejects with the
         // sentinel; one that died by itself keeps its exit-code error.
-        reject(cancelledOr(child, new Error(`FFmpeg exit ${code}: ${stderrBuffer.trim().slice(-1000)}`)))
+        const failure = new Error(`FFmpeg exit ${code}: ${stderrBuffer.trim().slice(-1000)}`)
+        void discardPartial().then(() => reject(cancelledOr(child, failure)))
       }
     })
   })

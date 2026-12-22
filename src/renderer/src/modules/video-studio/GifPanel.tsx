@@ -1,6 +1,6 @@
-import { useRef, useState } from 'react'
+import { useState } from 'react'
 import { nanoid } from 'nanoid'
-import { useVideoStore } from './store/videoStore'
+import { useVideoJobs, useVideoStore } from './store/videoStore'
 import { OutputDirLabel } from '../../components/OutputDirLabel'
 import { PanelHeader } from '../../components/PanelHeader'
 import { reportFailure } from '../../lib/reportFailure'
@@ -13,10 +13,9 @@ export function GifPanel(): JSX.Element | null {
   const [width, setWidth] = useState(480)
   const [fps, setFps] = useState(15)
   const [speed, setSpeed] = useState(1)
-  const [busy, setBusy] = useState(false)
   const [outDir, setOutDir] = useState<string | null>(null)
-  // Round 17 B2: jobId for the Cancel button.
-  const jobIdRef = useRef<string | null>(null)
+  // T-112: the running job (and the id its Cancel targets) outlives the panel.
+  const { running: busy, jobId: runningId } = useVideoJobs((s) => s.gif)
 
   if (!source) return null
   const clip = clips.find((c) => c.id === selectedClipId)
@@ -38,9 +37,10 @@ export function GifPanel(): JSX.Element | null {
       if (!dir) return
       setOutDir(dir)
     }
-    setBusy(true)
+    if (useVideoJobs.getState().gif.running) return
     const jobId = nanoid(10)
-    jobIdRef.current = jobId
+    const { patch } = useVideoJobs.getState()
+    patch('gif', { running: true, jobId })
     try {
       const result = await window.api.video.exportGif({
         jobId,
@@ -58,15 +58,13 @@ export function GifPanel(): JSX.Element | null {
     } catch (err) {
       reportFailure(err, { failed: 'GIF export failed.', canceled: 'GIF canceled.' })
     } finally {
-      setBusy(false)
-      jobIdRef.current = null
+      patch('gif', { running: false, jobId: null })
     }
   }
 
   async function cancel(): Promise<void> {
-    const id = jobIdRef.current
-    if (!id) return
-    await window.api.video.cancelGif(id)
+    if (!runningId) return
+    await window.api.video.cancelGif(runningId)
   }
 
   return (

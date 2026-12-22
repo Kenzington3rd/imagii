@@ -4,6 +4,8 @@ import { ffmpegPath } from './paths'
 import { cropToFrame, type SourceDimensions } from './filters'
 import { probeVideo } from './probe'
 import { cancelledOr, killAsCancelled } from './cancelMark'
+import { guardOutput } from './partialOutput'
+import { CancelledError } from '../../shared/cancel'
 import { assertDefined } from '../../shared/assert'
 import type { CropRect } from '../../shared/clip'
 
@@ -47,7 +49,10 @@ export function buildGifFilter(
 
 const activeJobs = new Map<string, ChildProcess>()
 
-export async function runGifExport(spec: GifJobSpec): Promise<{ outputPath: string }> {
+export async function runGifExport(
+  spec: GifJobSpec,
+  isCancelled: () => boolean = () => false
+): Promise<{ outputPath: string }> {
   const base = path.parse(spec.sourcePath).name
   const outputPath = path.join(
     spec.outDir,
@@ -73,6 +78,10 @@ export async function runGifExport(spec: GifJobSpec): Promise<{ outputPath: stri
     outputPath
   ]
 
+  const discardPartial = await guardOutput(outputPath)
+  // T-98: a Cancel during the probe had no child to kill.
+  if (isCancelled()) throw new CancelledError()
+
   await new Promise<void>((resolve, reject) => {
     const child = spawn(ffmpegPath, args, { windowsHide: true })
     activeJobs.set(spec.jobId, child)
@@ -84,12 +93,15 @@ export async function runGifExport(spec: GifJobSpec): Promise<{ outputPath: stri
     })
     child.on('error', (e) => {
       activeJobs.delete(spec.jobId)
-      reject(cancelledOr(child, e))
+      void discardPartial().then(() => reject(cancelledOr(child, e)))
     })
     child.on('close', (code) => {
       activeJobs.delete(spec.jobId)
       if (code === 0) resolve()
-      else reject(cancelledOr(child, new Error(`gif exit ${code}: ${stderr.slice(-500)}`)))
+      else {
+        const failure = new Error(`gif exit ${code}: ${stderr.slice(-500)}`)
+        void discardPartial().then(() => reject(cancelledOr(child, failure)))
+      }
     })
   })
 

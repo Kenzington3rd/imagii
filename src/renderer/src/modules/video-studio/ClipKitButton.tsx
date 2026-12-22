@@ -13,13 +13,27 @@ import {
   kitEffectivePresets,
   platformsOverLimit
 } from './clipKit'
-import { useVideoStore } from './store/videoStore'
+import { CancelledError } from '@shared/cancel'
+import { userFacingError } from '@shared/userFacingError'
+import { useVideoJobs, useVideoStore } from './store/videoStore'
 import { Icon } from '../../components/Icon'
 import { Modal } from '../../components/Modal'
 import { reportFailure } from '../../lib/reportFailure'
 
 interface ClipKitButtonProps {
   clip: Clip
+}
+
+/** Why the captions file was left out of a kit, in plain words (T-100). */
+export function srtNotBundledMessage(reason: string): string {
+  const failed = "The captions file wasn't added to your Clip Kit."
+  if (reason === 'source SRT not found') {
+    return `${failed} It has been moved or deleted. Transcribe again, then make the kit again.`
+  }
+  if (reason === 'source SRT is outside the captions directory') {
+    return `${failed} Transcribe again, then make the kit again.`
+  }
+  return userFacingError(reason, failed).message
 }
 
 /**
@@ -36,8 +50,11 @@ interface ClipKitButtonProps {
 export function ClipKitButton({ clip }: ClipKitButtonProps): JSX.Element | null {
   const source = useVideoStore((s) => s.source)
   const srtPath = useVideoStore((s) => s.srtPath)
-  const [running, setRunning] = useState(false)
-  const [phase, setPhase] = useState<string>('')
+  // T-112: the running kit lives in the job store, so it is still here (with
+  // its Cancel) after a trip to another studio or another clip.
+  const kit = useVideoJobs((s) => s.clipKit)
+  const { running, phase } = kit
+  const otherClip = running && kit.clipId !== clip.id
   // INIT-I (round 16): confirm before cancelling. Clip Kit always has at
   // least 5 platform exports + 3 thumbs queued, so we always confirm here.
   const [showCancelConfirm, setShowCancelConfirm] = useState(false)
@@ -75,15 +92,35 @@ export function ClipKitButton({ clip }: ClipKitButtonProps): JSX.Element | null 
     void runKit()
   }
 
+  function cancelKit(): void {
+    if (!kit.batchId) return
+    useVideoJobs.getState().patch('clipKit', { cancelRequested: true })
+    void window.api.video.cancelBatch(kit.batchId)
+  }
+
   async function runKit(): Promise<void> {
-    if (!source) return
+    if (!source || useVideoJobs.getState().clipKit.running) return
     // INIT-E (round 15): seed the picker default with the previous Clip Kit
     // parent. The picker doesn't accept a default in our IPC today, but
     // saving the value on success means future iterations / a friendlier
     // "Use last folder" button can pull from settings.
     const parentDir = await window.api.video.pickOutputDir()
     if (!parentDir) return
-    setRunning(true)
+    // One id for everything this kit starts, so its Cancel reaches all of it
+    // (T-98) and nothing else.
+    const batchId = nanoid(10)
+    const { patch } = useVideoJobs.getState()
+    const setPhase = (next: string): void => patch('clipKit', { phase: next })
+    const stopIfCanceled = (): void => {
+      if (useVideoJobs.getState().clipKit.cancelRequested) throw new CancelledError()
+    }
+    patch('clipKit', {
+      running: true,
+      batchId,
+      clipId: clip.id,
+      clipName: clip.name,
+      cancelRequested: false
+    })
     try {
       setPhase('Creating folder…')
       const kitDir = await window.api.video.makeKitDir({
@@ -120,7 +157,8 @@ export function ClipKitButton({ clip }: ClipKitButtonProps): JSX.Element | null 
         watermark,
         newJobId: () => nanoid(10)
       })
-      await window.api.video.exportBatch(queue)
+      stopIfCanceled()
+      await window.api.video.exportBatch(queue, batchId)
 
       // Three thumbnails at 25%, 50%, 75% of the clip duration. These run
       // sequentially — they're each ~200-500ms so the total is bounded
@@ -135,13 +173,15 @@ export function ClipKitButton({ clip }: ClipKitButtonProps): JSX.Element | null 
         await window.api.video.extractFrame({
           sourcePath: source.filePath,
           timeSec,
-          outputPath: outPath
+          outputPath: outPath,
+          batchId
         })
       }
 
       // Tech-debt fix: bundle the SRT when the project has a transcribed
       // one. Silent failure (file moved/deleted since transcription) so
       // the user still gets the rest of the kit.
+      stopIfCanceled()
       if (srtPath) {
         setPhase('Bundling captions…')
         const srtDest = path.join(kitDir, `${safeName}.srt`)
@@ -150,13 +190,14 @@ export function ClipKitButton({ clip }: ClipKitButtonProps): JSX.Element | null 
           destPath: srtDest
         })
         if (!result.ok) {
-          toast(`SRT not bundled (${result.reason})`, {
+          toast(srtNotBundledMessage(result.reason), {
             icon: <Icon name="warning" size={18} />,
             duration: 6000
           })
         }
       }
 
+      stopIfCanceled()
       toast.success('Saved your Clip Kit', { duration: 6000 })
       // INIT-E (round 15): persist the parent on success.
       void window.api.settings.set('clipKit.lastOutputDir', parentDir)
@@ -171,8 +212,7 @@ export function ClipKitButton({ clip }: ClipKitButtonProps): JSX.Element | null 
         canceled: 'Clip Kit canceled. Files already finished are in your folder.'
       })
     } finally {
-      setRunning(false)
-      setPhase('')
+      patch('clipKit', { running: false, phase: '' })
     }
   }
 
@@ -185,7 +225,9 @@ export function ClipKitButton({ clip }: ClipKitButtonProps): JSX.Element | null 
         className="text-xs px-2 py-1 rounded border border-accent/40 bg-accent/10 hover:bg-accent/20 text-accent disabled:opacity-50 inline-flex items-center gap-1.5"
       >
         <Icon name="package" size={13} />
-        {running ? phase || 'Working…' : `Clip Kit (${ALL_PLATFORM_IDS.length} + thumbs)`}
+        {running
+          ? `${otherClip ? `${kit.clipName}: ` : ''}${phase || 'Working…'}`
+          : `Clip Kit (${ALL_PLATFORM_IDS.length} + thumbs)`}
       </button>
       {running ? (
         // B8 fix (round 15) + INIT-I (round 16): the Clip Kit batch can run
@@ -255,7 +297,7 @@ export function ClipKitButton({ clip }: ClipKitButtonProps): JSX.Element | null 
             className="btn-primary px-3 py-1.5 text-sm"
             onClick={() => {
               setShowCancelConfirm(false)
-              void window.api.video.cancelAll()
+              cancelKit()
             }}
           >
             Cancel jobs

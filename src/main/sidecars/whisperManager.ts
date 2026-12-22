@@ -5,6 +5,7 @@ import path from 'node:path'
 import { existsSync } from 'node:fs'
 import { net } from 'electron'
 import { extractAudioFromVideo } from '../audio/extract'
+import { cancelAudioJob } from '../audio/process'
 import { ffmpegPath } from '../ffmpeg/paths'
 import { EVEN_DIMENSIONS_FILTER } from '../ffmpeg/filters'
 import { probeVideo } from '../ffmpeg/probe'
@@ -40,7 +41,7 @@ import {
 import { createHash, randomUUID } from 'node:crypto'
 import { createReadStream } from 'node:fs'
 import { assert } from '../../shared/assert'
-import { CANCELLED_MESSAGE } from '../../shared/cancel'
+import { CANCELLED_MESSAGE, CancelledError } from '../../shared/cancel'
 
 export type CaptionsProgressListener = (p: CaptionsProgress) => void
 
@@ -94,10 +95,17 @@ let transcribeInProgress = false
 const activeTranscribe = new Map<string, ChildProcess>()
 const activeBurnIn = new Map<string, ChildProcess>()
 
+/** Cancels that arrived while there was no whisper child yet to kill. */
+const cancelRequests = new Set<string>()
+
 export function cancelTranscribe(jobId?: string): boolean {
   if (jobId) {
+    // T-112: the audio extraction comes first and can take minutes on a long
+    // recording; a Cancel during it must stop the job too.
+    if (transcribeInProgress) cancelRequests.add(jobId)
+    const extracting = cancelAudioJob(`extract:${jobId}`)
     const child = activeTranscribe.get(jobId)
-    if (!child) return false
+    if (!child) return extracting
     killAsCancelled(child)
     activeTranscribe.delete(jobId)
     return true
@@ -151,6 +159,7 @@ export async function runTranscribe(
     return await runTranscribeBody(req, onProgress)
   } finally {
     transcribeInProgress = false
+    cancelRequests.delete(req.jobId)
   }
 }
 
@@ -169,7 +178,8 @@ async function runTranscribeBody(
   // and the SRT write a fixed 5 and 95 that measured nothing either. An absent
   // percent is the indeterminate bar in the panel; only `done` is a fact.
   onProgress({ jobId: req.jobId, phase: 'extracting' })
-  const extracted = await extractAudioFromVideo(req.sourcePath)
+  if (cancelRequests.has(req.jobId)) throw new CancelledError()
+  const extracted = await extractAudioFromVideo(req.sourcePath, req.jobId)
 
   // Bug fix: try/finally ensures the temp WAV is deleted on every exit
   // path. Previously, a Whisper failure (non-zero exit, missing SRT,
@@ -195,6 +205,8 @@ async function runTranscribeBody(
       req.language ?? 'en',
       '-pp'
     ]
+
+    if (cancelRequests.has(req.jobId)) throw new CancelledError()
 
     await new Promise<void>((resolve, reject) => {
       const child = spawn(status.exePath, args, { windowsHide: true })

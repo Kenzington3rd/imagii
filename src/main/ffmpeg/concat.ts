@@ -6,6 +6,8 @@ import { ffmpegPath } from './paths'
 import { cropToFrame, even, EVEN_DIMENSIONS_FILTER, type SourceDimensions } from './filters'
 import { probeVideo } from './probe'
 import { cancelledOr, killAsCancelled } from './cancelMark'
+import { guardOutput } from './partialOutput'
+import { CancelledError } from '../../shared/cancel'
 import { assertDefined } from '../../shared/assert'
 import type { CropRect } from '../../shared/clip'
 
@@ -73,7 +75,10 @@ export function cancelAllConcatJobs(): void {
   activeJobs.clear()
 }
 
-export async function runConcat(spec: ConcatJobSpec): Promise<{ outputPath: string }> {
+export async function runConcat(
+  spec: ConcatJobSpec,
+  isCancelled: () => boolean = () => false
+): Promise<{ outputPath: string }> {
   const tempDir = path.join(tmpdir(), 'imagii-concat')
   const fs = await import('node:fs/promises')
   await fs.mkdir(tempDir, { recursive: true })
@@ -146,6 +151,8 @@ export async function runConcat(spec: ConcatJobSpec): Promise<{ outputPath: stri
     // Track the segment path BEFORE starting ffmpeg so a partial-write
     // failure mid-encode still gets cleaned up by the outer finally.
     segmentPaths.push(segPath)
+    // T-98: between segments (and during the probe) there is no child to kill.
+    if (isCancelled()) throw new CancelledError()
     await new Promise<void>((resolve, reject) => {
       const child = spawn(ffmpegPath, args, { windowsHide: true })
       const childKey = `${spec.jobId}:seg-${i}`
@@ -179,6 +186,8 @@ export async function runConcat(spec: ConcatJobSpec): Promise<{ outputPath: stri
 
   const base = path.parse(spec.sourcePath).name
   const outputPath = path.join(spec.outDir, `${base}_compilation.mp4`)
+  const discardPartial = await guardOutput(outputPath)
+  if (isCancelled()) throw new CancelledError()
 
   await new Promise<void>((resolve, reject) => {
     const child = spawn(
@@ -210,12 +219,15 @@ export async function runConcat(spec: ConcatJobSpec): Promise<{ outputPath: stri
     })
     child.on('error', (err) => {
       activeJobs.delete(childKey)
-      reject(cancelledOr(child, err))
+      void discardPartial().then(() => reject(cancelledOr(child, err)))
     })
     child.on('close', (code) => {
       activeJobs.delete(childKey)
       if (code === 0) resolve()
-      else reject(cancelledOr(child, new Error(`concat exit ${code}: ${stderr.slice(-500)}`)))
+      else {
+        const failure = new Error(`concat exit ${code}: ${stderr.slice(-500)}`)
+        void discardPartial().then(() => reject(cancelledOr(child, failure)))
+      }
     })
   })
 
@@ -262,6 +274,8 @@ export async function runPipComposite(
   // T-107: the base decides how long the result is. `-shortest` let a longer
   // overlay run on over a frozen last frame whenever the base had no audio.
   const { duration: baseDuration } = await probeVideo(basePath)
+
+  const discardPartial = await guardOutput(outputPath)
 
   await new Promise<void>((resolve, reject) => {
     const child = spawn(
@@ -310,12 +324,15 @@ export async function runPipComposite(
     })
     child.on('error', (err) => {
       activeJobs.delete(jobId)
-      reject(cancelledOr(child, err))
+      void discardPartial().then(() => reject(cancelledOr(child, err)))
     })
     child.on('close', (code) => {
       activeJobs.delete(jobId)
       if (code === 0) resolve()
-      else reject(cancelledOr(child, new Error(`pip exit ${code}: ${stderr.slice(-500)}`)))
+      else {
+        const failure = new Error(`pip exit ${code}: ${stderr.slice(-500)}`)
+        void discardPartial().then(() => reject(cancelledOr(child, failure)))
+      }
     })
   })
 

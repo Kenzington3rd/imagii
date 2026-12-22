@@ -207,3 +207,15 @@ export interface AudioJobResult {
   /** Even volume was on but the audio is silent, so it was left unlevelled. */
   loudnessSkipped?: boolean
 }
+
+/** The format a probed codec id means to a person (never "pcm_s16le", T-100). */
+export function audioCodecLabel(codec: string): string {
+  if (codec.startsWith('pcm_')) return 'WAV'
+  const known: Record<string, string> = {
+    aac: 'AAC',
+    mp3: 'MP3',
+    opus: 'Opus',
+    flac: 'FLAC'
+  }
+  return known[codec] ?? 'audio'
+}

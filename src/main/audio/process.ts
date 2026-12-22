@@ -418,6 +418,18 @@ export async function runAudioReattach(
   }
 }
 
+/**
+ * Put a child spawned elsewhere (audio/extract.ts) in this registry, so
+ * `cancelAudioJob(key)` and the before-quit sweep reach it. Returns the
+ * function that takes it out again.
+ */
+export function trackAudioChild(key: string, child: ChildProcess): () => void {
+  activeJobs.set(key, child)
+  return () => {
+    activeJobs.delete(key)
+  }
+}
+
 export function cancelAudioJob(jobId: string): boolean {
   const child = activeJobs.get(jobId)
   if (!child) return false

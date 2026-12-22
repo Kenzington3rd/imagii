@@ -503,6 +503,22 @@ describe('hook analysis superseded by a newer request', () => {
   })
 })
 
+describe('a Cancel before whisper has started (T-112)', () => {
+  it('lands during the audio extraction: no whisper child, and the sentinel', async () => {
+    const run = runTranscribe({ jobId: 'early', sourcePath: '/tmp/in.mp4' }, () => undefined)
+    cancelTranscribe('early')
+    const outcome = await Promise.race([
+      run.then(
+        () => 'finished',
+        (err: Error) => err.message
+      ),
+      new Promise((resolve) => setTimeout(() => resolve(`still running ${children.length}`), 500))
+    ])
+    expect(outcome).toBe(CANCELLED_MESSAGE)
+    expect(children).toHaveLength(0)
+  })
+})
+
 describe('model download cancel', () => {
   beforeEach(() => {
     installRequest = new FakeRequest()

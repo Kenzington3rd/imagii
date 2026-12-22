@@ -1971,6 +1971,37 @@ filter graphs** (Compile's per-segment graph and the GIF's), so Layer 5 is part 
   before they spawn, and the job id is registered only at the spawn (a platform export and Reframe already
   behave this way); the window is the length of an ffprobe call.
 
+## Dispositions — round 58 (T-112 + T-98 + T-100: running jobs, batch Cancel, leftovers)
+
+E2E names are in `video-pipelines.spec.ts` "running jobs (T-112 / T-98 / T-100)" unless stated.
+
+- **Video 4t ExportPanel - Export / Cancel (end state changed):** state survives a studio switch, Export stays
+  disabled while its batch runs, Cancel stops that batch only, Canceled rows are neutral and leave no file.
+  E2E: "leaving the studio and coming back", "a Cancel landing between two jobs", and the T-84 multi-job test.
+- **Video 4p ClipKit - button / Cancel (end state changed):** survives a studio switch; Cancel stops the kit
+  only, thumbnails included, while an Export batch keeps running. E2E "Clip Kit keeps running across
+  studios", which also selects a second clip: the button names the clip being made and keeps its Cancel.
+  SRT-left-out toast in plain words: E2E "a canceled
+  burn-in says so".
+- **Video 4a Importer - conversion progress bar + Cancel (NEW):** measured percentage, survives a studio
+  switch, Cancel returns to the empty importer; Choose file is disabled while converting. E2E "an import
+  conversion shows a measured percentage". Real-ffmpeg: Layer 5 "cancelled work leaves nothing half-written".
+- **Video 4o Captions - transcribe Cancel (NEW) + stopped label:** E2E "Transcribe has a Cancel" (also the
+  replaced-video drop). HL-whisper: the engine is not installed, so main's three handlers are stood in;
+  main's real cancel latch is unit-covered in `cancelSentinel.test.ts`.
+- **Video 4o Captions - burn-in Cancel (end state changed):** the bar clears and reads "Burn-in canceled". E2E
+  "a canceled burn-in says so".
+- **Video 4j HighlightPanel Scan / Cancel, 4g chat log box (end state extended):** survive a studio switch.
+  E2E "a highlight scan and a pasted chat log".
+- **Video 4k ReframePanel - progress (label changed):** phases in words, no percentage before rendering. E2E in
+  the existing reframe cancel test; unit `videoJobs.test.ts`.
+- **Video 4l GifPanel / 4m CompilationPanel - buttons (end state extended):** running state now survives a
+  studio switch. Store-backed; no dedicated E2E for the switch (same mechanism as Export).
+- **Audio ExportDialog - Export / Cancel (end state changed):** survives leaving the studio, one continuous
+  labeled bar, "Canceled" / "Failed" on the row. E2E `audio.spec.ts` "Cancel on a long render".
+- **Audio WaveformView - format readout (text):** E2E `audio.spec.ts` import test reads "WAV".
+- **Closed from round 57:** a cancel during the Compile / cropped-GIF probe now latches.
+
 ## Dispositions — T-108 (Record: the take is kept until you save or discard it)
 
 Supersedes the earlier "Cancel discards it" rows for the Record save dialog and the "nothing left behind" end

@@ -1,7 +1,7 @@
 import { ipcMain, dialog, BrowserWindow, shell } from 'electron'
 import path from 'node:path'
 import { VIDEO_EXTENSIONS } from '../../shared/mediaFormats'
-import { convertForImport } from '../ffmpeg/convert'
+import { convertForImport, cancelImport } from '../ffmpeg/convert'
 import { probeVideo } from '../ffmpeg/probe'
 import { runExportJob, cancelExportJob, cancelAllExportJobs } from '../ffmpeg/export'
 import { runReframe, cancelReframeJob, type ReframeJobSpec } from '../ffmpeg/reframe'
@@ -12,7 +12,7 @@ import {
 } from '../ffmpeg/highlights'
 import { runGifExport, cancelGifJob } from '../ffmpeg/gif'
 import { runConcat, runPipComposite, cancelConcatJob } from '../ffmpeg/concat'
-import { extractFrame, makeKitDir } from '../ffmpeg/frame'
+import { extractFrame, makeKitDir, cancelFrameJobs } from '../ffmpeg/frame'
 import { ALL_PRESET_IDS } from '../ffmpeg/presets'
 import {
   listCustomPresets,
@@ -33,6 +33,7 @@ import {
   assertPlainObject
 } from '../../shared/validators'
 import { assert } from '../../shared/assert'
+import { CancelledError } from '../../shared/cancel'
 import { assertSafeAbsolutePath } from '../../shared/pathSafety'
 import { isValidTextOverlay } from '../../shared/projectValidation'
 
@@ -51,6 +52,15 @@ function pickJobId(provided: unknown): string {
   }
   return nanoid(10)
 }
+
+// T-98: Cancel is a latch, not only a kill. Ids here are batch ids (Export,
+// Clip Kit) or single job ids (Reframe, GIF, Compile); all are one-use
+// nanoids, so an entry never has to be taken back.
+const cancelledIds = new Set<string>()
+/** batchId -> the export job of that batch that is running now. */
+const runningBatchJob = new Map<string, string>()
+
+const isCancelledId = (id: string) => (): boolean => cancelledIds.has(id)
 
 function validateExportJob(job: unknown, idx: number): asserts job is ExportJobSpec {
   assertPlainObject(job, `jobs[${idx}]`)
@@ -107,10 +117,24 @@ export function registerVideoIpc(): void {
     return probeVideo(filePath)
   })
 
-  ipcMain.handle('video:convertForImport', async (_e, filePath: string) => {
-    assertNonEmptyString(filePath, 'video:convertForImport filePath')
-    assertSafeAbsolutePath(filePath, 'video:convertForImport filePath')
-    return convertForImport(filePath)
+  ipcMain.handle(
+    'video:convertForImport',
+    async (e, params: { filePath: string; jobId?: string }) => {
+      assertPlainObject(params, 'video:convertForImport params')
+      assertNonEmptyString(params.filePath, 'video:convertForImport filePath')
+      assertSafeAbsolutePath(params.filePath, 'video:convertForImport filePath')
+      const jobId = pickJobId(params.jobId)
+      return convertForImport(
+        params.filePath,
+        (p) => e.sender.send('video:convertProgress', { jobId, ...p }),
+        jobId
+      )
+    }
+  )
+  ipcMain.handle('video:cancelConvert', (_e, jobId: string) => {
+    assertNonEmptyString(jobId, 'video:cancelConvert jobId')
+    assert(SAFE_JOB_ID_RE.test(jobId), 'video:cancelConvert jobId malformed')
+    return cancelImport(jobId)
   })
 
   ipcMain.handle('video:pickFile', async () => {
@@ -144,20 +168,30 @@ export function registerVideoIpc(): void {
 
   ipcMain.handle(
     'video:exportBatch',
-    async (e, jobs: ExportJobSpec[]): Promise<ExportResult[]> => {
+    async (e, jobs: ExportJobSpec[], batch?: string): Promise<ExportResult[]> => {
       assertArray<ExportJobSpec>(jobs, 'jobs', 1000)
       assert(jobs.length > 0, 'jobs must not be empty')
       const len = jobs.length
       for (let i = 0; i < len; i++) {
         validateExportJob(jobs[i], i)
       }
+      const batchId = batch === undefined ? jobs[0]!.jobId : pickJobId(batch)
       const results: ExportResult[] = []
-      for (const job of jobs) {
-        const result = await runExportJob(job, (progress) => {
-          e.sender.send('video:progress', progress)
-        })
-        results.push(result)
-        e.sender.send('video:jobComplete', { jobId: job.jobId, outputPath: result.outputPath })
+      try {
+        for (const job of jobs) {
+          // T-98: a Cancel between two jobs finds no child; the latch does.
+          if (cancelledIds.has(batchId)) throw new CancelledError()
+          runningBatchJob.set(batchId, job.jobId)
+          const result = await runExportJob(
+            job,
+            (progress) => e.sender.send('video:progress', progress),
+            isCancelledId(batchId)
+          )
+          results.push(result)
+          e.sender.send('video:jobComplete', { jobId: job.jobId, outputPath: result.outputPath })
+        }
+      } finally {
+        runningBatchJob.delete(batchId)
       }
       return results
     }
@@ -166,6 +200,15 @@ export function registerVideoIpc(): void {
   ipcMain.handle('video:cancel', (_e, jobId: string) => {
     assertNonEmptyString(jobId, 'video:cancel jobId')
     return cancelExportJob(jobId)
+  })
+  // T-112: one batch, never the others. `cancelAll` remains for shutdown.
+  ipcMain.handle('video:cancelBatch', (_e, batchId: string) => {
+    assertNonEmptyString(batchId, 'video:cancelBatch batchId')
+    assert(SAFE_JOB_ID_RE.test(batchId), 'video:cancelBatch batchId malformed')
+    cancelledIds.add(batchId)
+    const running = runningBatchJob.get(batchId)
+    if (running) cancelExportJob(running)
+    cancelFrameJobs(batchId)
   })
   ipcMain.handle('video:cancelAll', () => cancelAllExportJobs())
 
@@ -221,8 +264,10 @@ export function registerVideoIpc(): void {
         outputWidth: params.targetWidth,
         outputHeight: params.targetHeight
       }
-      const result = await runReframe(spec, (progress) =>
-        e.sender.send('video:reframeProgress', progress)
+      const result = await runReframe(
+        spec,
+        (progress) => e.sender.send('video:reframeProgress', progress),
+        isCancelledId(jobId)
       )
       return { outputPath: result.outputPath }
     }
@@ -265,7 +310,10 @@ export function registerVideoIpc(): void {
   // and create-named-subfolder, both small fast ops.
   ipcMain.handle(
     'video:extractFrame',
-    async (_e, params: { sourcePath: string; timeSec: number; outputPath: string }) => {
+    async (
+      _e,
+      params: { sourcePath: string; timeSec: number; outputPath: string; batchId?: string }
+    ) => {
       assertPlainObject(params, 'video:extractFrame params')
       assertNonEmptyString(params.sourcePath, 'sourcePath')
       assertFiniteNonNeg(params.timeSec, 'timeSec')
@@ -273,7 +321,18 @@ export function registerVideoIpc(): void {
       // INIT-C (round 15)
       assertSafeAbsolutePath(params.sourcePath, 'sourcePath')
       assertSafeAbsolutePath(params.outputPath, 'outputPath')
-      return extractFrame(params.sourcePath, params.timeSec, params.outputPath)
+      if (params.batchId === undefined) {
+        return extractFrame(params.sourcePath, params.timeSec, params.outputPath)
+      }
+      const batchId = pickJobId(params.batchId)
+      if (cancelledIds.has(batchId)) throw new CancelledError()
+      return extractFrame(
+        params.sourcePath,
+        params.timeSec,
+        params.outputPath,
+        batchId,
+        isCancelledId(batchId)
+      )
     }
   )
 
@@ -352,17 +411,18 @@ export function registerVideoIpc(): void {
       assertFiniteNonNeg(params.fadeMs, 'fadeMs')
       assertRange(params.width, 16, 16384, 'width')
       assertRange(params.height, 16, 16384, 'height')
+      // Round 17 B4: accept a renderer-supplied jobId so per-job cancel
+      // from CompilationPanel can target this specific stitch.
+      const jobId = pickJobId(params.jobId)
       return runConcat({
-        // Round 17 B4: accept a renderer-supplied jobId so per-job cancel
-        // from CompilationPanel can target this specific stitch.
-        jobId: pickJobId(params.jobId),
+        jobId,
         sourcePath: params.sourcePath,
         outDir: params.outDir,
         segments: params.segments,
         fadeMs: params.fadeMs,
         width: params.width,
         height: params.height
-      })
+      }, isCancelledId(jobId))
     }
   )
 
@@ -437,9 +497,10 @@ export function registerVideoIpc(): void {
       assertRange(params.speed, 0.1, 10, 'speed')
       // T-96: the clip's crop becomes `crop=` arguments in the filter graph.
       assertOptionalCropRect(params.cropRect, 'cropRect')
+      // Round 17 B2: per-job cancel from GifPanel needs a renderer-known id.
+      const jobId = pickJobId(params.jobId)
       return runGifExport({
-        // Round 17 B2: per-job cancel from GifPanel needs a renderer-known id.
-        jobId: pickJobId(params.jobId),
+        jobId,
         sourcePath: params.sourcePath,
         outDir: params.outDir,
         startSec: params.startSec,
@@ -448,7 +509,7 @@ export function registerVideoIpc(): void {
         fps: params.fps,
         speed: params.speed,
         cropRect: params.cropRect
-      })
+      }, isCancelledId(jobId))
     }
   )
 
@@ -459,22 +520,26 @@ export function registerVideoIpc(): void {
   ipcMain.handle('video:cancelReframe', (_e, jobId: string) => {
     assertNonEmptyString(jobId, 'video:cancelReframe jobId')
     assert(SAFE_JOB_ID_RE.test(jobId), 'video:cancelReframe jobId malformed')
+    cancelledIds.add(jobId)
     return cancelReframeJob(jobId)
   })
   ipcMain.handle('video:cancelGif', (_e, jobId: string) => {
     assertNonEmptyString(jobId, 'video:cancelGif jobId')
     assert(SAFE_JOB_ID_RE.test(jobId), 'video:cancelGif jobId malformed')
+    cancelledIds.add(jobId)
     return cancelGifJob(jobId)
   })
   ipcMain.handle('video:cancelConcat', (_e, jobId: string) => {
     assertNonEmptyString(jobId, 'video:cancelConcat jobId')
     assert(SAFE_JOB_ID_RE.test(jobId), 'video:cancelConcat jobId malformed')
+    cancelledIds.add(jobId)
     return cancelConcatJob(jobId)
   })
   // PiP shares concat's activeJobs map (M3 fix round 15).
   ipcMain.handle('video:cancelPip', (_e, jobId: string) => {
     assertNonEmptyString(jobId, 'video:cancelPip jobId')
     assert(SAFE_JOB_ID_RE.test(jobId), 'video:cancelPip jobId malformed')
+    cancelledIds.add(jobId)
     return cancelConcatJob(jobId)
   })
   // Single-slot — no jobId required.
