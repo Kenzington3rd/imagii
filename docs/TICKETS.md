@@ -1855,7 +1855,7 @@ IMG-PREC.
   raw fragment; the audio waveform readout prints the raw codec id
   (pcm_s16le); reframe's progress prints raw phase ids; E2E pins
   each; LESSONS entry.
-- **Status:** open
+- **Status:** done (7b3e876, 8d6000b; folded into T-112)
 
 ## T-101 — addClipFromRange has no caller: dead code or a missing control
 
@@ -2127,7 +2127,7 @@ IMG-PREC.
         `!`/`\` tokens and fetch with `redirect: 'error'`; searchValidate
         tests extended.
   - [ ] Board save failure calls `reportFailure`; verify green; LESSONS.
-- **Status:** open
+- **Status:** done (24e3d8b)
 
 ## T-111 — the audio mix bus drops the voice 6 dB, runs to the music's length, and fails on silence
 
