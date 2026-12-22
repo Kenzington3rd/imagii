@@ -2074,6 +2074,10 @@ state of a failed convert.
   remote address; same test asserts the renderer requested nothing over http(s). Replaces the T-79 fallback.
 - **References - "-> Canvas" (changed):** refuses with "This picture isn't cached yet" when the file is gone;
   otherwise the layer holds a stored copy (same test; "a saved item goes to the canvas…").
+- **References - result Save (changed, T-76):** a picture already on the board toasts `Already on "X"`,
+  not `Saved to "X"`; the board keeps one item and no undo step is added. references.spec.ts "saving a
+  result with no board yet..." saves twice and asserts both toasts; `referencesStore.test.ts` and
+  `moodboard.test.ts` cover the undo stack and simultaneous saves.
 - **References - result Save (changed):** a failed save toasts the board name and the cause (first-save
   test). Thumbnail bytes are stood in because only `https:` is fetched.
 - **References - board Create / Rename (failure toast, NEW):** DISPOSITION: the call is asserted

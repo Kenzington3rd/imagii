@@ -242,10 +242,15 @@ export async function refreshThumbnails(
   })
 }
 
+/**
+ * `added` is false when the picture was already on the board (T-76). It is
+ * decided under the lock, so of two quick saves exactly one reads true.
+ * `null` means there is no board to save to.
+ */
 export async function addToCollection(
   collectionId: string,
   result: SearchResult
-): Promise<MoodBoardCollection | null> {
+): Promise<{ collection: MoodBoardCollection; added: boolean } | null> {
   assertSafeId(collectionId, 'addToCollection collectionId')
   return withCollectionLock(collectionId, async () => {
     const file = path.join(moodboardsDir(), `${collectionId}.json`)
@@ -257,7 +262,7 @@ export async function addToCollection(
     await recacheMissing(collection)
     if (collection.items.some((i) => i.fullUrl === result.fullUrl)) {
       await writeFile(file, JSON.stringify(collection, null, 2), 'utf8')
-      return collection
+      return { collection, added: false }
     }
     const cachedThumbPath = await cacheThumb(result.thumbnail)
     const item: MoodBoardItem = {
@@ -272,7 +277,7 @@ export async function addToCollection(
     }
     collection.items.push(item)
     await writeFile(file, JSON.stringify(collection, null, 2), 'utf8')
-    return collection
+    return { collection, added: true }
   })
 }
 

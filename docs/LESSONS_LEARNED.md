@@ -14,6 +14,24 @@ Entries are grouped by date. Most recent first.
 
 ---
 
+## 2026-12-22 — T-76: saving a picture already on the board said "Saved to" without saving
+
+**Symptoms.** A second Save of the same search result toasted `Saved to "X"`; nothing was written. It also
+left an undo step that undid nothing and emptied Redo.
+
+**Cause.** `addToCollection` returned the board whether or not it added the picture, so the dedupe was
+invisible to its caller and the panel and the store both assumed a write.
+
+**Fix.** `moodboard:addItem` returns `{ collection, added }` (null still means no board). A duplicate toasts
+`Already on "X"` and pushes no undo step. A flag rather than an item count compared in the renderer: main
+decides it under the board's write lock, so two quick clicks cannot both read as added.
+
+**Test.** `moodboard.test.ts` (two simultaneous saves), `referencesStore.test.ts` (no step, Redo kept),
+`references.spec.ts` "saving a result with no board yet..." (both toasts, one item); all red first.
+
+**Lesson.** **A call that may decline to write has to say so.** A "no-op" return shaped like success turns
+every message and undo step downstream into a false claim.
+
 ## 2026-12-22 — T-124: the GIF still ignored the clip's colour grade and text
 
 **Symptoms.** A graded or captioned clip exported as a plain GIF. Auto zoom, hype shake and the watermark were

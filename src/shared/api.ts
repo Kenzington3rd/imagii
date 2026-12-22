@@ -243,7 +243,11 @@ export interface ImagiiApi {
     create(name: string): Promise<MoodBoardCollection>
     delete(id: string): Promise<void>
     rename(id: string, name: string): Promise<MoodBoardCollection | null>
-    addItem(collectionId: string, result: SearchResult): Promise<MoodBoardCollection | null>
+    /** `added` is false when the picture was already on the board (T-76). */
+    addItem(
+      collectionId: string,
+      result: SearchResult
+    ): Promise<{ collection: MoodBoardCollection; added: boolean } | null>
     removeItem(collectionId: string, itemId: string): Promise<MoodBoardCollection | null>
     /** T-110 — fetch again any of a board's thumbnails that left the cache. */
     refreshThumbs(id: string): Promise<MoodBoardCollection | null>

@@ -42,8 +42,8 @@ export function ReferencePanel(): JSX.Element {
     result: SearchResult
   ): Promise<void> {
     try {
-      await addToCollection(collectionId, result)
-      toast.success(`Saved to "${boardName}"`)
+      if (await addToCollection(collectionId, result)) toast.success(`Saved to "${boardName}"`)
+      else toast(`Already on "${boardName}"`)
     } catch (err) {
       reportFailure(err, { failed: `Couldn't save to "${boardName}".` })
     }

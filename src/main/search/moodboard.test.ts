@@ -80,11 +80,22 @@ describe('moodboard concurrent mutation safety (round 18)', () => {
     expect(saved?.items.length).toBe(8)
   })
 
+  it('says which of two simultaneous saves of one picture added it (T-76)', async () => {
+    const m = await import('./moodboard')
+    const board = await m.createCollection('Twice')
+    const saves = await Promise.all([
+      m.addToCollection(board.id, makeResult(1)),
+      m.addToCollection(board.id, makeResult(1))
+    ])
+    expect(saves.map((s) => s?.added)).toEqual([true, false])
+    expect(saves[1]?.collection.items).toHaveLength(1)
+  })
+
   it('concurrent add + remove serialize without dropping the surviving item', async () => {
     const m = await import('./moodboard')
     const board = await m.createCollection('Mixed')
     const withOne = await m.addToCollection(board.id, makeResult(1))
-    const firstId = withOne?.items[0]?.id
+    const firstId = withOne?.collection.items[0]?.id
     expect(firstId).toBeTruthy()
     await Promise.all([
       m.addToCollection(board.id, makeResult(2)),
@@ -373,7 +384,7 @@ describe('thumbnails: https only, and a missing one comes back (T-110)', () => {
       const board = await m.createCollection('B')
       const saved = await m.addToCollection(board.id, { ...makeResult(1), thumbnail })
       expect(asked).toEqual([])
-      expect(saved?.items[0]?.cachedThumbPath).toBeUndefined()
+      expect(saved?.collection.items[0]?.cachedThumbPath).toBeUndefined()
     }
   )
 
@@ -384,7 +395,7 @@ describe('thumbnails: https only, and a missing one comes back (T-110)', () => {
 
     const saved = await m.addToCollection('heal', makeResult(2))
 
-    const healed = saved!.items[0]!.cachedThumbPath!
+    const healed = saved!.collection.items[0]!.cachedThumbPath!
     expect(healed).not.toBe(gone)
     expect(existsSync(healed)).toBe(true)
     expect(boardOnDisk('heal')?.items[0]?.cachedThumbPath).toBe(healed)

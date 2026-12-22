@@ -830,12 +830,12 @@ test.describe('imagii References studio', () => {
       await input.fill('a second look')
       await input.press('Enter')
       await save.click()
-      // Same fullUrl, so the store de-duplicates rather than adding a twin —
-      // but the toast still names where it went, and no dialog appears.
+      // T-76: same fullUrl, so nothing is written. The toast says that rather
+      // than claiming a second save, and no dialog appears.
       await expect(dialog).toHaveCount(0)
-      await expect
-        .poll(() => readToastLog(window).then((l) => l.filter((t) => t.includes('Inspiration'))))
-        .toHaveLength(2)
+      await expect.poll(() => readToastLog(window)).toContain('Already on "Inspiration"')
+      expect((await readToastLog(window)).filter((t) => t === 'Saved to "Inspiration"')).toHaveLength(1)
+      expect(readBoardsFromDisk(fx.boardsDir)[0]?.items).toHaveLength(1)
 
       // ── T-110: a save that fails says so, naming the board ──
       await app.evaluate(({ ipcMain }) => {

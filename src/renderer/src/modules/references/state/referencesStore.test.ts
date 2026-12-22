@@ -73,8 +73,16 @@ const moodboardApi = {
   addItem: (collectionId: string, result: SearchResult) => {
     const found = disk.find((c) => c.id === collectionId)
     if (!found) return Promise.resolve(null)
-    found.items.push({ ...makeItem(found.items.length + 1), collectionId, title: result.title })
-    return Promise.resolve(clone(found))
+    if (found.items.some((i) => i.fullUrl === result.fullUrl)) {
+      return Promise.resolve({ collection: clone(found), added: false })
+    }
+    found.items.push({
+      ...makeItem(found.items.length + 1),
+      collectionId,
+      fullUrl: result.fullUrl,
+      title: result.title
+    })
+    return Promise.resolve({ collection: clone(found), added: true })
   },
   removeItem: (collectionId: string, itemId: string) => {
     const found = disk.find((c) => c.id === collectionId)
@@ -348,5 +356,23 @@ describe('a save that did not happen is not reported as one (T-110)', () => {
       useReferencesStore.getState().addToCollection('no-such-board', makeResult(1))
     ).rejects.toThrow()
     expect(useReferencesStore.getState().canUndo()).toBe(false)
+  })
+})
+
+describe('saving a picture already on the board (T-76)', () => {
+  it('reports that nothing was added, and leaves undo and redo alone', async () => {
+    disk = [board('board-1', 'Inspiration')]
+    await settle()
+    await expect(store().addToCollection('board-1', makeResult(1))).resolves.toBe(true)
+    await store().addToCollection('board-1', makeResult(2))
+    store().undo()
+    await settle()
+    const { history } = store()
+
+    await expect(store().addToCollection('board-1', makeResult(1))).resolves.toBe(false)
+
+    // Same stack, both ways: no step that undoes nothing, and Redo survives.
+    expect(store().history).toBe(history)
+    expect(disk[0]?.items).toHaveLength(1)
   })
 })
