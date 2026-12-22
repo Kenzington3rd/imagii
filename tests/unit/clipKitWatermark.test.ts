@@ -60,7 +60,7 @@ function graphFor(job: ReturnType<typeof kitJobs>[number]): string {
 describe('the kit\'s jobs, through main\'s filter graph', () => {
   it('every platform file gets a watermark drawtext with the saved handle', () => {
     const jobs = kitJobs('@kit_unit', 'top-left')
-    expect(jobs).toHaveLength(5)
+    expect(jobs).toHaveLength(6)
     for (const job of jobs) {
       const graph = graphFor(job)
       expect(graph, `${job.preset} graph`).toMatch(/drawtext=/)

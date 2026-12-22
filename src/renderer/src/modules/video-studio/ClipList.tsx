@@ -80,7 +80,12 @@ export function ClipList(): JSX.Element {
           {source ? (
             <div className="flex items-center gap-2 text-xs">
               <span className="text-ink-muted">First 3 s:</span>
-              <HookIndicator sourcePath={source.filePath} startSec={selected.startSec} />
+              <HookIndicator
+                sourcePath={source.filePath}
+                startSec={selected.startSec}
+                endSec={selected.endSec}
+                peakSec={selected.peakSec}
+              />
             </div>
           ) : null}
           {/* Phase 4D: one-click clip kit (5 platforms + 3 thumbnails). */}

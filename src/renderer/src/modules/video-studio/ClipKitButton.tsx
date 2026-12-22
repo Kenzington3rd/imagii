@@ -5,11 +5,13 @@ import path from 'path-browserify'
 import type { Clip } from '@shared/clip'
 import { sanitizeFilename } from '@shared/filename'
 import { buildWatermark } from '@shared/watermark'
-import { ALL_PLATFORM_IDS, outputDurationSec, type PlatformInfo } from './presets'
+import { outputDurationSec, type PlatformInfo } from './presets'
 import {
+  KIT_VERTICAL_NOTE,
   buildKitQueue,
   describeKitLimit,
   formatClipLength,
+  isVerticalClip,
   kitEffectivePresets,
   platformsOverLimit
 } from './clipKit'
@@ -37,7 +39,7 @@ export function srtNotBundledMessage(reason: string): string {
 }
 
 /**
- * Phase 4D: one-click "Clip Kit" export. Bundles all 5 platform exports
+ * Phase 4D: one-click "Clip Kit" export. Bundles every platform export
  * + 3 thumbnail JPGs into a single named subfolder, ready to drag into a
  * posting tool. SRT bundling is deferred to a future round (would require
  * promoting srtPath out of CaptionsPanel local state into the persisted
@@ -59,7 +61,7 @@ export function ClipKitButton({ clip }: ClipKitButtonProps): JSX.Element | null 
   // least 5 platform exports + 3 thumbs queued, so we always confirm here.
   const [showCancelConfirm, setShowCancelConfirm] = useState(false)
   // T-85: the kit's one question. It used to raise the safe-zone modal on
-  // every run — picking "all five platforms" IS the answer to that question,
+  // every run — picking "every platform" IS the answer to that question,
   // and each platform's centered cut is made on purpose (T-83) — so what a
   // user is asked now is the thing the kit cannot know for them: that the
   // clip is past a platform's typical upload limit.
@@ -73,18 +75,20 @@ export function ClipKitButton({ clip }: ClipKitButtonProps): JSX.Element | null 
   // is what a platform's limit is about and what the question below quotes.
   const outputSec = outputDurationSec(clip)
 
+  const kitSource = {
+    filePath: source.filePath,
+    width: source.probe.width,
+    height: source.probe.height
+  }
+  // T-119: a vertical clip makes one file fewer, so the button counts them.
+  const fileCount = kitEffectivePresets(kitSource, clip).length
+  const vertical = isVerticalClip(kitSource, clip)
+
   function startKit(): void {
     if (!source) return
-    // The effective set, not the five names: a vertical source's YouTube slot
-    // is exported as Reels geometry (INIT-B), so Reels is asked about once.
-    const over = platformsOverLimit(
-      clip,
-      kitEffectivePresets({
-        filePath: source.filePath,
-        width: source.probe.width,
-        height: source.probe.height
-      })
-    )
+    // The effective set: a vertical clip makes no YouTube 1080p file, so it
+    // is not asked about.
+    const over = platformsOverLimit(clip, kitEffectivePresets(kitSource, clip))
     if (over.length > 0) {
       setPendingOver(over)
       return
@@ -134,8 +138,8 @@ export function ClipKitButton({ clip }: ClipKitButtonProps): JSX.Element | null 
       // awkwardly, and the revealInFolder path has to match exactly.
       const safeName = sanitizeFilename(clip.name)
 
-      // Build a 5-platform queue for this single clip.
-      setPhase('Exporting 5 platform versions…')
+      // One job per platform for this single clip.
+      setPhase(`Exporting ${fileCount} platform versions…`)
       // T-85: the watermark an earlier Export SAVED, read where the Export
       // panel reads it (`streamerHandle` + `watermarkPosition`). The kit
       // queued `watermark: null`, so the panel next door stamped a clip and
@@ -144,13 +148,8 @@ export function ClipKitButton({ clip }: ClipKitButtonProps): JSX.Element | null 
         await window.api.settings.get<string>('streamerHandle'),
         await window.api.settings.get<string>('watermarkPosition')
       )
-      const isVertical = source.probe.height > source.probe.width
       const queue = buildKitQueue({
-        source: {
-          filePath: source.filePath,
-          width: source.probe.width,
-          height: source.probe.height
-        },
+        source: kitSource,
         clip,
         kitDir,
         safeName,
@@ -174,7 +173,11 @@ export function ClipKitButton({ clip }: ClipKitButtonProps): JSX.Element | null 
           sourcePath: source.filePath,
           timeSec,
           outputPath: outPath,
-          batchId
+          batchId,
+          // T-119: the picture the clip shows, at thumbnail size.
+          cropRect: clip.cropRect,
+          width: 1280,
+          height: 720
         })
       }
 
@@ -198,14 +201,15 @@ export function ClipKitButton({ clip }: ClipKitButtonProps): JSX.Element | null 
       }
 
       stopIfCanceled()
-      toast.success('Saved your Clip Kit', { duration: 6000 })
+      toast.success(
+        vertical ? `Saved your Clip Kit. ${KIT_VERTICAL_NOTE}` : 'Saved your Clip Kit',
+        { duration: vertical ? 10000 : 6000 }
+      )
       // INIT-E (round 15): persist the parent on success.
       void window.api.settings.set('clipKit.lastOutputDir', parentDir)
-      // Reveal the folder so the user can grab it for posting. Match the
-      // filename the queue actually emitted for vertical sources.
-      const youtubeFilename = isVertical ? `${safeName}_youtube_short.mp4` : `${safeName}_youtube.mp4`
-      const firstOutput = path.join(kitDir, youtubeFilename)
-      void window.api.video.revealInFolder(firstOutput)
+      // Reveal the folder so the user can grab it for posting.
+      const first = queue[0]?.outputFilename
+      if (first) void window.api.video.revealInFolder(path.join(kitDir, first))
     } catch (err) {
       reportFailure(err, {
         failed: 'Clip Kit failed.',
@@ -221,13 +225,17 @@ export function ClipKitButton({ clip }: ClipKitButtonProps): JSX.Element | null 
       <button
         onClick={startKit}
         disabled={running}
-        title="Export this clip for all 5 platforms + 3 thumbnails into one folder"
+        title={
+          vertical
+            ? `Export this vertical clip for ${fileCount} platforms + 3 thumbnails into one folder (no YouTube 1080p: it gets a Short instead)`
+            : `Export this clip for all ${fileCount} platforms + 3 thumbnails into one folder`
+        }
         className="text-xs px-2 py-1 rounded border border-accent/40 bg-accent/10 hover:bg-accent/20 text-accent disabled:opacity-50 inline-flex items-center gap-1.5"
       >
         <Icon name="package" size={13} />
         {running
           ? `${otherClip ? `${kit.clipName}: ` : ''}${phase || 'Working…'}`
-          : `Clip Kit (${ALL_PLATFORM_IDS.length} + thumbs)`}
+          : `Clip Kit (${fileCount} + thumbs)`}
       </button>
       {running ? (
         // B8 fix (round 15) + INIT-I (round 16): the Clip Kit batch can run
@@ -284,7 +292,7 @@ export function ClipKitButton({ clip }: ClipKitButtonProps): JSX.Element | null 
       >
         <h2 className="text-lg font-semibold mb-2">Cancel Clip Kit</h2>
         <p className="text-sm text-ink-base mb-4">
-          Cancel the Clip Kit batch ({ALL_PLATFORM_IDS.length} exports + thumbnails)?
+          Cancel the Clip Kit batch ({fileCount} exports + thumbnails)?
         </p>
         <div className="flex justify-end gap-2">
           <button

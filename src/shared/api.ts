@@ -130,6 +130,9 @@ export interface ImagiiApi {
       timeSec: number
       outputPath: string
       batchId?: string
+      cropRect?: CropRect | null
+      width?: number
+      height?: number
     }): Promise<{ outputPath: string }>
     makeKitDir(params: { parentDir: string; clipName: string }): Promise<string>
     onHighlightProgress(

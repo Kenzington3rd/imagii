@@ -312,7 +312,15 @@ export function registerVideoIpc(): void {
     'video:extractFrame',
     async (
       _e,
-      params: { sourcePath: string; timeSec: number; outputPath: string; batchId?: string }
+      params: {
+        sourcePath: string
+        timeSec: number
+        outputPath: string
+        batchId?: string
+        cropRect?: CropRect | null
+        width?: number
+        height?: number
+      }
     ) => {
       assertPlainObject(params, 'video:extractFrame params')
       assertNonEmptyString(params.sourcePath, 'sourcePath')
@@ -321,8 +329,14 @@ export function registerVideoIpc(): void {
       // INIT-C (round 15)
       assertSafeAbsolutePath(params.sourcePath, 'sourcePath')
       assertSafeAbsolutePath(params.outputPath, 'outputPath')
+      assertOptionalCropRect(params.cropRect, 'cropRect')
+      if (params.width !== undefined || params.height !== undefined) {
+        assertRange(params.width, 16, 16384, 'width')
+        assertRange(params.height, 16, 16384, 'height')
+      }
+      const shape = { cropRect: params.cropRect, width: params.width, height: params.height }
       if (params.batchId === undefined) {
-        return extractFrame(params.sourcePath, params.timeSec, params.outputPath)
+        return extractFrame(params.sourcePath, params.timeSec, params.outputPath, shape)
       }
       const batchId = pickJobId(params.batchId)
       if (cancelledIds.has(batchId)) throw new CancelledError()
@@ -330,6 +344,7 @@ export function registerVideoIpc(): void {
         params.sourcePath,
         params.timeSec,
         params.outputPath,
+        shape,
         batchId,
         isCancelledId(batchId)
       )

@@ -1,4 +1,4 @@
-import type { Clip, PlatformId } from '@shared/clip'
+import { PLATFORM_IDS, type Clip, type PlatformId } from '@shared/clip'
 import type { CustomPreset } from '@shared/customPresets'
 import { cropFrameSize } from '@shared/safeZone'
 
@@ -7,10 +7,12 @@ export interface PlatformInfo {
   label: string
   width: number
   height: number
-  /** The frame rate the export is encoded at — shown on the grid, because
-   *  every export used to run at 30 fps and nothing said so (T-92). Mirrors
-   *  main's table; `presetTablesInSync.test.ts` holds the two together. */
+  /** The rate used when the source reports none (and a custom preset's own).
+   *  Mirrors main's table; `presetTablesInSync.test.ts` holds the two together. */
   fps: number
+  /** The export follows the source's rate up to this (T-119, `exportFps`). */
+  maxFps?: number
+  videoBitrateHighFps?: string
   aspectRatio: number
   durationSweetSpot: { min: number; max: number }
   durationHardLimit: number
@@ -23,9 +25,23 @@ export const PLATFORM_INFO: Record<PlatformId, PlatformInfo> = {
     width: 1920,
     height: 1080,
     fps: 30,
+    maxFps: 60,
+    videoBitrateHighFps: '12M',
     aspectRatio: 16 / 9,
     durationSweetSpot: { min: 60, max: 600 },
     durationHardLimit: 12 * 60 * 60
+  },
+  'youtube-shorts': {
+    id: 'youtube-shorts',
+    label: 'YouTube Shorts',
+    width: 1080,
+    height: 1920,
+    fps: 30,
+    maxFps: 60,
+    videoBitrateHighFps: '12M',
+    aspectRatio: 9 / 16,
+    durationSweetSpot: { min: 15, max: 60 },
+    durationHardLimit: 180
   },
   reels: {
     id: 'reels',
@@ -33,6 +49,8 @@ export const PLATFORM_INFO: Record<PlatformId, PlatformInfo> = {
     width: 1080,
     height: 1920,
     fps: 30,
+    maxFps: 60,
+    videoBitrateHighFps: '12M',
     aspectRatio: 9 / 16,
     // B4 fix (round 15): Meta extended Reels to 3 minutes in 2024; sweet spot
     // bumped to 90 s to match the longer-form Reels norm.
@@ -45,6 +63,8 @@ export const PLATFORM_INFO: Record<PlatformId, PlatformInfo> = {
     width: 1080,
     height: 1920,
     fps: 30,
+    maxFps: 60,
+    videoBitrateHighFps: '12M',
     aspectRatio: 9 / 16,
     durationSweetSpot: { min: 21, max: 34 },
     // B3 fix (round 15): TikTok extended uploads to 60 minutes in late 2024.
@@ -57,6 +77,8 @@ export const PLATFORM_INFO: Record<PlatformId, PlatformInfo> = {
     width: 1280,
     height: 720,
     fps: 30,
+    maxFps: 60,
+    videoBitrateHighFps: '7.5M',
     aspectRatio: 16 / 9,
     // INIT-B (round 15): free tier caps at 2:20 (140 s); Premium subscribers
     // upload longer. Setting the hard limit at 140 s red-flagged Premium
@@ -72,19 +94,26 @@ export const PLATFORM_INFO: Record<PlatformId, PlatformInfo> = {
     width: 1280,
     height: 720,
     fps: 30,
+    maxFps: 60,
+    videoBitrateHighFps: '7.5M',
     aspectRatio: 16 / 9,
     durationSweetSpot: { min: 15, max: 240 },
     durationHardLimit: 240 * 60
   }
 }
 
-export const ALL_PLATFORM_IDS: PlatformId[] = [
-  'youtube',
-  'reels',
-  'tiktok',
-  'twitter',
-  'facebook'
-]
+export const ALL_PLATFORM_IDS: PlatformId[] = [...PLATFORM_IDS]
+
+/**
+ * The frame rate this target's file will really have for a source at
+ * `sourceFps` — the renderer mirror of `encodeRate` (src/main/ffmpeg/presets.ts),
+ * so the grid prints what the encoder does.
+ */
+export function exportFps(info: PlatformInfo, sourceFps: number): number {
+  if (!info.maxFps || !Number.isFinite(sourceFps) || sourceFps <= 0) return info.fps
+  const fps = sourceFps > 50.5 ? info.maxFps : Math.max(1, Math.round(sourceFps))
+  return Math.min(fps, info.maxFps)
+}
 
 /**
  * T-50 — a saved custom preset seen through the advisory table's own shape,
@@ -105,6 +134,8 @@ export function customPresetInfo(preset: CustomPreset): PlatformInfo {
     width: preset.width,
     height: preset.height,
     fps: preset.fps,
+    maxFps: undefined,
+    videoBitrateHighFps: undefined,
     aspectRatio: preset.width / preset.height
   }
 }

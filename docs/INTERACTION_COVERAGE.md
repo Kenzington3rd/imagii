@@ -2080,3 +2080,18 @@ state of a failed convert.
   structurally (`failurePathLanguage.test.ts`); no E2E forces those two writes to fail.
 - **Home - Open project (changed):** web-address layers and files over 100 MB are refused with their own
   sentence: `projectValidation.test.ts`. The open dialog itself is HL-dialog.
+
+## Dispositions — T-119 (platform presets and the kit)
+
+- **Video 4t ExportPanel - platform checkboxes:** now six platforms (YouTube Shorts added)
+  plus custom presets; `video-pipelines.spec.ts` checks and unchecks all six. The card's
+  frame rate follows the source up to 60: `presetTablesInSync.test.ts` (grid and encoder
+  agree), Layer 5 "a 60 fps source exports at 60 fps".
+- **Video 4p ClipKit - button:** "Clip Kit (6 + thumbs)", or 5 on a vertical clip. The queue
+  (Short from any clip; vertical keeps X / Facebook's shape, skips YouTube 1080p) is pinned in
+  `clipKit.test.ts`; the full six-file run and 1280x720 thumbnails in `video-pipelines.spec.ts`;
+  cropped thumbnail pixels in Layer 5. DISPOSITION: the vertical-clip success toast and label
+  have no E2E; the deepest layer covered is the queue unit test.
+- **Video 4t ExportPanel Presets / OutputPreview platform selects:** gain the Shorts option
+  from the same `ALL_PLATFORM_IDS` list (pinned by `presetTablesInSync.test.ts`).
+- **Hook badge (not interactive):** window start is unit-tested in `HookIndicator.test.ts`.

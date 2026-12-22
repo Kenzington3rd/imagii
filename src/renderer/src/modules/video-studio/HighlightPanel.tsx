@@ -5,7 +5,8 @@ import { countOf } from '@shared/plural'
 import {
   scoreHighlights,
   type AudioCandidate,
-  type ScoredHighlight
+  type ScoredHighlight,
+  scannedPeakSec
 } from '@shared/highlights'
 import {
   WHOLE_VIDEO_DROPPED_MESSAGE,
@@ -134,7 +135,8 @@ export function HighlightPanel(): JSX.Element | null {
     // T-94: this is the scanner's add, so the first highlight also retires
     // the untouched whole-video clip (one undo step with the add) and the
     // user is told, with the way back.
-    const added = addScannedClip(`Highlight ${index + 1}`, h.startSec, h.endSec)
+    const peakSec = scannedPeakSec(h.startSec)
+    const added = addScannedClip(`Highlight ${index + 1}`, h.startSec, h.endSec, peakSec)
     if (added === 'refused') {
       toast.error("Couldn't add that clip — the highlight is outside this video.")
       return

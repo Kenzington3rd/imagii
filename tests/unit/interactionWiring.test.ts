@@ -234,7 +234,7 @@ describe('T-59 — a success toast reports what happened, not what was attempted
   it('HighlightPanel gates its "Clip added" on the store not refusing (T-94: addScannedClip)', () => {
     const panel = read('modules/video-studio/HighlightPanel.tsx')
     expect(panel).toMatch(
-      /const added = addScannedClip\(`Highlight \$\{index \+ 1\}`, h\.startSec, h\.endSec\)/
+      /const added = addScannedClip\(`Highlight \$\{index \+ 1\}`, h\.startSec, h\.endSec, peakSec\)/
     )
     expect(panel).toMatch(/if \(added === 'refused'\) \{/)
     // The refusal says so rather than passing for a success.

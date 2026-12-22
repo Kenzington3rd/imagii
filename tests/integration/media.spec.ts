@@ -15,6 +15,7 @@ import {
   cancelAudioJob
 } from '../../src/main/audio/process'
 import { probeVideo } from '../../src/main/ffmpeg/probe'
+import { extractFrame } from '../../src/main/ffmpeg/frame'
 import { probeAudio } from '../../src/main/audio/probe'
 import {
   convertForImport,
@@ -629,6 +630,55 @@ describe('video export presets (real ffmpeg)', () => {
     expect(dur).toBeLessThan(3.6)
     await assertFaststart(res.outputPath)
   })
+
+  // T-119: every preset forced `-r 30`, so a 60 fps gameplay capture lost
+  // every other frame on the way out.
+  it('a 60 fps source exports at 60 fps, and a 24 fps one stays at 24', async () => {
+    for (const rate of [60, 24]) {
+      const src = path.join(workDir, `rate-${rate}.mp4`)
+      await ff([
+        '-y',
+        '-f', 'lavfi', '-i', `testsrc2=size=640x360:rate=${rate}:duration=2`,
+        '-c:v', 'libx264', '-preset', 'ultrafast', '-pix_fmt', 'yuv420p', src
+      ])
+      const clip = makeClip({ startSec: 0, endSec: 2 })
+      const res = await runExportJob(makeJob(src, 'youtube', clip, `job-rate-${rate}`), () => {})
+      const info = await ffprobeJson(res.outputPath)
+      const v = info.streams.find((s) => s.codec_type === 'video') as { r_frame_rate?: string }
+      expect(v.r_frame_rate, `${rate} fps in`).toBe(`${rate}/1`)
+    }
+  }, 120_000)
+
+  // T-119: the kit's thumbnails ignored the clip's crop and came out at the
+  // source's own size.
+  it('a kit thumbnail is 1280x720 and shows the cropped picture', async () => {
+    const src = path.join(workDir, 'thumb-src.mp4')
+    // Left half red, right half white; a crop of the left half must have no white.
+    await ff([
+      '-y',
+      '-f', 'lavfi', '-i', 'color=c=red:size=640x360:rate=30:duration=2',
+      '-vf', 'drawbox=x=320:y=0:w=320:h=360:color=white:t=fill',
+      '-c:v', 'libx264', '-preset', 'ultrafast', '-pix_fmt', 'yuv420p', src
+    ])
+    const out = path.join(workDir, 'thumb.jpg')
+    await extractFrame(src, 1, out, {
+      cropRect: { x: 0, y: 0, w: 0.5, h: 1 },
+      width: 1280,
+      height: 720
+    })
+    const v = (await ffprobeJson(out)).streams.find((s) => s.codec_type === 'video')
+    expect([v?.width, v?.height]).toEqual([1280, 720])
+    // The 320x360 crop fits as 640x720, pillarboxed: centre is red, sides black.
+    // Read the whole frame: `-ss` on a still image yields no picture at all.
+    const raw = path.join(workDir, 'thumb.raw')
+    await ff(['-y', '-i', out, '-pix_fmt', 'rgb24', '-f', 'rawvideo', raw])
+    const pixels = await readFile(raw)
+    const at = (x: number, y: number): number[] => [...pixels.subarray((y * 1280 + x) * 3).subarray(0, 3)]
+    const [r, g] = at(640, 360)
+    expect(r).toBeGreaterThan(200)
+    expect(g).toBeLessThan(60)
+    expect(at(100, 360)[0]).toBeLessThan(30)
+  }, 120_000)
 
   it('survives an odd-dimension source (1919x1079)', async () => {
     const clip = makeClip()

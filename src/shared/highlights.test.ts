@@ -6,7 +6,9 @@ import {
   HYPE_KEYWORDS,
   scoreHighlights,
   scoreHookQuality,
-  type AudioCandidate
+  type AudioCandidate,
+  SCAN_PRE_ROLL_SEC,
+  scannedPeakSec
 } from './highlights'
 import type { ChatMessage } from './chatLog'
 
@@ -263,5 +265,15 @@ describe('scoreHookQuality — Phase 4C', () => {
   })
   it('echoes the input audioEnergyDb in the result', () => {
     expect(scoreHookQuality(-12.345).audioEnergyDb).toBe(-12.345)
+  })
+})
+
+describe('scannedPeakSec (T-119)', () => {
+  it('is the range start plus the lead-in', () => {
+    expect(scannedPeakSec(100)).toBe(100 + SCAN_PRE_ROLL_SEC)
+  })
+
+  it('is unknown for a range clamped to the video start', () => {
+    expect(scannedPeakSec(0)).toBeUndefined()
   })
 })

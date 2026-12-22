@@ -18,7 +18,13 @@ import {
   useVideoStore,
   type ExportRow
 } from './store/videoStore'
-import { ALL_PLATFORM_IDS, PLATFORM_INFO, customPresetInfo, type PlatformInfo } from './presets'
+import {
+  ALL_PLATFORM_IDS,
+  PLATFORM_INFO,
+  customPresetInfo,
+  exportFps,
+  type PlatformInfo
+} from './presets'
 import { SuccessIndicator } from './SuccessIndicator'
 import { CustomPresetManager } from './CustomPresetManager'
 import { SafeZoneWarningModal } from './SafeZoneWarningModal'
@@ -317,7 +323,7 @@ export function ExportPanel(): JSX.Element | null {
     0
   )
 
-  /** Everything the user can tick for a clip: the five platforms, then the
+  /** Everything the user can tick for a clip: the platforms, then the
    *  saved custom presets in the order the manager lists them (by name). */
   const gridTargets: Array<{ key: string; info: PlatformInfo; custom: CustomPreset | null }> = [
     ...ALL_PLATFORM_IDS.map((id) => ({ key: id, info: PLATFORM_INFO[id], custom: null })),
@@ -456,7 +462,7 @@ export function ExportPanel(): JSX.Element | null {
 
       {selectedClip ? (
         <div className="grid grid-cols-2 md:grid-cols-3 gap-2">
-          {/* T-50: the five platforms, then every saved custom preset. Same
+          {/* T-50: the platforms, then every saved custom preset. Same
               checkbox, same geometry line, same success indicator — a saved
               preset is an export target, so it looks and behaves like one.
               The only difference is the "custom" tag that lets the eye split
@@ -509,7 +515,8 @@ export function ExportPanel(): JSX.Element | null {
                 </label>
                 <div id={detailId} className="pl-7 min-w-0">
                   <div className="text-xs text-ink-dim mt-0.5">
-                    {target.info.width}×{target.info.height} · {target.info.fps} fps
+                    {target.info.width}×{target.info.height} · {exportFps(target.info, source.probe.fps)}{' '}
+                    fps
                   </div>
                   <div className="mt-1">
                     {/* T-83 / T-97: the verdict is about the clip as it will be

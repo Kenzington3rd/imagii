@@ -142,25 +142,29 @@ Drop a video in (or click **Choose file…**), then:
   shapes over the picture so you can see what each one keeps. **Export as GIF**
   and **Compile clips** use the same crop: a GIF keeps the shape you drew, and a
   compilation takes the same centered cut of it to reach 16:9.
-- **Export** — check the platforms you post to: **YouTube**, **Reels**,
-  **TikTok**, **X / Twitter**, and **Facebook**. Each shows a green, yellow, or
+- **Export** — check the platforms you post to: **YouTube**, **YouTube
+  Shorts**, **Reels**, **TikTok**, **X / Twitter**, and **Facebook**. Each shows a green, yellow, or
   red mark predicting how well your clip fits there. A red one says why —
   **Wrong shape** or **Too long** — and the reason is printed on the card. The
   card judges the picture and the file you will really get: a crop smaller than a
   platform's size is marked as one that will be scaled up and look soft, and a
   clip's length counts at its speed, so a 6-minute clip at 2x is a 3-minute
-  video. The button says how many files it will write (**Export 3 files**). Every export
-  is encoded at 30 fps (a custom preset uses its own frame rate), and each
-  platform's card shows its size and rate (**1920×1080 · 30 fps**).
+  video. The button says how many files it will write (**Export 3 files**). Exports keep
+  your video's frame rate up to 60 fps, so 60 fps gameplay stays 60 fps (a custom
+  preset uses its own frame rate), and each platform's card shows the size and
+  rate you will get (**1920×1080 · 60 fps**).
   Add a **watermark** by typing your handle in the **Watermark** field and
   choosing a corner. Your handle and corner are saved when you export, and they
   fill in again next time. GIF, reframe, compilation and picture-in-picture
   don't take one.
-- **Clip Kit** — one click exports a clip for all five platforms plus three
-  thumbnails into a single folder. It stamps the watermark you last exported
+- **Clip Kit** — one click exports a clip for every platform, including a
+  YouTube Short, plus three thumbnails into a single folder. The thumbnails are
+  1280×720 and show your crop. If your clip is vertical, the kit skips YouTube
+  1080p, keeps X and Facebook vertical, and tells you. It stamps the watermark you last exported
   with, and it asks once before it starts only if the clip is longer than a
   platform's typical limit. It never asks about cropping: each platform takes a
-  centered cut of your picture.
+  centered cut of your picture (a vertical clip is kept whole on X and
+  Facebook).
 - **Smart highlight finder** — **Scan VOD** scans the audio for loud, exciting
   moments and suggests clips. The first highlight you add replaces the
   untouched whole-video **Clip 1**, so Export doesn't re-encode your whole VOD

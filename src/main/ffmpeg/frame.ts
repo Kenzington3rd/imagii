@@ -4,7 +4,10 @@ import path from 'node:path'
 import { ffmpegPath } from './paths'
 import { cancelledOr, killAsCancelled } from './cancelMark'
 import { guardOutput } from './partialOutput'
+import { cropToFrame } from './filters'
+import { probeVideo } from './probe'
 import { CancelledError } from '../../shared/cancel'
+import type { CropRect } from '../../shared/clip'
 import { assert } from '../../shared/assert'
 import { sanitizeFilename } from '../../shared/filename'
 
@@ -25,6 +28,12 @@ export function cancelAllFrameJobs(): void {
   activeFrames.clear()
 }
 
+export interface FrameShape {
+  cropRect?: CropRect | null
+  width?: number
+  height?: number
+}
+
 /**
  * Phase 4D: extract a single JPEG frame at a given time. Used by the
  * Clip Kit orchestration to produce thumbnail candidates from the source
@@ -37,6 +46,7 @@ export async function extractFrame(
   sourcePath: string,
   timeSec: number,
   outputPath: string,
+  shape: FrameShape = {},
   batchId?: string,
   isCancelled: () => boolean = () => false
 ): Promise<{ outputPath: string }> {
@@ -47,12 +57,28 @@ export async function extractFrame(
   const dir = path.dirname(outputPath)
   await mkdir(dir, { recursive: true })
 
+  // T-119: the clip's crop, then fit inside the asked-for size with bars, so
+  // the thumbnail shows the whole of what the clip shows.
+  const stages: string[] = []
+  if (shape.cropRect) {
+    stages.push(...cropToFrame(shape.cropRect, await probeVideo(sourcePath), null))
+  }
+  const { width, height } = shape
+  if (width && height) {
+    stages.push(
+      `scale=${width}:${height}:force_original_aspect_ratio=decrease`,
+      `pad=${width}:${height}:(ow-iw)/2:(oh-ih)/2`,
+      'setsar=1'
+    )
+  }
+
   const args = [
     '-y',
     '-ss',
     timeSec.toFixed(3),
     '-i',
     sourcePath,
+    ...(stages.length ? ['-vf', stages.join(',')] : []),
     '-frames:v',
     '1',
     '-q:v',

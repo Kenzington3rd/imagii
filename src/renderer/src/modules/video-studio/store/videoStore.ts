@@ -87,7 +87,13 @@ interface VideoStudioState {
    *  says which of the three things happened so the caller can tell the user:
    *  'refused' (nothing changed), 'added', or 'added-dropped-whole-video'. One
    *  Ctrl+Z restores the whole-video clip and removes the highlight together. */
-  addScannedClip: (name: string, startSec: number, endSec: number) => ScannedClipResult
+  /** `peakSec`: where the loud moment is, when the scanner knows (T-119). */
+  addScannedClip: (
+    name: string,
+    startSec: number,
+    endSec: number,
+    peakSec?: number
+  ) => ScannedClipResult
   removeClip: (id: string) => void
   selectClip: (id: string) => void
   renameClip: (id: string, name: string) => void
@@ -267,7 +273,8 @@ export const useVideoStore = create<VideoStudioState>((set, get) => {
     name: string,
     startSec: number,
     endSec: number,
-    retirePristine: boolean
+    retirePristine: boolean,
+    peakSec?: number
   ): ScannedClipResult {
     const { source, clips } = get()
     if (!source) return 'refused'
@@ -281,7 +288,8 @@ export const useVideoStore = create<VideoStudioState>((set, get) => {
     const safeStart = Math.max(0, Math.min(startSec, duration))
     const safeEnd = Math.max(safeStart + 0.1, Math.min(endSec, duration))
     const base = makeDefaultClip(duration, clips.length + 1)
-    const next = { ...base, name, startSec: safeStart, endSec: safeEnd }
+    const next: Clip = { ...base, name, startSec: safeStart, endSec: safeEnd }
+    if (peakSec !== undefined && Number.isFinite(peakSec)) next.peakSec = peakSec
     const kept = retirePristine
       ? clips.filter((c) => !isPristineWholeVideoClip(c, duration))
       : clips
@@ -385,7 +393,8 @@ export const useVideoStore = create<VideoStudioState>((set, get) => {
     },
     addClipFromRange: (name, startSec, endSec) =>
       appendRange(name, startSec, endSec, false) !== 'refused',
-    addScannedClip: (name, startSec, endSec) => appendRange(name, startSec, endSec, true),
+    addScannedClip: (name, startSec, endSec, peakSec) =>
+      appendRange(name, startSec, endSec, true, peakSec),
     removeClip: (id) => {
       const { clips, selectedClipId } = get()
       const filtered = clips.filter((c) => c.id !== id)

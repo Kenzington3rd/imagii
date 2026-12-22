@@ -4,7 +4,7 @@ import path from 'node:path'
 import { tmpdir } from 'node:os'
 import { nanoid } from 'nanoid'
 import { ffmpegPath } from './paths'
-import { resolveExportPreset } from './presets'
+import { encodeRate, keepShapeVariant, resolveExportPreset } from './presets'
 import { buildVideoFilter, buildAudioSpeedFilter } from './filters'
 import { probeVideo } from './probe'
 import { cancelledOr, killAsCancelled } from './cancelMark'
@@ -35,9 +35,12 @@ export async function runExportJob(
   // T-50: a job that carries a custom preset encodes at ITS geometry and
   // bitrates. The resolved preset is a full PlatformPreset, so every filter
   // and flag below reads it exactly as it read the platform row.
-  const preset = resolveExportPreset(job.preset, job.customPreset)
+  const base = resolveExportPreset(job.preset, job.customPreset)
   const probe = await probeVideo(job.sourcePath)
   const source = { width: probe.width, height: probe.height }
+  const preset =
+    job.keepShape === true ? keepShapeVariant(base, source, job.clip.cropRect) : base
+  const rate = encodeRate(preset, probe.fps)
   // T-107: drawtext reads its text from these files; written just before the
   // spawn and removed when the child is gone.
   const textDir = path.join(tmpdir(), 'imagii-export')
@@ -88,9 +91,9 @@ export async function runExportJob(
     '-pix_fmt',
     preset.pixFmt,
     '-b:v',
-    preset.videoBitrate,
+    rate.videoBitrate,
     '-r',
-    String(preset.fps),
+    String(rate.fps),
     '-c:a',
     preset.audioCodec,
     '-b:a',

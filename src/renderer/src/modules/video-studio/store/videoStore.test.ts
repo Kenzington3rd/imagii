@@ -803,6 +803,13 @@ describe('addScannedClip — the scanner\'s add retires the untouched whole-vide
 
   const names = (): string[] => useVideoStore.getState().clips.map((c) => c.name)
 
+  it('keeps the scanner\'s peak time on the clip (T-119)', () => {
+    useVideoStore.getState().addScannedClip('Highlight 1', 5, 15, 10)
+    expect(useVideoStore.getState().clips.at(-1)?.peakSec).toBe(10)
+    useVideoStore.getState().addScannedClip('Chat spike 1', 20, 30)
+    expect(useVideoStore.getState().clips.at(-1)).not.toHaveProperty('peakSec')
+  })
+
   it('the first highlight replaces the whole-video clip, and says so', () => {
     expect(useVideoStore.getState().addScannedClip('Highlight 1', 5, 15)).toBe(
       'added-dropped-whole-video'

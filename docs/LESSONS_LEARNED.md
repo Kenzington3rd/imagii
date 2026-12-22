@@ -230,6 +230,27 @@ handler had set, so a Cancel during the base video's probe was lost (`expected '
 
 ---
 
+## 2026-12-22 — T-119: presets that halved gameplay, and a kit that cut vertical video down to a strip
+
+- **Bug.** Every export was `-r 30`, so 60 fps gameplay lost every other frame. There was no
+  YouTube Shorts preset and the kit made a Short only from a vertical source. From a vertical
+  picture the kit centre-cut X and Facebook to 16:9, keeping about a third of it, without a
+  word. Kit thumbnails ignored the crop and came out at the source's size. The hook badge
+  graded a scanned clip's first 3 s, which are the scanner's 5 s of lead-in.
+- **Root cause.** The preset table held a fixed `fps`, a platform's usual shape was treated as
+  its only shape, `extractFrame` was never given the clip, and the clip did not remember where
+  the loud moment was.
+- **Fix.** `maxFps` / `videoBitrateHighFps` and `encodeRate` (mirrored by the renderer's
+  `exportFps`, so the grid prints the real rate); a `youtube-shorts` preset; kit jobs carry
+  `keepShape` on X / Facebook for a vertical frame (crop or source) and skip YouTube 1080p;
+  `extractFrame` takes the crop and a size; `Clip.peakSec` moves the hook window.
+- **Test.** Red first: Layer 5 "a 60 fps source exports at 60 fps" (`Expected "60/1", Received
+  "30/1"`) and "a kit thumbnail is 1280x720" (`[640, 360]`); `clipKit.test.ts` T-119 block,
+  `frame.test.ts`, `HookIndicator.test.ts`.
+- **Lesson.** **A preset's frame rate and shape are ceilings, not orders.** Ask what the
+  source already has before replacing it, and judge "vertical" on the frame the export starts
+  from, not on the file.
+
 ## 2026-10-10 — T-96 + T-97 (round 57): a crop that stopped at the export grid, and a grid that judged the file instead of the picture
 
 Both tickets are the stragglers of round 50. T-83 made a manual crop "the frame an export starts from" and

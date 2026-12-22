@@ -1,11 +1,18 @@
 import type { CustomPreset } from './customPresets'
 
-/** The five built-in platforms, as data. `ALL_PLATFORM_IDS` (renderer) and
+/** The six built-in platforms, as data. `ALL_PLATFORM_IDS` (renderer) and
  *  `ALL_PRESET_IDS` (main) are the ordered display copies of this list and
  *  are pinned equal to each other by `presetTablesInSync.test.ts`; this one
  *  exists so code with no table in reach — the custom-preset parser — can
  *  still tell a real platform id from a hand-edited one. */
-export const PLATFORM_IDS = ['youtube', 'reels', 'tiktok', 'twitter', 'facebook'] as const
+export const PLATFORM_IDS = [
+  'youtube',
+  'youtube-shorts',
+  'reels',
+  'tiktok',
+  'twitter',
+  'facebook'
+] as const
 
 export type PlatformId = (typeof PLATFORM_IDS)[number]
 
@@ -59,6 +66,9 @@ export interface Clip {
   colorGrade?: ColorGrade
   autoZoom?: boolean
   hypeShake?: boolean
+  /** Source seconds where the highlight scanner heard the loud moment (T-119).
+   *  The clip starts before it, so the hook badge is measured from here. */
+  peakSec?: number
 }
 
 export interface WatermarkSpec {
@@ -82,6 +92,9 @@ export interface ExportJobSpec {
   customPreset?: CustomPreset | null
   watermark?: WatermarkSpec | null
   outputFilename?: string
+  /** T-119 — keep the clip's own vertical shape instead of the preset's, so a
+   *  tall picture is never cut down to 16:9. */
+  keepShape?: boolean
 }
 
 export interface ExportProgress {

@@ -630,3 +630,15 @@ describe('the load limit is higher than the save limit (T-110, after T-115)', ()
     expect(projectSizeRefusal(sized(60))).toMatch(/too big to save/)
   })
 })
+
+describe('a clip with the scanner\'s peak time (T-119)', () => {
+  it('loads', () => {
+    const result = validateProject({
+      schemaVersion: 3,
+      savedAt: 1,
+      appVersion: '1',
+      videoStudio: { sourcePath: null, clips: [{ id: 'c', peakSec: 12.5 }] }
+    })
+    expect(result.ok).toBe(true)
+  })
+})
