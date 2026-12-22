@@ -2102,7 +2102,7 @@ IMG-PREC.
         removed from package.json (grep proves no import).
   - [ ] PRODUCT_GUIDE/README network list mentions the model download and
         the two external links; verify green; LESSONS entry.
-- **Status:** open
+- **Status:** done (736d0dc)
 
 ## T-110 — project files and boards can reach the network without the user asking
 
@@ -2248,7 +2248,7 @@ IMG-PREC.
   - [ ] Number inputs in TextOverlayEditor and PipPanel hold a draft
         string and clamp on blur (unit on the pure clamp).
   - [ ] Ledger rows; verify green; LESSONS.
-- **Status:** open
+- **Status:** done (2128e8e)
 
 ## T-114 — Stream Graphics: images cannot be resized, new text can be invisible, the layout breaks at 1080p windows
 
