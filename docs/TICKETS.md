@@ -2422,7 +2422,7 @@ IMG-PREC.
         export and asserts the frame differs from a control render — red
         first.
   - [ ] Ledger rows; verify + test:media green; LESSONS.
-- **Status:** open
+- **Status:** done (5034566)
 
 ## T-119 — platform presets and the kit: 30 fps everywhere, no Shorts, vertical sources crushed for X/Facebook
 
@@ -2494,6 +2494,24 @@ IMG-PREC.
   8. Auto-save recordings to a default folder and a persistent "Last
      recording" card, removing the Save dialog from the hot path.
 - **Status:** open (needs owner ranking)
+
+## T-122 — the Clip Kit's bundled .srt is on the source video's clock
+
+- **Spec:** 2026-12-22 T-118 worker finding. The kit copies the
+  transcript's `.srt` into the kit folder unchanged, so its cues are
+  timed against the full source video. A clip that starts at 2:10
+  gets a caption file whose first cue fires at 2:10 of a 20-second
+  upload, which every platform's caption uploader then shows late or
+  not at all. T-118 already shifts and speed-divides cues when it
+  BURNS them into an export (the temp SRT per job); the copied file
+  needs the same treatment.
+- **Acceptance criteria:** the kit writes a per-clip `.srt` shifted to
+  the clip's clock (start at In, divided by `clipSpeed`, cues outside
+  the clip dropped), reusing T-118's shift helper; a clip with no cue
+  in range gets no `.srt` and the toast says so in the T-100 voice;
+  unit test on the shifted text red first; the Clip Kit E2E asserts
+  the bundled file's first cue time; ledger row; LESSONS.
+- **Status:** open
 
 ---
 
