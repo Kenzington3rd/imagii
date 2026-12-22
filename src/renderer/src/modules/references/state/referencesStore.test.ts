@@ -340,3 +340,13 @@ describe('a rejected search (T-84)', () => {
     errorSpy.mockRestore()
   })
 })
+
+describe('a save that did not happen is not reported as one (T-110)', () => {
+  it('rejects when the board is gone, and pushes no undo step', async () => {
+    useReferencesStore.getState().resetHistory()
+    await expect(
+      useReferencesStore.getState().addToCollection('no-such-board', makeResult(1))
+    ).rejects.toThrow()
+    expect(useReferencesStore.getState().canUndo()).toBe(false)
+  })
+})

@@ -17,15 +17,21 @@ import type { MoodBoardCollection, SearchResult } from '../../shared/search'
 // addToCollection calls used to read the same pre-write JSON and the second
 // write clobbered the first — one saved item silently vanished.
 let TMP = ''
+const offline = async (_url: string): Promise<Response> => {
+  throw new Error('no network in tests')
+}
+let fetchImpl = offline
+afterEach(() => {
+  fetchImpl = offline
+})
 vi.mock('electron', () => ({
   app: {
     getPath: () => TMP
   },
   net: {
-    // cacheThumb must fail gracefully in tests — no network.
-    fetch: async () => {
-      throw new Error('no network in tests')
-    }
+    // cacheThumb must fail gracefully in tests — no network, unless a test
+    // swaps in an answer.
+    fetch: (url: string) => fetchImpl(url)
   }
 }))
 
@@ -346,5 +352,61 @@ describe('clearThumbCache — the button empties it, whatever it holds (T-29, T-
   it('does nothing when there is no cache directory yet', async () => {
     const m = await import('./moodboard')
     await expect(m.clearThumbCache()).resolves.toBeUndefined()
+  })
+})
+
+describe('thumbnails: https only, and a missing one comes back (T-110)', () => {
+  let asked: string[] = []
+  const online = async (url: string): Promise<Response> => {
+    asked.push(url)
+    return new Response('jpeg-bytes')
+  }
+  beforeEach(() => {
+    asked = []
+    fetchImpl = online
+  })
+
+  it.each(['http://x.example/t.jpg', 'file:///etc/passwd', 'not a url'])(
+    'never fetches %s',
+    async (thumbnail) => {
+      const m = await import('./moodboard')
+      const board = await m.createCollection('B')
+      const saved = await m.addToCollection(board.id, { ...makeResult(1), thumbnail })
+      expect(asked).toEqual([])
+      expect(saved?.items[0]?.cachedThumbPath).toBeUndefined()
+    }
+  )
+
+  it('saving to a board re-fetches the thumbnails that board is missing', async () => {
+    const m = await import('./moodboard')
+    const gone = path.join(thumbsDir(), 'gone.jpg')
+    seedBoard(withThumb('heal', 'Heal', gone))
+
+    const saved = await m.addToCollection('heal', makeResult(2))
+
+    const healed = saved!.items[0]!.cachedThumbPath!
+    expect(healed).not.toBe(gone)
+    expect(existsSync(healed)).toBe(true)
+    expect(boardOnDisk('heal')?.items[0]?.cachedThumbPath).toBe(healed)
+  })
+
+  it('refreshThumbnails fetches only what is missing', async () => {
+    const m = await import('./moodboard')
+    seedBoard(withThumb('keep', 'Keep', seedThumb('here.jpg')))
+    await m.refreshThumbnails('keep')
+    expect(asked).toEqual([])
+
+    await m.clearThumbCache()
+    const refreshed = await m.refreshThumbnails('keep')
+    expect(asked).toEqual(['https://example.invalid/thumb.jpg'])
+    expect(existsSync(refreshed!.items[0]!.cachedThumbPath!)).toBe(true)
+  })
+
+  it('drops the dead path when the fetch fails, so the board can say so', async () => {
+    const m = await import('./moodboard')
+    fetchImpl = offline
+    seedBoard(withThumb('off', 'Off', path.join(thumbsDir(), 'gone.jpg')))
+    const refreshed = await m.refreshThumbnails('off')
+    expect(refreshed!.items[0]!.cachedThumbPath).toBeUndefined()
   })
 })

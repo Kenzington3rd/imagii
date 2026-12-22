@@ -186,7 +186,10 @@ export const useReferencesStore = create<ReferencesStudioState>((set, get) => {
     selectCollection: (id) => set({ selectedCollectionId: id }),
     addToCollection: async (collectionId, result) => {
       const before = snapshot()
-      await window.api.moodboard.addItem(collectionId, result)
+      // Null means the board file is gone or unreadable: nothing was saved.
+      if (!(await window.api.moodboard.addItem(collectionId, result))) {
+        throw new Error('moodboard:addItem found no board')
+      }
       const collections = await window.api.moodboard.list()
       set({ collections, history: pushHistory(get().history, before) })
     },

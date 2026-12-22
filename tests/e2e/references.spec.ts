@@ -19,7 +19,6 @@ import {
   writeFileSync
 } from 'node:fs'
 import { spawn } from 'node:child_process'
-import http from 'node:http'
 import net from 'node:net'
 import path from 'node:path'
 import os from 'node:os'
@@ -187,6 +186,17 @@ async function stubOneSearchResult(app: ElectronApplication, thumbnailUrl: strin
       ]
     }))
   }, thumbnailUrl)
+}
+
+/**
+ * Answer MAIN's thumbnail fetch with real PNG bytes. Thumbnails are fetched
+ * over https only (T-110), which a server this test owns cannot speak, so the
+ * transport is the stand-in; the cache write and everything after it are real.
+ */
+async function stubThumbnailFetch(app: ElectronApplication): Promise<void> {
+  await app.evaluate(({ net }, b64) => {
+    net.fetch = async () => new Response(Buffer.from(b64, 'base64'))
+  }, PNG_8x6)
 }
 
 async function openReferences(window: Page): Promise<void> {
@@ -722,21 +732,15 @@ test.describe('imagii References studio', () => {
    * and the disabled button is why nobody noticed.
    *
    * Hermetic: `search:images` is answered in MAIN with one synthetic result
-   * (the technique the empty-results test above documents), and its
-   * thumbnail is served by an HTTP server this test owns — so the
-   * thumbnail cache really is written by a real `net.fetch`, and the
-   * mood-board tile that comes back is bytes off this machine.
+   * (the technique the empty-results test above documents) and so is the
+   * thumbnail's bytes (`stubThumbnailFetch`) — the cache write and the
+   * mood-board tile that comes back are real.
    */
   test('saving a result with no board yet names one, creates it, and saves into it', async () => {
     test.setTimeout(120_000)
     const fx = makeFixture('refs-firstsave')
     const png = Buffer.from(PNG_8x6, 'base64')
-    const thumbServer = http.createServer((_req, res) => {
-      res.writeHead(200, { 'content-type': 'image/png', 'content-length': png.length })
-      res.end(png)
-    })
-    await new Promise<void>((resolve) => thumbServer.listen(0, '127.0.0.1', resolve))
-    const thumbUrl = `http://127.0.0.1:${(thumbServer.address() as net.AddressInfo).port}/thumb.png`
+    const thumbUrl = 'https://example.invalid/thumb.png'
 
     const app = await launchApp(fx.userDataDir)
     try {
@@ -744,6 +748,7 @@ test.describe('imagii References studio', () => {
       const pageErrors: string[] = []
       window.on('pageerror', (e) => pageErrors.push(e.message))
       await stubOneSearchResult(app, thumbUrl)
+      await stubThumbnailFetch(app)
       await openReferences(window)
       await installToastLog(window)
 
@@ -790,7 +795,7 @@ test.describe('imagii References studio', () => {
       expect(item?.title).toBe('Stubbed reference')
       expect(item?.fullUrl).toBe(thumbUrl)
       // The thumbnail was cached into <userData>/cache/thumbs by the main
-      // process's own fetch, and the file holds the bytes this test served.
+      // process's own fetch, and the file holds the bytes this test answered.
       expect(item?.cachedThumbPath).toBeTruthy()
       expect(path.dirname(item?.cachedThumbPath ?? '')).toBe(fx.thumbsDir)
       expect(readFileSync(item?.cachedThumbPath ?? '')).toEqual(png)
@@ -822,9 +827,22 @@ test.describe('imagii References studio', () => {
         .poll(() => readToastLog(window).then((l) => l.filter((t) => t.includes('Inspiration'))))
         .toHaveLength(2)
 
+      // ── T-110: a save that fails says so, naming the board ──
+      await app.evaluate(({ ipcMain }) => {
+        ipcMain.removeHandler('moodboard:addItem')
+        ipcMain.handle('moodboard:addItem', () => {
+          throw new Error('ENOSPC: no space left on device')
+        })
+      })
+      await save.click()
+      await expect
+        .poll(() => readToastLog(window))
+        .toContain(
+          'Couldn\'t save to "Inspiration". Your disk is full. Free up some space and try again.'
+        )
+
       expect(pageErrors).toEqual([])
     } finally {
-      thumbServer.close()
       await app.close()
       rmSync(fx.root, { recursive: true, force: true })
     }
@@ -900,6 +918,11 @@ test.describe('imagii References studio', () => {
       // title, and PropertiesPanel shows it selected at 40% opacity.
       await expect(window.getByRole('heading', { name: 'Layers (1)' })).toBeVisible()
       await expect(layerRows(window)).toHaveText(['Seeded reference'])
+      // T-110: a copy kept with the project's pictures, so clearing the
+      // thumbnail cache cannot empty the layer.
+      await expect
+        .poll(() => readdirSync(path.join(fx.userDataDir, 'projects', 'assets')).length)
+        .toBe(1)
       const opacity = window.locator('input[aria-label="Layer opacity"]')
       await expect(opacity).toHaveValue('0.4')
       await expect(opacity).toHaveAttribute('aria-valuetext', '40 percent')
@@ -1040,97 +1063,88 @@ test.describe('imagii References studio', () => {
   })
 
   /**
-   * T-79 — a cleared cache heals; it does not leave a board of broken tiles.
-   *
-   * The board file keeps its `cachedThumbPath` after a clear (the button
-   * frees disk, it does not edit the user's references), so the tile asks
-   * `imagii-file://` for a file that is no longer there. Before the fallback
-   * that was a permanently broken image: the one control on the panel that
-   * IS supposed to delete something took every picture with it. The item's
-   * own `thumbnail` URL is the picture's origin and never went anywhere, so
-   * a failed load swaps to it and the tile comes back.
-   *
-   * The remote here is a `data:` URL carrying the same real PNG bytes the
-   * rest of this file serves over HTTP. The renderer's CSP allows `https:`
-   * and `data:` for images but not `http:`, so the local HTTP server the
-   * first-save test uses — the right harness for a MAIN-process fetch —
-   * cannot stand in for a picture the RENDERER loads. Live https thumbnails
-   * stay HL-network; what is under test is the swap and that the bytes it
-   * lands on decode.
+   * T-79 then T-110 — a cleared cache heals, and nothing goes online to hide
+   * it. The board file keeps its `cachedThumbPath` after a clear, so the tile
+   * used to load the picture's original address instead, and "-> Canvas" put
+   * that address into the layer. Now: a placeholder, a drop that refuses, and
+   * "Refresh thumbnails" to fetch the picture back on request.
    */
-  test('a tile whose cached file was cleared falls back to its source image (T-79)', async () => {
+  test('a cleared thumbnail shows a placeholder, refuses the canvas, and refreshes (T-110)', async () => {
     test.setTimeout(180_000)
-    const fx = makeFixture('refs-fallback')
-    const remote = `data:image/png;base64,${PNG_8x6}`
+    const fx = makeFixture('refs-refresh')
 
     const cachedThumbPath = path.join(fx.thumbsDir, 'cached-thumb.png')
     writeFileSync(cachedThumbPath, Buffer.from(PNG_8x6, 'base64'))
     writeFileSync(
       path.join(fx.boardsDir, 'healboard.json'),
-      JSON.stringify({
-        id: 'healboard',
-        name: 'Heal board',
-        createdAt: 1700000000000,
-        items: [
-          {
-            id: 'healitem',
-            collectionId: 'healboard',
-            thumbnail: remote,
-            fullUrl: 'https://example.invalid/full.png',
-            source: 'example.invalid',
-            title: 'Healing reference',
-            cachedThumbPath,
-            addedAt: 1700000000000
-          }
-        ]
-      }),
+      JSON.stringify(boardOwning('healboard', 'Heal board', fx.thumbsDir, ['cached-thumb.png'])),
       'utf8'
     )
 
     const app = await launchApp(fx.userDataDir)
     try {
       const window = await app.firstWindow()
+      const requested: string[] = []
+      window.on('request', (r) => requested.push(r.url()))
       await openReferences(window)
       await installToastLog(window)
       await moodBoardTab(window).click()
 
-      // ── before: the tile is the cached file, decoded from disk ──
-      const tile = window.locator('img[alt="Healing reference"]')
-      await expect(tile).toHaveAttribute('src', pathToImagiiFileUrl(cachedThumbPath))
+      const tile = window.locator('img[alt="Cached cached-thumb.png"]')
+      const placeholder = window.getByRole('img', { name: 'Cached cached-thumb.png (no thumbnail)' })
+      const refresh = window.getByRole('button', { name: 'Refresh thumbnails' })
       await expect
         .poll(() => tile.evaluate((el) => (el as HTMLImageElement).naturalWidth), {
           timeout: 15_000
         })
         .toBe(8)
+      await expect(refresh).toHaveCount(0)
 
+      // The file goes behind the app's back first: the drop itself has to
+      // notice, not only the clear button.
+      rmSync(cachedThumbPath)
+      await window.getByRole('button', { name: /Canvas/ }).click()
+      await expect
+        .poll(() => readToastLog(window))
+        .toContain("This picture isn't cached yet — refresh thumbnails first")
+      expect(window.url()).toContain('#/references')
+      await expect(placeholder).toBeVisible()
+      await expect(tile).toHaveCount(0)
+
+      // Offline, the refresh says so and keeps offering.
+      await app.evaluate(({ net }) => {
+        net.fetch = async () => {
+          throw new Error('net::ERR_INTERNET_DISCONNECTED')
+        }
+      })
+      await refresh.click()
+      await expect
+        .poll(() => readToastLog(window))
+        .toContain(
+          "Couldn't fetch some thumbnails. Check your internet connection and try again."
+        )
+      await expect(placeholder).toBeVisible()
+
+      await stubThumbnailFetch(app)
+      await refresh.click()
+      await expect.poll(() => readToastLog(window)).toContain('Thumbnails refreshed')
+      await expect
+        .poll(() => tile.evaluate((el) => (el as HTMLImageElement).naturalWidth), {
+          timeout: 15_000
+        })
+        .toBe(8)
+      await expect(refresh).toHaveCount(0)
+
+      // The clear button shows the placeholder at once.
       await window.getByRole('button', { name: 'Clear thumbnail cache' }).click()
-      await expect.poll(() => readToastLog(window)).toContain('Thumbnail cache cleared')
       await expect.poll(() => readdirSync(fx.thumbsDir), { timeout: 30_000 }).toEqual([])
-      // The reference itself is untouched — which is exactly why the tile
-      // still asks for a file that is gone.
-      expect(readBoardsFromDisk(fx.boardsDir)[0]?.items[0]?.cachedThumbPath).toBe(cachedThumbPath)
+      await expect(placeholder).toBeVisible()
+      await expect(refresh).toBeVisible()
+
+      // The renderer never asked the internet for any of it.
+      expect(requested.filter((u) => u.startsWith('http'))).toEqual([])
     } finally {
       await app.close()
-    }
-
-    // ── after: the next visit finds the picture, not a hole ──
-    // A fresh launch rather than a re-render: the decoded image is already
-    // in the tile that cleared the cache, and a user meets the empty cache
-    // the next time they open the app.
-    const again = await launchApp(fx.userDataDir)
-    try {
-      const window = await again.firstWindow()
-      await openReferences(window)
-      await moodBoardTab(window).click()
-      const tile = window.locator('img[alt="Healing reference"]')
-      await expect(tile).toHaveAttribute('src', remote, { timeout: 15_000 })
-      await expect
-        .poll(() => tile.evaluate((el) => (el as HTMLImageElement).naturalWidth), {
-          timeout: 15_000
-        })
-        .toBe(8)
-    } finally {
-      await again.close()
       rmSync(fx.root, { recursive: true, force: true })
     }
   })
@@ -1197,7 +1211,7 @@ test.describe('imagii References studio', () => {
       expect(readdirSync(fx.thumbsDir).sort()).toEqual(owned)
       // And the board is whole on screen: four items, none of them a hole.
       await expect(window.locator('li', { hasText: 'LRU board' })).toContainText('4')
-      await expect(window.locator('img[alt^="Cached "]')).toHaveCount(4)
+      await expect(window.getByRole('img', { name: /^Cached / })).toHaveCount(4)
 
       // Closing the app is the last moment the launch chain could still be
       // unlinking; the files outlive it.

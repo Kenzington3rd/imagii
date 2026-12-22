@@ -4,7 +4,7 @@ import { existsSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import type { ImagiiProject } from '../../shared/workspace'
-import { PROJECT_MAX_BYTES, validateProjectJsonString } from '../../shared/projectValidation'
+import { PROJECT_SAVE_MAX_BYTES, validateProjectJsonString } from '../../shared/projectValidation'
 
 /**
  * T-115 — a project that saved must reopen. `project:save` had no size check
@@ -69,7 +69,7 @@ afterEach(async () => {
 describe('project:save size cap (T-115)', () => {
   it('refuses a project that could not be reopened, naming the cause', async () => {
     const save = handlers.get('project:save')!
-    await expect(save({}, projectWithImage(PROJECT_MAX_BYTES + 1))).rejects.toThrow(
+    await expect(save({}, projectWithImage(PROJECT_SAVE_MAX_BYTES + 1))).rejects.toThrow(
       /^This project is too big to save \(\d+ MB, mostly images\)\. Export the canvas and start a new project, or remove large images\.$/
     )
     expect(existsSync(savePath)).toBe(false)
@@ -82,7 +82,7 @@ describe('project:save size cap (T-115)', () => {
     const per = JSON.stringify(layer).length + 1
     const project = projectWithImage(0)
     project.imageCanvas!.doc.layers = Array.from(
-      { length: Math.floor((PROJECT_MAX_BYTES - 1000) / per) },
+      { length: Math.floor((PROJECT_SAVE_MAX_BYTES - 1000) / per) },
       () => layer
     ) as never
     const save = handlers.get('project:save')!

@@ -154,6 +154,40 @@ handler had set, so a Cancel during the base video's probe was lost (`expected '
 'imagii:cancelled'`); it now takes `isCancelled` like the GIF runner. Tests: `leftovers.test.ts`,
 `captionsProgress.test.ts`, `videoJobs.test.ts`; Layer 5 "cancelled work leaves nothing half-written".
 
+## 2026-12-22 — T-110: project files and boards could reach the network unasked
+
+### Bug — opening a shared project fetched whatever a layer pointed at
+- **Root cause.** The validator checked that `imageCanvas.doc` was an object and never looked at a layer's
+  `src`, which the canvas loads on open. An `https:` address is a tracking pixel; a `\\server\share`
+  path behind `imagii-file:` goes over the network too.
+- **Fix.** A layer picture is `data:` or a local `imagii-file:` path, else the project is refused with one
+  sentence. The same round split T-115's single cap: save and autosave stop at 50 MB, load allows 100 MB,
+  because older builds saved with no limit.
+- **Test.** `projectValidation.test.ts`.
+- **Lesson.** A file someone else wrote can name addresses. Allowlist the forms, do not spot the bad ones.
+
+### Bug — a missing thumbnail quietly went online, and into the canvas
+- **Root cause.** T-79 healed a cleared cache by loading the picture's original address, forever, and
+  "-> Canvas" stored that address in the layer. The fetch also took `http:` and `file:` addresses.
+- **Fix.** A placeholder instead. A save to the board, or "Refresh thumbnails", fetches the missing ones
+  again (`https:` only). "-> Canvas" uses only the cached file, copied into `projects/assets` first so
+  clearing the cache cannot empty a saved layer.
+- **Test.** `moodboard.test.ts`, `searchValidate.test.ts`, E2E "a cleared thumbnail shows a placeholder…".
+- **Lesson.** A silent fallback to the network is a network call nobody asked for.
+
+### Bug — a `!g` search could be sent on to another company; a failed save said nothing
+- **Root cause.** DuckDuckGo redirects bang queries and `net.fetch` follows. Separately, no save path had a
+  `catch`, and a save into a vanished board returned `null` and was announced as "Saved".
+- **Fix.** Leading `!`/`\` words are dropped and both hops use `redirect: 'error'`. Saves report through
+  `reportFailure` with the board's name; a `null` save now throws.
+- **Test.** `duckduckgo.test.ts`, `referencesStore.test.ts`, E2E first-save test.
+- **Lesson.** "It did not throw" is not "it saved".
+
+### The T-115 CORS wildcard
+- `imagii-file:` now echoes only the app's own origin (`file://`, `null`, the dev server). Measured on the
+  built app under Linux: the packaged page loads and exports a stored picture with no header at all, so
+  the T-115 E2E does not prove the header is needed.
+
 ## 2026-12-22 — T-115 (with T-99): projects that saved but would not reopen, and loads that replaced work without asking
 
 ### Bug — "Project saved", then "Couldn't open that project"

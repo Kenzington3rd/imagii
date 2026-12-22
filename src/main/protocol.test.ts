@@ -254,8 +254,20 @@ describe('imagii-file handler resolves legitimate requests', () => {
   it('lets the canvas load a stored picture without tainting it (T-115)', async () => {
     // Canvas.tsx asks for layer images with crossOrigin="anonymous"; without
     // this header Chromium refuses the picture outright.
-    const res = await request(await loadHandler(), clip)
-    expect(res.headers.get('Access-Control-Allow-Origin')).toBe('*')
+    const handler = await loadHandler()
+    // The two spellings Chromium sends for the packaged file:// page.
+    for (const origin of ['file://', 'null']) {
+      const res = await handler({ url: pathToImagiiFileUrl(clip), headers: new Headers({ Origin: origin }) })
+      expect(res.headers.get('Access-Control-Allow-Origin')).toBe(origin)
+    }
+  })
+
+  it('grants no other origin, and no wildcard (T-110)', async () => {
+    const handler = await loadHandler()
+    const headers = new Headers({ Origin: 'https://tracker.example' })
+    const res = await handler({ url: pathToImagiiFileUrl(clip), headers })
+    expect(res.headers.get('Access-Control-Allow-Origin')).toBeNull()
+    expect((await request(handler, clip)).headers.get('Access-Control-Allow-Origin')).toBeNull()
   })
 
   it('round-trips a filename with #, space and % through to the real file', async () => {

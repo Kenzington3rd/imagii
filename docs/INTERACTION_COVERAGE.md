@@ -2063,3 +2063,20 @@ state of a failed convert.
   odd-sized recording.
 - **Audio - Cleanup - strength buttons / Custom noise-floor hint:** filter values and hint text changed; end
   states unchanged (audio.spec.ts). Layer 5 "a stronger noise setting removes more noise".
+
+## T-110 — nothing goes online unasked (2026-12-22)
+
+- **References - Mood boards - "Refresh thumbnails" (NEW, shown only while a board is missing one):**
+  references.spec.ts "a cleared thumbnail shows a placeholder, refuses the canvas, and refreshes": offline
+  error toast with the placeholder kept, then the success toast and the picture decoded; the button goes.
+  Only MAIN's thumbnail transport is stood in. Unit: `moodboard.test.ts`.
+- **References - mood-board tile (changed):** a missing file is a "No thumbnail" placeholder, never the
+  remote address; same test asserts the renderer requested nothing over http(s). Replaces the T-79 fallback.
+- **References - "-> Canvas" (changed):** refuses with "This picture isn't cached yet" when the file is gone;
+  otherwise the layer holds a stored copy (same test; "a saved item goes to the canvas…").
+- **References - result Save (changed):** a failed save toasts the board name and the cause (first-save
+  test). Thumbnail bytes are stood in because only `https:` is fetched.
+- **References - board Create / Rename (failure toast, NEW):** DISPOSITION: the call is asserted
+  structurally (`failurePathLanguage.test.ts`); no E2E forces those two writes to fail.
+- **Home - Open project (changed):** web-address layers and files over 100 MB are refused with their own
+  sentence: `projectValidation.test.ts`. The open dialog itself is HL-dialog.

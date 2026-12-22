@@ -7,7 +7,10 @@ import {
   isValidTextOverlay,
   sanitizePlace,
   validateProject,
-  validateProjectJsonString
+  validateProjectJsonString,
+  projectSizeRefusal,
+  PROJECT_SAVE_MAX_BYTES,
+  PROJECT_LOAD_MAX_BYTES
 } from './projectValidation'
 import type { ImagiiProject } from './workspace'
 
@@ -443,10 +446,10 @@ describe('validateProjectJsonString', () => {
   })
 
   it('rejects oversize input', () => {
-    const big = 'x'.repeat(60 * 1024 * 1024)
+    const big = 'x'.repeat(101 * 1024 * 1024)
     const result = validateProjectJsonString(big)
     expect(result.ok).toBe(false)
-    if (!result.ok) expect(result.reason).toMatch(/too big/)
+    if (!result.ok) expect(result.reason).toMatch(/100 MB/)
   })
 })
 
@@ -572,5 +575,58 @@ describe('image layer sources (T-115)', () => {
   it('refuses a stored-picture reference that escapes its folder', () => {
     expect(validateProject(withSrc(pathToImagiiFileUrl('/home/u/../../etc/x'))).ok).toBe(false)
     expect(validateProject(withSrc('imagii-file://local/a/b')).ok).toBe(false)
+  })
+})
+
+describe('image layer sources cannot reach the network (T-110)', () => {
+  const withSrc = (src: unknown): unknown => ({
+    schemaVersion: 3,
+    savedAt: 1,
+    appVersion: '1.0.0',
+    imageCanvas: { doc: { layers: [{ type: 'image', src }] } }
+  })
+
+  it.each([
+    'https://tracker.example/pixel.png',
+    'http://tracker.example/pixel.png',
+    'file:///etc/passwd',
+    '//tracker.example/pixel.png',
+    'pixel.png',
+    ['https://tracker.example/pixel.png'],
+    pathToImagiiFileUrl('//tracker.example/share/pixel.png'),
+    pathToImagiiFileUrl('//tracker.example/share/pixel.png').replace(/%2F/g, '%5C')
+  ])('refuses %s', (src) => {
+    const result = validateProject(withSrc(src))
+    expect(result).toEqual({
+      ok: false,
+      reason:
+        "Couldn't open that project: an image layer points at a web address, which imagii never loads."
+    })
+  })
+
+  it('still opens a picture stored with no recognised type', () => {
+    expect(validateProject(withSrc('data:application/octet-stream;base64,AAAA')).ok).toBe(true)
+  })
+})
+
+describe('the load limit is higher than the save limit (T-110, after T-115)', () => {
+  const sized = (mb: number): string =>
+    JSON.stringify({ ...baseProject, pad: 'x'.repeat(mb * 1024 * 1024) })
+
+  it('opens a 60 MB project an older build wrote', () => {
+    expect(validateProjectJsonString(sized(60)).ok).toBe(true)
+  })
+
+  it('refuses past 100 MB and names that limit', () => {
+    expect(validateProjectJsonString(sized(101))).toEqual({
+      ok: false,
+      reason: "Couldn't open that project. It is over imagii's 100 MB limit, mostly images."
+    })
+  })
+
+  it('still refuses to save or autosave past 50 MB', () => {
+    expect(PROJECT_SAVE_MAX_BYTES).toBe(50 * 1024 * 1024)
+    expect(PROJECT_LOAD_MAX_BYTES).toBe(100 * 1024 * 1024)
+    expect(projectSizeRefusal(sized(60))).toMatch(/too big to save/)
   })
 })

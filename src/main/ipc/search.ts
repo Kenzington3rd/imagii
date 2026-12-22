@@ -12,7 +12,8 @@ import {
   removeFromCollection,
   renameCollection,
   restoreCollections,
-  clearThumbCache
+  clearThumbCache,
+  refreshThumbnails
 } from '../search/moodboard'
 import type { MoodBoardCollection, SearchResponse, SearchResult } from '../../shared/search'
 import { validateSearchResult } from '../../shared/search'
@@ -116,6 +117,10 @@ export function registerSearchIpc(): void {
       return addToCollection(collectionId, safe)
     }
   )
+  ipcMain.handle('moodboard:refreshThumbs', (_e, id: unknown) => {
+    assertSafeId(id, 'moodboard.id')
+    return refreshThumbnails(id)
+  })
   ipcMain.handle(
     'moodboard:removeItem',
     (_e, collectionId: unknown, itemId: unknown) => {

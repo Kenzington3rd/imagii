@@ -12,7 +12,6 @@ import { useGlobalUndo } from '../hooks/useGlobalUndo'
 import { reportFailure } from '../lib/reportFailure'
 import { confirmReplaceWork } from '../lib/replaceWork'
 import { ERROR_TOAST_MS } from '@shared/userFacingError'
-import { PROJECT_TOO_BIG_PREFIX } from '@shared/projectValidation'
 
 /** The one line for a project file imagii could not read (T-84). The validator's
  *  own reason ("videoStudio.clips not array") goes to the console. */
@@ -37,11 +36,9 @@ async function handleLoad(): Promise<void> {
     const result = await window.api.project.load()
     if (!result) return // user canceled the dialog
     if (!result.ok) {
-      reportFailure(result.reason, {
-        failed: result.reason.startsWith(PROJECT_TOO_BIG_PREFIX)
-          ? "Couldn't open that project. It is over imagii's 50 MB limit, mostly images."
-          : PROJECT_OPEN_FAILED
-      })
+      // A reason written as a sentence (too big, a web-address picture) is
+      // shown as it is; the validator's own shorthand is not.
+      reportFailure(result.reason, { failed: PROJECT_OPEN_FAILED })
       return
     }
     // T-115: a project replaces all three studios; ask if any holds work.

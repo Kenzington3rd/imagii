@@ -36,16 +36,22 @@ export type ValidationResult =
   | { ok: false; reason: string }
 
 /**
- * T-115: the ONE size cap — load, save and autosave all read it, so nothing
- * can be written that could not be opened again. Measured on the bytes that
- * reach disk, not on a different serialization of the same object.
+ * T-115: nothing may be written that could not be opened again, so both
+ * limits are measured the same way, on the bytes that reach disk. Save and
+ * autosave stop at the lower one; load allows more (T-110) so a project an
+ * older build wrote before save had any limit still opens.
  */
-export const PROJECT_MAX_BYTES = 50 * 1024 * 1024
+export const PROJECT_SAVE_MAX_BYTES = 50 * 1024 * 1024
+export const PROJECT_LOAD_MAX_BYTES = 100 * 1024 * 1024
 
-/** The sentence for a project over the cap, or null when it fits. */
+function byteLength(serialized: string): number {
+  return new TextEncoder().encode(serialized).length
+}
+
+/** The sentence for a project too big to save, or null when it fits. */
 export function projectSizeRefusal(serialized: string): string | null {
-  const bytes = new TextEncoder().encode(serialized).length
-  if (bytes <= PROJECT_MAX_BYTES) return null
+  const bytes = byteLength(serialized)
+  if (bytes <= PROJECT_SAVE_MAX_BYTES) return null
   return (
     `${PROJECT_TOO_BIG_PREFIX} (${Math.ceil(bytes / (1024 * 1024))} MB, mostly images). ` +
     'Export the canvas and start a new project, or remove large images.'
@@ -53,6 +59,24 @@ export function projectSizeRefusal(serialized: string): string | null {
 }
 
 export const PROJECT_TOO_BIG_PREFIX = 'This project is too big to save'
+
+const LAYER_SRC_REFUSAL =
+  "Couldn't open that project: an image layer points at a web address, which imagii never loads."
+
+/**
+ * T-110 — may the canvas load this? A project file is untrusted, and a layer
+ * pointing anywhere online is a tracking pixel that fires on open. Allowed:
+ * inline data, or a stored picture named by an imagii-file: URL. The latter
+ * is a path, so it is held to the path rules, and a `\\server\share` path is
+ * refused because reading it goes over the network.
+ */
+function isLocalLayerSrc(src: unknown): boolean {
+  if (typeof src !== 'string') return false
+  if (src.startsWith('data:')) return true
+  if (!src.startsWith(`${IMAGII_FILE_SCHEME}:`)) return false
+  const filePath = imagiiFileUrlToPath(src)
+  return isSafeAbsolutePath(filePath) && !filePath.replace(/\\/g, '/').startsWith('//')
+}
 
 export function isPlainObject(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
@@ -258,14 +282,11 @@ export function validateProject(input: unknown): ValidationResult {
     const c = input.imageCanvas
     if (!isPlainObject(c)) return { ok: false, reason: 'imageCanvas not an object' }
     if (!isPlainObject(c.doc)) return { ok: false, reason: 'imageCanvas.doc missing' }
-    // T-115: a layer's picture is inline data, or a stored file named by an
-    // imagii-file: URL. The latter is a path, so it is held to the path rules.
     const layers = Array.isArray(c.doc.layers) ? c.doc.layers : []
     for (const layer of layers) {
-      const src = isPlainObject(layer) ? layer.src : undefined
-      if (typeof src !== 'string' || !src.startsWith(`${IMAGII_FILE_SCHEME}:`)) continue
-      if (!isSafeAbsolutePath(imagiiFileUrlToPath(src)))
-        return { ok: false, reason: 'imageCanvas layer src unsafe or malformed' }
+      if (!isPlainObject(layer)) continue
+      if (layer.type !== 'image' && layer.src === undefined) continue
+      if (!isLocalLayerSrc(layer.src)) return { ok: false, reason: LAYER_SRC_REFUSAL }
     }
   }
   // T-47: the place record is sanitized, never fatal — see sanitizePlace.
@@ -275,8 +296,12 @@ export function validateProject(input: unknown): ValidationResult {
 
 export function validateProjectJsonString(raw: string): ValidationResult {
   if (raw.length === 0) return { ok: false, reason: 'empty file' }
-  const tooBig = projectSizeRefusal(raw)
-  if (tooBig) return { ok: false, reason: tooBig }
+  if (byteLength(raw) > PROJECT_LOAD_MAX_BYTES) {
+    return {
+      ok: false,
+      reason: "Couldn't open that project. It is over imagii's 100 MB limit, mostly images."
+    }
+  }
   let parsed: unknown
   try {
     parsed = JSON.parse(raw)

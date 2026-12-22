@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { createSaveScheduler, createTooBigNotice, watchStudios } from './autosaveSchedule'
-import { projectSizeRefusal, PROJECT_MAX_BYTES } from '@shared/projectValidation'
+import { projectSizeRefusal, PROJECT_SAVE_MAX_BYTES } from '@shared/projectValidation'
 import { useVideoStore } from '../modules/video-studio/store/videoStore'
 import { useAudioStore } from '../modules/audio-studio/state/audioStore'
 import { useCanvasStore } from '../modules/image-studio/state/canvasStore'
@@ -57,7 +57,7 @@ describe('the too-big autosave notice (T-115)', () => {
   it('speaks once per session, and only for the size refusal', () => {
     const notify = vi.fn()
     const report = createTooBigNotice(notify)
-    const refusal = projectSizeRefusal('a'.repeat(PROJECT_MAX_BYTES + 1))!
+    const refusal = projectSizeRefusal('a'.repeat(PROJECT_SAVE_MAX_BYTES + 1))!
     expect(report('no studio state to save')).toBe(false)
     expect(report(refusal)).toBe(true)
     expect(report(refusal)).toBe(true)

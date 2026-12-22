@@ -79,7 +79,9 @@ async function fetchText(url: string): Promise<string> {
       'User-Agent':
         'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36',
       Accept: 'text/html,application/xhtml+xml'
-    }
+    },
+    // T-110: a redirect to anywhere else fails instead of being followed.
+    redirect: 'error'
   })
   if (!res.ok) throw new Error(`HTTP ${res.status}`)
   return res.text()
@@ -91,13 +93,28 @@ async function fetchJson<T>(url: string): Promise<T> {
       'User-Agent':
         'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36',
       Accept: 'application/json'
-    }
+    },
+    redirect: 'error'
   })
   if (!res.ok) throw new Error(`HTTP ${res.status}`)
   return res.json() as Promise<T>
 }
 
-export async function searchDuckduckgoImages(query: string): Promise<SearchResponse> {
+/** T-110 — `!g` and `\\` send DuckDuckGo to another site; drop such words
+ *  from the front of a query. */
+function withoutLeadingBangs(query: string): string {
+  return query.replace(/^(?:\s*[!\\]\S*)+\s*/, '')
+}
+
+const ONLY_SHORTCUTS_NOTICE =
+  'Type what to search for. Words that start with ! or \\ are shortcuts to other sites, ' +
+  'so imagii leaves them out.'
+
+export async function searchDuckduckgoImages(typed: string): Promise<SearchResponse> {
+  const query = withoutLeadingBangs(typed)
+  if (!query.trim()) {
+    return { query: typed, provider: 'duckduckgo', results: [], notice: ONLY_SHORTCUTS_NOTICE }
+  }
   const vqd = await getVqd(query)
   if (!vqd) {
     // A page that loaded but carried no token: blocked, a consent wall, or a
@@ -105,7 +122,7 @@ export async function searchDuckduckgoImages(query: string): Promise<SearchRespo
     // log says which it was.
     console.error('[search] DuckDuckGo search page carried no session token')
     return {
-      query,
+      query: typed,
       provider: 'duckduckgo',
       results: [],
       notice: SEARCH_UNREACHABLE_NOTICE
@@ -125,8 +142,8 @@ export async function searchDuckduckgoImages(query: string): Promise<SearchRespo
       width: item.width,
       height: item.height
     }))
-    return { query, provider: 'duckduckgo', results }
+    return { query: typed, provider: 'duckduckgo', results }
   } catch (err) {
-    return searchFailureNotice(query, err)
+    return searchFailureNotice(typed, err)
   }
 }

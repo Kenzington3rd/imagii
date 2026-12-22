@@ -170,6 +170,7 @@ const api: ImagiiApi = {
       ipcRenderer.invoke('moodboard:removeItem', collectionId, itemId),
     restore: (collections: MoodBoardCollection[]) =>
       ipcRenderer.invoke('moodboard:restore', collections),
+    refreshThumbs: (id: string) => ipcRenderer.invoke('moodboard:refreshThumbs', id),
     clearThumbs: () => ipcRenderer.invoke('moodboard:clearThumbs')
   },
   project: {

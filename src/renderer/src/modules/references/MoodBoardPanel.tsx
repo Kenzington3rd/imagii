@@ -7,6 +7,18 @@ import { useCanvasStore, makeReferenceLayer } from '../image-studio/state/canvas
 import { NameDialog } from '../../components/NameDialog'
 import { PanelHeader } from '../../components/PanelHeader'
 import { reportFailure } from '../../lib/reportFailure'
+import { Icon } from '../../components/Icon'
+import type { MoodBoardItem } from '@shared/search'
+import { ERROR_TOAST_MS } from '@shared/userFacingError'
+
+function readAsDataUrl(blob: Blob): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader()
+    reader.onload = () => resolve(String(reader.result))
+    reader.onerror = () => reject(reader.error ?? new Error('Read failed'))
+    reader.readAsDataURL(blob)
+  })
+}
 
 export function MoodBoardPanel(): JSX.Element {
   const collections = useReferencesStore((s) => s.collections)
@@ -18,6 +30,14 @@ export function MoodBoardPanel(): JSX.Element {
   const selectCollection = useReferencesStore((s) => s.selectCollection)
   const removeFromCollection = useReferencesStore((s) => s.removeFromCollection)
   const addCanvasLayer = useCanvasStore((s) => s.addLayer)
+  const [refreshing, setRefreshing] = useState(false)
+  // T-110: cached paths that turned out to have no picture behind them. Keyed
+  // by path, so a re-fetched thumbnail (a new file) starts clean.
+  const [missingPaths, setMissingPaths] = useState<ReadonlySet<string>>(new Set())
+  const markMissing = (paths: string[]): void =>
+    setMissingPaths((prev) => new Set([...prev, ...paths]))
+  const isUncached = (item: MoodBoardItem): boolean =>
+    !item.cachedThumbPath || missingPaths.has(item.cachedThumbPath)
   const navigate = useNavigate()
 
   function loadImageDimensions(src: string): Promise<{ width: number; height: number }> {
@@ -30,16 +50,56 @@ export function MoodBoardPanel(): JSX.Element {
     })
   }
 
-  async function sendToCanvas(src: string, title: string): Promise<void> {
+  /** T-110 — the canvas only ever gets the copy already on this computer. It
+   *  is stored with the project's pictures first, because the thumbnail cache
+   *  can be cleared and a saved layer must not go with it. */
+  async function sendToCanvas(item: MoodBoardItem): Promise<void> {
     try {
+      const path = item.cachedThumbPath
+      const cached =
+        path && !missingPaths.has(path)
+          ? await fetch(window.api.video.fileUrl(path), { cache: 'no-store' })
+          : null
+      if (!cached?.ok) {
+        if (path) markMissing([path])
+        toast.error("This picture isn't cached yet — refresh thumbnails first", {
+          duration: ERROR_TOAST_MS
+        })
+        return
+      }
+      const dataUrl = await readAsDataUrl(await cached.blob())
+      const src = window.api.video.fileUrl(await window.api.image.storeAsset({ dataUrl }))
       const dims = await loadImageDimensions(src)
       const maxDim = 800
       const scale = Math.min(1, maxDim / Math.max(dims.width, dims.height))
-      addCanvasLayer(makeReferenceLayer(src, dims.width * scale, dims.height * scale, title))
+      addCanvasLayer(
+        makeReferenceLayer(src, dims.width * scale, dims.height * scale, item.title)
+      )
       toast.success("Added to canvas as a reference — it won't be in your export")
       navigate('/image')
     } catch (err) {
       reportFailure(err, { failed: "Couldn't add that image to the canvas." })
+    }
+  }
+
+  async function onRefreshThumbs(boardId: string): Promise<void> {
+    setRefreshing(true)
+    try {
+      const board = await window.api.moodboard.refreshThumbs(boardId)
+      await refreshCollections()
+      setMissingPaths(new Set())
+      if (board && board.items.every((i) => i.cachedThumbPath)) {
+        toast.success('Thumbnails refreshed')
+      } else {
+        toast.error(
+          "Couldn't fetch some thumbnails. Check your internet connection and try again.",
+          { duration: ERROR_TOAST_MS }
+        )
+      }
+    } catch (err) {
+      reportFailure(err, { failed: "Couldn't refresh the thumbnails." })
+    } finally {
+      setRefreshing(false)
     }
   }
 
@@ -53,13 +113,6 @@ export function MoodBoardPanel(): JSX.Element {
   )
 
   const [newName, setNewName] = useState('')
-  // T-79: item ids whose cached thumbnail would not load. The cache is
-  // disposable by design — "Clear thumbnail cache" empties it and the board
-  // files keep their `cachedThumbPath` — so a tile pointed at a file that is
-  // no longer there must fall back to the URL the picture came from rather
-  // than stay broken for good. One way per item: if the source fails too,
-  // the id is already in the set, nothing re-renders, and there is no loop.
-  const [uncachedItemIds, setUncachedItemIds] = useState<ReadonlySet<string>>(new Set())
   // T-28: Rename used window's prompt, which Electron does not implement, so
   // the click threw in the renderer and nothing happened at all. The same
   // question, asked with the app's own dialog.
@@ -68,8 +121,12 @@ export function MoodBoardPanel(): JSX.Element {
   async function onCreate(): Promise<void> {
     const name = newName.trim()
     if (!name) return
-    await createCollection(name)
-    setNewName('')
+    try {
+      await createCollection(name)
+      setNewName('')
+    } catch (err) {
+      reportFailure(err, { failed: `Couldn't create "${name}".` })
+    }
   }
 
   async function onRename(next: string): Promise<void> {
@@ -77,7 +134,11 @@ export function MoodBoardPanel(): JSX.Element {
     if (!collection) return
     // Through the store, which is what makes a rename undoable like every
     // other board edit (T-58's history subscribes here, not to the IPC).
-    await renameCollection(collection.id, next)
+    try {
+      await renameCollection(collection.id, next)
+    } catch (err) {
+      reportFailure(err, { failed: `Couldn't rename "${collection.name}".` })
+    }
   }
 
   async function onDelete(): Promise<void> {
@@ -153,14 +214,17 @@ export function MoodBoardPanel(): JSX.Element {
         {/* Round 17 B8: wire the previously-dead prune handler so users can
             reclaim disk after binging on references. T-29: it called the
             500 MB LRU trim, so under the budget the toast was a lie — the
-            channel is `clearThumbs` now and empties the directory. T-79:
-            that clear is the only thing that empties this cache on purpose,
-            and the tiles it empties out from under fall back to the source
-            image above, so pressing it costs a re-download, never a board. */}
+            channel is `clearThumbs` now and empties the directory. T-110:
+            the tiles it empties show a placeholder until they are refreshed,
+            so pressing it costs a re-download, never a board. */}
         <button
           className="btn-ghost px-2 py-1 text-xs text-ink-dim hover:text-ink-base self-start mt-auto"
           onClick={async () => {
             await window.api.moodboard.clearThumbs()
+            // Show the placeholders (and the refresh button) straight away.
+            markMissing(
+              collections.flatMap((c) => c.items.flatMap((i) => i.cachedThumbPath ?? []))
+            )
             toast.success('Thumbnail cache cleared')
           }}
           title="Drop the on-disk thumbnail cache for mood boards"
@@ -175,6 +239,16 @@ export function MoodBoardPanel(): JSX.Element {
             <div className="flex items-center justify-between gap-2">
               <h3 className="text-lg font-semibold truncate">{collection.name}</h3>
               <div className="flex gap-2 text-sm">
+                {collection.items.some(isUncached) ? (
+                  <button
+                    className="btn-ghost px-3 py-1 disabled:opacity-50"
+                    onClick={() => void onRefreshThumbs(collection.id)}
+                    disabled={refreshing}
+                    title="Download this board's missing thumbnails again"
+                  >
+                    {refreshing ? 'Refreshing…' : 'Refresh thumbnails'}
+                  </button>
+                ) : null}
                 <button className="btn-ghost px-3 py-1" onClick={() => setRenaming(true)}>
                   Rename
                 </button>
@@ -193,34 +267,33 @@ export function MoodBoardPanel(): JSX.Element {
             ) : (
               <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-3">
                 {collection.items.map((item) => {
-                  const src =
-                    item.cachedThumbPath && !uncachedItemIds.has(item.id)
-                      ? window.api.video.fileUrl(item.cachedThumbPath)
-                      : item.thumbnail
                   return (
                     <div
                       key={item.id}
                       className="group relative aspect-square bg-bg-hover rounded-md overflow-hidden"
                     >
-                      <img
-                        src={src}
-                        alt={item.title}
-                        className="w-full h-full object-cover"
-                        referrerPolicy="no-referrer"
-                        onError={() =>
-                          setUncachedItemIds((prev) => {
-                            if (prev.has(item.id)) return prev
-                            const next = new Set(prev)
-                            next.add(item.id)
-                            return next
-                          })
-                        }
-                      />
+                      {isUncached(item) ? (
+                        <div
+                          role="img"
+                          aria-label={`${item.title} (no thumbnail)`}
+                          className="w-full h-full flex flex-col items-center justify-center gap-1 text-ink-dim text-xs"
+                        >
+                          <Icon name="image" size={24} />
+                          No thumbnail
+                        </div>
+                      ) : (
+                        <img
+                          src={window.api.video.fileUrl(item.cachedThumbPath!)}
+                          alt={item.title}
+                          className="w-full h-full object-cover"
+                          onError={() => markMissing([item.cachedThumbPath!])}
+                        />
+                      )}
                       <div className="absolute inset-0 opacity-0 group-hover:opacity-100 transition-opacity bg-black/60 flex flex-col items-center justify-center gap-2 p-2 text-center">
                         <span className="text-xs text-ink-base line-clamp-2">{item.title}</span>
                         <button
                           className="btn-primary px-3 py-1 text-xs"
-                          onClick={() => sendToCanvas(src, item.title)}
+                          onClick={() => void sendToCanvas(item)}
                         >
                           → Canvas
                         </button>

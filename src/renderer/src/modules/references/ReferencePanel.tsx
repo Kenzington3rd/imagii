@@ -4,6 +4,7 @@ import type { SearchResult } from '@shared/search'
 import { useReferencesStore } from './state/referencesStore'
 import { Icon } from '../../components/Icon'
 import { NameDialog } from '../../components/NameDialog'
+import { reportFailure } from '../../lib/reportFailure'
 
 export function ReferencePanel(): JSX.Element {
   const search = useReferencesStore((s) => s.search)
@@ -40,8 +41,12 @@ export function ReferencePanel(): JSX.Element {
     boardName: string,
     result: SearchResult
   ): Promise<void> {
-    await addToCollection(collectionId, result)
-    toast.success(`Saved to "${boardName}"`)
+    try {
+      await addToCollection(collectionId, result)
+      toast.success(`Saved to "${boardName}"`)
+    } catch (err) {
+      reportFailure(err, { failed: `Couldn't save to "${boardName}".` })
+    }
   }
 
   function saveResult(result: SearchResult): void {
@@ -61,8 +66,12 @@ export function ReferencePanel(): JSX.Element {
     // The id comes back from the create rather than from a re-read of the
     // directory: `list()[0]` is the newest board by createdAt, which is the
     // right answer only when nothing else has happened.
-    const collectionId = await createCollection(name)
-    await saveInto(collectionId, name, result)
+    try {
+      const collectionId = await createCollection(name)
+      await saveInto(collectionId, name, result)
+    } catch (err) {
+      reportFailure(err, { failed: `Couldn't create "${name}".` })
+    }
   }
 
   return (

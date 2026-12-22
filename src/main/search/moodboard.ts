@@ -6,6 +6,7 @@ import { nanoid } from 'nanoid'
 import { moodboardsDir, thumbsCacheDir } from '../sidecars/paths'
 import type { MoodBoardCollection, MoodBoardItem, SearchResult } from '../../shared/search'
 import { parseCollection } from '../../shared/moodboardParse'
+import { isHttpsUrl } from '../../shared/search'
 
 async function ensureDirs(): Promise<void> {
   await mkdir(moodboardsDir(), { recursive: true })
@@ -196,6 +197,8 @@ export async function renameCollection(id: string, name: string): Promise<MoodBo
 }
 
 async function cacheThumb(thumbnailUrl: string): Promise<string | undefined> {
+  // T-110: board files are editable on disk, so the rule is applied here too.
+  if (!isHttpsUrl(thumbnailUrl)) return undefined
   try {
     const res = await net.fetch(thumbnailUrl)
     if (!res.ok) return undefined
@@ -209,6 +212,36 @@ async function cacheThumb(thumbnailUrl: string): Promise<string | undefined> {
   }
 }
 
+/**
+ * T-110 — fetch again whichever thumbnails are no longer on disk. One that
+ * cannot be fetched loses its dead path, which is how the board knows to keep
+ * offering a refresh.
+ */
+async function recacheMissing(collection: MoodBoardCollection): Promise<void> {
+  await Promise.all(
+    collection.items.map(async (item) => {
+      if (item.cachedThumbPath && existsSync(item.cachedThumbPath)) return
+      item.cachedThumbPath = await cacheThumb(item.thumbnail)
+    })
+  )
+}
+
+export async function refreshThumbnails(
+  collectionId: string
+): Promise<MoodBoardCollection | null> {
+  assertSafeId(collectionId, 'refreshThumbnails collectionId')
+  return withCollectionLock(collectionId, async () => {
+    const file = path.join(moodboardsDir(), `${collectionId}.json`)
+    if (!existsSync(file)) return null
+    const collection = await readCollection(file)
+    if (!collection) return null
+    await ensureDirs()
+    await recacheMissing(collection)
+    await writeFile(file, JSON.stringify(collection, null, 2), 'utf8')
+    return collection
+  })
+}
+
 export async function addToCollection(
   collectionId: string,
   result: SearchResult
@@ -219,7 +252,13 @@ export async function addToCollection(
     if (!existsSync(file)) return null
     const collection = await readCollection(file)
     if (!collection) return null
-    if (collection.items.some((i) => i.fullUrl === result.fullUrl)) return collection
+    await ensureDirs()
+    // A save is also when a board's missing thumbnails come back (T-110).
+    await recacheMissing(collection)
+    if (collection.items.some((i) => i.fullUrl === result.fullUrl)) {
+      await writeFile(file, JSON.stringify(collection, null, 2), 'utf8')
+      return collection
+    }
     const cachedThumbPath = await cacheThumb(result.thumbnail)
     const item: MoodBoardItem = {
       id: nanoid(10),
