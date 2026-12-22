@@ -1816,7 +1816,7 @@ IMG-PREC.
   Reframe) also latches; E2E lands a cancel in
   the between-jobs gap deterministically and asserts nothing more is
   written; existing cancel coverage green; LESSONS entry.
-- **Status:** open
+- **Status:** done (cfcd6ac (folded into T-112))
 
 ## T-99 — a project that extracted audio from a video points at a temp file the next launch deletes
 
@@ -1830,7 +1830,7 @@ IMG-PREC.
   of the temp family when a project references it — pick per the
   tiebreaker and document; unit/E2E proves save -> prune -> reopen
   works; LESSONS entry.
-- **Status:** open
+- **Status:** done (530354a (folded into T-115))
 
 ## T-100 — cancel/failure leftovers: partial files, red "Canceled" bars, unlabeled audio rows
 
@@ -2206,7 +2206,7 @@ IMG-PREC.
         Importer shows percent and Cancel; extract's child registered in
         the cancel registry (quit reaps it).
   - [ ] Ledger rows for every new/changed control; verify green; LESSONS.
-- **Status:** open
+- **Status:** done (cfcd6ac)
 
 ## T-113 — Video Studio: "+ Add text" makes an export that cannot run, and other wrong-file bugs
 
@@ -2321,7 +2321,7 @@ IMG-PREC.
   - [ ] Autosave: max wait 30 s regardless of resets; playhead changes do
         not schedule a save (unit).
   - [ ] Ledger rows; verify green; LESSONS.
-- **Status:** open
+- **Status:** done (530354a)
 
 ## T-116 — renderer-wide: native controls in Chromium blue, no focus ring, selected state by colour only, unnamed inputs
 
