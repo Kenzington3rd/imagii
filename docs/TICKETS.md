@@ -2543,7 +2543,7 @@ IMG-PREC.
   the panel's fps) followed by the palette stages; speed is the
   panel's; Layer 5 red first on a saturation-0 grade (grey GIF frame vs
   coloured control); existing GIF tests green; LESSONS.
-- **Status:** open
+- **Status:** done (9b7c5bc)
 
 ---
 
