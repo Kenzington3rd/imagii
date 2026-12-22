@@ -839,6 +839,11 @@ export function RecordStudio(): JSX.Element {
             >
               <Icon name="record" size={18} /> Start recording
             </button>
+            {!selectedSourceId ? (
+              <p className="text-xs text-ink-dim text-center">
+                Pick a screen or window above, then Start recording turns on.
+              </p>
+            ) : null}
           </div>
         </div>
       ) : null}

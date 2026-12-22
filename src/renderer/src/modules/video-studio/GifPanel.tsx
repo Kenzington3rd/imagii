@@ -85,6 +85,10 @@ export function GifPanel(): JSX.Element | null {
   return (
     <div className="card p-3 flex flex-col gap-3 text-sm">
       <PanelHeader icon="image">Export as GIF</PanelHeader>
+      <p className="text-xs text-ink-dim">
+        Makes a GIF of the selected clip at the speed picked here. It keeps the clip's crop,
+        color, text and effects, plus your watermark.
+      </p>
       {tooLong ? (
         <p className="text-xs text-warn">
           GIF exports over about 10 s get huge. Trim the clip first.

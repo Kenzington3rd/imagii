@@ -540,6 +540,10 @@ test.describe('T-27 Record Studio', () => {
 
       // Start is disabled until a source is chosen — nothing is selected yet.
       await expect(window.getByRole('button', { name: /Start recording/ })).toBeDisabled()
+      // T-116 follow-up: a disabled control says why in words.
+      await expect(
+        window.getByText('Pick a screen or window above, then Start recording turns on.')
+      ).toBeVisible()
       // Idle shows neither the REC header nor the saving card.
       await expect(window.getByRole('button', { name: 'Stop' })).toHaveCount(0)
       await expect(window.getByText(/Finishing up/)).toHaveCount(0)

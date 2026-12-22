@@ -2234,6 +2234,13 @@ one `ProgressBar`; hover actions appear on focus; one heading per dialog; one `<
 per page; one filled button per view) are read from the source by `inputClass.test.ts` and
 `accessibleMarkup.test.ts`. Existing rows' end-state specs still drive the same controls.
 
+- **Record - Start recording, disabled with no source (T-116 follow-up):** the button is never
+  silently off; the line "Pick a screen or window above, then Start recording turns on." sits under
+  it until a source is chosen. record.spec.ts asserts the line beside the `toBeDisabled` check.
+- **Video - Export as GIF panel copy (T-124 follow-up):** the panel says the GIF keeps the clip's
+  crop, color, text and effects plus the watermark, the same promise Compile and Reframe make.
+  `truthInCopy.test.ts` reads the sentence; Layer 5 "T-124" proves the grade reaches the GIF.
+
 - **All - keyboard focus ring (NEW, global):** references.spec.ts canvas test asserts a ring on a tabbed-to
   button. Its look on other controls, the accent-coloured native checkboxes/sliders/scrollbars and the field
   borders are CSS, pinned by the stylesheet test; not pixel-asserted.
