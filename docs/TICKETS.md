@@ -1872,7 +1872,7 @@ IMG-PREC.
   `appendRange`, OR wire a real "add range as clip" control with
   full interaction coverage. Either way, no exported store action
   without a caller survives; ledger updated.
-- **Status:** open
+- **Status:** done (32a0eac (folded into T-117))
 
 ## T-102 — the captions setup path may not exist or survive on the portable exe
 
@@ -1929,7 +1929,7 @@ IMG-PREC.
   rule); a structural pin keeps raw hex out of renderer source the
   way the no-prompt scanner works (scoped to src/renderer, test
   files excluded); existing visual coverage green.
-- **Status:** open
+- **Status:** done (32a0eac (folded into T-117))
 
 ## T-105 — Compile and GIF run a different recipe than the clip the user built
 
@@ -1968,7 +1968,7 @@ IMG-PREC.
   shared validator (note: this changes what a hand-edited project
   export does — the refusal must speak the T-84 voice); unit + E2E
   per the standing bar; LESSONS entry.
-- **Status:** open
+- **Status:** done (32a0eac (folded into T-117))
 
 ## T-107 — ffmpeg filter graphs that change the clip's length, drop its text, or refuse its frame
 
@@ -2393,7 +2393,7 @@ IMG-PREC.
         (two jobs, two files) red first.
   - [ ] `assert()` always throws; the production-warn branch removed; test.
   - [ ] Ledger; verify + test:media green; LESSONS.
-- **Status:** open
+- **Status:** done (32a0eac; folds T-101, T-104, T-106)
 
 ## T-118 — burned captions are sized against a 288-line script, and no export can carry them
 

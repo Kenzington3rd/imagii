@@ -347,6 +347,10 @@ test.describe('T-47 session continuity', () => {
       await expect(window.getByRole('heading', { name: 'Clips (3)', exact: true })).toBeVisible()
       await window.getByRole('button', { name: 'Select clip Clip 1' }).click()
       await expect(selectedClipRow(window).getByLabel('Rename clip Clip 1')).toBeVisible()
+      // T-113: selecting a clip seeks to its In, so park the playhead again
+      // after the selection; the place record must carry where it ended up.
+      await window.mouse.click(box.x + box.width * 0.5, box.y + box.height / 2)
+      await expect.poll(() => playhead(window), { timeout: 15_000 }).toBeGreaterThan(0.5)
       parkedAt = await playhead(window)
       expect(parkedAt).toBeGreaterThan(0.5)
 
