@@ -63,7 +63,7 @@ function textSource(text: string, textFile: TextFileFor): string {
 export const __testing__ = { safeOverlaySize, safeOverlayColor }
 
 /** The user's manual crop as an even-pixel rectangle of the source. */
-function manualCropRegion(
+export function manualCropRegion(
   crop: CropRect,
   source: SourceDimensions
 ): { w: number; h: number; x: number; y: number } {
@@ -109,11 +109,11 @@ function autoCropForAspect(
 
 /**
  * The crop-is-the-new-frame stages (T-83, T-96): the filters that take
- * `source` to the frame an output is made from. ONE implementation, two
- * callers — `buildVideoFilter` below (platform export, Compile, Reframe) and
- * a GIF (`buildGifFilter`, gif.ts) — so "what a manual crop means" cannot be decided three ways, which
- * is how Compile and GIF came to ignore it (the same family as T-82's
- * `keepExpression`).
+ * `source` to the frame an output is made from. ONE implementation, reached
+ * through `buildVideoFilter` below (platform export, Compile, Reframe, GIF)
+ * and by the thumbnail grab (frame.ts), so "what a manual crop means" cannot
+ * be decided three ways, which is how Compile and GIF came to ignore it (the
+ * same family as T-82's `keepExpression`).
  *
  * Chain: the user's crop (when `cropRect` is set), then — when `targetAspect`
  * is given — a centered cut of THAT frame to the output's shape. The crop says
@@ -121,8 +121,7 @@ function autoCropForAspect(
  * shape, so the `scale` that follows only ever resizes and never changes the
  * aspect. With no crop the whole source is the frame (the same call, one
  * fewer stage), so the no-crop path and the cropped one are one code path.
- * `targetAspect: null` is "keep the crop's own shape" — what a GIF does, since
- * its height follows its width.
+ * `targetAspect: null` is "keep the crop's own shape".
  *
  * Every crop dimension and offset is an even integer (yuv420p, libx264), and a
  * frame that is already the target's shape adds no second stage.

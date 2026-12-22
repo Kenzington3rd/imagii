@@ -117,7 +117,7 @@ function assertTextOverlays(overlays: unknown, name: string): void {
   }
 }
 
-/** T-120: the parts of a clip that Compile and Reframe turn into filter args. */
+/** T-120: the parts of a clip that Compile, Reframe and GIF turn into filter args. */
 function assertClipRecipe(clip: Record<string, unknown>, name: string): void {
   assertFiniteNonNeg(clip.startSec, `${name}.startSec`)
   assertFiniteNonNeg(clip.endSec, `${name}.endSec`)
@@ -568,12 +568,11 @@ export function registerVideoIpc(): void {
         jobId?: string
         sourcePath: string
         outDir: string
-        startSec: number
-        endSec: number
+        clip: Clip
+        watermark?: WatermarkSpec | null
         width: number
         fps: number
         speed: number
-        cropRect?: CropRect | null
       }
     ) => {
       assertPlainObject(params, 'video:exportGif params')
@@ -582,26 +581,23 @@ export function registerVideoIpc(): void {
       // INIT-C (round 15)
       assertSafeAbsolutePath(params.sourcePath, 'sourcePath')
       assertSafeAbsolutePath(params.outDir, 'outDir')
-      assertFiniteNonNeg(params.startSec, 'startSec')
-      assertFiniteNonNeg(params.endSec, 'endSec')
-      assert(params.endSec > params.startSec, 'gif endSec must exceed startSec')
+      // T-124: the clip becomes `crop=`, `eq=`, `drawtext=` arguments.
+      assertPlainObject(params.clip, 'clip')
+      assertClipRecipe(params.clip, 'clip')
       assertRange(params.width, 16, 4096, 'width')
       assertRange(params.fps, 1, 60, 'fps')
       assertRange(params.speed, 0.1, 10, 'speed')
-      // T-96: the clip's crop becomes `crop=` arguments in the filter graph.
-      assertOptionalCropRect(params.cropRect, 'cropRect')
       // Round 17 B2: per-job cancel from GifPanel needs a renderer-known id.
       const jobId = pickJobId(params.jobId)
       return runGifExport({
         jobId,
         sourcePath: params.sourcePath,
         outDir: params.outDir,
-        startSec: params.startSec,
-        endSec: params.endSec,
+        clip: { ...params.clip, textOverlays: params.clip.textOverlays ?? [] },
+        watermark: pickWatermark(params.watermark),
         width: params.width,
         fps: params.fps,
-        speed: params.speed,
-        cropRect: params.cropRect
+        speed: params.speed
       }, isCancelledId(jobId))
     }
   )

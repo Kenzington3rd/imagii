@@ -191,8 +191,7 @@ const CASES: Case[] = [
         jobId,
         sourcePath: '/tmp/in.mp4',
         outDir: scratch,
-        startSec: 0,
-        endSec: 3,
+        clip: { startSec: 0, endSec: 3, textOverlays: [], cropRect: null },
         width: 320,
         fps: 15,
         speed: 1

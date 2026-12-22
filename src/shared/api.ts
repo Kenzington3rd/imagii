@@ -151,13 +151,13 @@ export interface ImagiiApi {
       jobId?: string
       sourcePath: string
       outDir: string
-      startSec: number
-      endSec: number
+      /** The clip as it is (T-124): crop, grade, text, effects. */
+      clip: Clip
+      watermark?: WatermarkSpec | null
       width: number
       fps: number
+      /** Replaces the clip's own speed. */
       speed: number
-      /** The clip's manual crop (T-96): the GIF is made from that rectangle. */
-      cropRect?: CropRect | null
     }): Promise<{ outputPath: string }>
     listCustomPresets(): Promise<CustomPreset[]>
     saveCustomPreset(preset: Omit<CustomPreset, 'id'>): Promise<CustomPreset>

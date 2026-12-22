@@ -62,13 +62,12 @@ const concat = (segment: Record<string, unknown>): Promise<unknown> =>
     width: 1920,
     height: 1080
   })
-const gif = (extra: Record<string, unknown>): Promise<unknown> =>
+const gif = (clip: Record<string, unknown>, extra = {}): Promise<unknown> =>
   call('video:exportGif', {
     jobId: 'job-1',
     sourcePath: source,
     outDir,
-    startSec: 0,
-    endSec: 3,
+    clip: { name: 'Clip 1', startSec: 0, endSec: 3, ...clip },
     width: 480,
     fps: 15,
     speed: 1,
@@ -190,13 +189,41 @@ describe('video:exportGif crop (T-96)', () => {
     await expect(gif({ cropRect: null })).resolves.toBeDefined()
     await expect(gif({})).resolves.toBeDefined()
     expect(runGifExport).toHaveBeenCalledTimes(3)
-    const first = (runGifExport.mock.calls[0] as unknown[])[0] as { cropRect?: unknown }
-    expect(first.cropRect).toEqual(GOOD_CROP)
+    const first = (runGifExport.mock.calls[0] as unknown[])[0] as { clip?: { cropRect?: unknown } }
+    expect(first.clip?.cropRect).toEqual(GOOD_CROP)
   })
 
   it.each(BAD_CROPS)('refuses %s before the runner is touched', async (_l, crop, message) => {
     await expect(gif({ cropRect: crop })).rejects.toThrow(message)
     await expect(gif({ cropRect: crop })).rejects.toThrow(/cropRect/)
+    expect(runGifExport).not.toHaveBeenCalled()
+  })
+})
+
+describe('video:exportGif takes the whole clip (T-124)', () => {
+  const grade = { brightness: 0, contrast: 1, saturation: 0, temperature: 0 }
+
+  it('hands the recipe and a sanitized watermark to the runner', async () => {
+    await gif(
+      { speedMultiplier: 2, colorGrade: grade, autoZoom: true },
+      { watermark: { text: ' @me ', position: 'nowhere', opacity: 'x', fontSizePct: 900 } }
+    )
+    const spec = (runGifExport.mock.calls[0] as unknown[])[0] as Record<string, any>
+    expect(spec.clip).toMatchObject({ colorGrade: grade, autoZoom: true, textOverlays: [] })
+    expect(spec.watermark).toEqual({
+      text: '@me',
+      position: 'bottom-right',
+      opacity: 0.85,
+      fontSizePct: 3.5
+    })
+  })
+
+  it.each([
+    ['a grade that is not numbers', { colorGrade: { ...grade, saturation: '0' } }, /saturation/],
+    ['a malformed overlay', { textOverlays: [{ text: 'a', colorHex: 'red,movie=x' }] }, /textOverlays\[0\]/],
+    ['a reversed range', { startSec: 3, endSec: 1 }, /range invalid/]
+  ])('refuses %s before any work', async (_l, clip, message) => {
+    await expect(gif(clip)).rejects.toThrow(message)
     expect(runGifExport).not.toHaveBeenCalled()
   })
 })

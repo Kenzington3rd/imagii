@@ -2221,4 +2221,9 @@ E2E names are "T-113: ..." in `video-core.spec.ts` unless stated.
   crop already 9:16 or narrower makes the three positions alike. Same E2E; the narrow-crop sentence is not driven.
 - **Video 4l GifPanel - Speed select and long-GIF warning (changed):** starts at the clip's speed (a clip speed not
   in the list is added to it); the warning measures the GIF. Same E2E; `presets.test.ts` "gifRunsLong".
+- **Video 4l GifPanel - Export GIF ([T-124], end state changed):** the GIF now carries the clip's colour, text,
+  zoom, shake and the saved watermark as well as its crop, at the panel's speed. media.spec.ts "a GIF runs the
+  clip the user built" (grade, zoom, shake, speed); video-pipelines.spec.ts "gif: the crop drawn for the clip
+  reaches the GIF" proves the panel hands over the clip. Text and watermark pixels need `drawtext`: a win32-gated
+  Layer 5 case, plus `gif.test.ts` for the graph.
 

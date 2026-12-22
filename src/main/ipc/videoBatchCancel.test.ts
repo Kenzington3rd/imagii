@@ -121,8 +121,7 @@ describe('a Cancel that lands between two jobs', () => {
       jobId: 'gif-probe',
       sourcePath: source,
       outDir: tmpdir(),
-      startSec: 0,
-      endSec: 1,
+      clip: { startSec: 0, endSec: 1, textOverlays: [], cropRect: null },
       width: 320,
       fps: 15,
       speed: 1

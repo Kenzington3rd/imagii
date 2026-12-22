@@ -14,6 +14,28 @@ Entries are grouped by date. Most recent first.
 
 ---
 
+## 2026-12-22 — T-124: the GIF still ignored the clip's colour grade and text
+
+**Symptoms.** A graded or captioned clip exported as a plain GIF. Auto zoom, hype shake and the watermark were
+missing too.
+
+**Cause.** T-120 moved Compile and Reframe onto `buildVideoFilter` and left `buildGifFilter` with its own chain
+(speed, crop, scale). The GIF request carried four fields picked off the clip.
+
+**Fix.** The GIF receives the clip and the watermark. `buildGifFilter` is `buildVideoFilter` with a GIF-shaped
+preset (chosen width, height from the crop's shape, panel fps), then `fps` and the palette stages. The panel's
+speed replaces the clip's, applied once. Overlay `sizePx` is output pixels on a 1080p-class frame, so it is scaled
+by the GIF's short side over 1080; unscaled, a 48 px caption on a 480 px GIF is four times too big.
+
+**Test.** `media.spec.ts` "a GIF runs the clip the user built" (red before the fix: `the graded GIF is still
+coloured: expected 191 to be less than 12`; the text and watermark pixels are win32-gated), `gif.test.ts`,
+`videoCropPayload.test.ts` for the IPC gate.
+
+**Lesson.** When runners are moved onto one builder, move all of them, and check what each size in the recipe is
+measured in before drawing it on a smaller frame.
+
+---
+
 ## 2026-12-22 — T-123: a kit with burned captions also shipped the .srt, and said it twice
 
 ### Bug (T-123) — captions drawn twice, and two toasts for one silent clip

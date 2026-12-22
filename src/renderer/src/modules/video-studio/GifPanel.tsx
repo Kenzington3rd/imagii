@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { nanoid } from 'nanoid'
 import { clipSpeed, type Clip } from '@shared/clip'
+import { buildWatermark } from '@shared/watermark'
 import { useVideoJobs, useVideoStore } from './store/videoStore'
 import { OutputDirLabel } from '../../components/OutputDirLabel'
 import { PanelHeader } from '../../components/PanelHeader'
@@ -58,13 +59,15 @@ export function GifPanel(): JSX.Element | null {
         jobId,
         sourcePath: source.filePath,
         outDir: dir,
-        startSec: clip.startSec,
-        endSec: clip.endSec,
+        // T-124: the clip as it is, so the GIF keeps its whole recipe.
+        clip,
+        watermark: buildWatermark(
+          await window.api.settings.get<string>('streamerHandle'),
+          await window.api.settings.get<string>('watermarkPosition')
+        ),
         width,
         fps,
-        speed,
-        // T-96: the GIF is made from the crop the user drew for this clip.
-        cropRect: clip.cropRect
+        speed
       })
       toastSaved('Saved the GIF', result.outputPath)
     } catch (err) {

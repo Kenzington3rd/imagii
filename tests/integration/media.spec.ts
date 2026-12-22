@@ -1106,12 +1106,10 @@ describe('a cropped clip compiled or GIF\'d keeps its crop (real ffmpeg, T-96)',
         jobId: `t96-gif-${crop[2]}x${crop[3]}`,
         sourcePath: src,
         outDir: workDir,
-        startSec: 0,
-        endSec: 2,
+        clip: makeClip({ startSec: 0, endSec: 2, cropRect: cropOf(...crop) }),
         width: 320,
         fps: 10,
-        speed: 1,
-        cropRect: cropOf(...crop)
+        speed: 1
       })
       // The headline first: the red block the crop excludes is not in the GIF.
       const croppedRed = await redPixels(cropped.outputPath, 0.3)
@@ -1134,8 +1132,7 @@ describe('a cropped clip compiled or GIF\'d keeps its crop (real ffmpeg, T-96)',
         jobId: `t96-gif-whole-${crop[2]}x${crop[3]}`,
         sourcePath: src,
         outDir: workDir,
-        startSec: 0,
-        endSec: 2,
+        clip: makeClip({ startSec: 0, endSec: 2 }),
         width: 320,
         fps: 10,
         speed: 1
@@ -1832,8 +1829,7 @@ describe('gif export (real ffmpeg)', () => {
       jobId: 'gif1',
       sourcePath: landscapeSrc,
       outDir: workDir,
-      startSec: 0,
-      endSec: 2,
+      clip: makeClip({ startSec: 0, endSec: 2 }),
       width: 320,
       fps: 12,
       speed: 1
@@ -1851,8 +1847,7 @@ describe('gif export (real ffmpeg)', () => {
       jobId: 'gif2',
       sourcePath: landscapeSrc,
       outDir: workDir,
-      startSec: 0,
-      endSec: 2,
+      clip: makeClip({ startSec: 0, endSec: 2 }),
       width: 160,
       fps: 10,
       speed: 2
@@ -4486,7 +4481,13 @@ describe('a second job never overwrites the first (real ffmpeg, T-117)', () => {
     await twice(async (n) => {
       const spec = { jobId: `t117-g${n}`, sourcePath: landscapeSrc, outDir }
       return (
-        await runGifExport({ ...spec, startSec: 0, endSec: 1, width: 160, fps: 8, speed: 1 })
+        await runGifExport({
+          ...spec,
+          clip: makeClip({ startSec: 0, endSec: 1 }),
+          width: 160,
+          fps: 8,
+          speed: 1
+        })
       ).outputPath
     }, 'gif')
   })
@@ -4671,4 +4672,97 @@ describe('Compile and Reframe run the clip the user built (real ffmpeg, T-120)',
       expect(r, `no red at x=${x}`).toBeLessThan(60)
     }
   })
+})
+
+// T-124: the GIF built its own chain (crop, speed, scale), so a graded or
+// captioned clip came out as a plain GIF.
+describe('a GIF runs the clip the user built (real ffmpeg, T-124)', () => {
+  const gif = (jobId: string, clip: Clip, speed = 1) =>
+    runGifExport({
+      jobId,
+      sourcePath: pipOverlaySrc,
+      outDir: workDir,
+      clip,
+      width: 320,
+      fps: 10,
+      speed
+    })
+  const spread = async (file: string): Promise<number> => {
+    const rgb = await meanRgb(file, 0.3, 160, 90)
+    return Math.max(...rgb) - Math.min(...rgb)
+  }
+
+  it('a clip graded to no saturation makes a grey GIF; the control stays green', async () => {
+    const plain = makeClip({ id: 'plain', startSec: 0, endSec: 1 })
+    const grey = makeClip({
+      id: 'grey',
+      startSec: 0,
+      endSec: 1,
+      colorGrade: { brightness: 0, contrast: 1, saturation: 0, temperature: 0 }
+    })
+    const control = await gif('t124-plain', plain)
+    const graded = await gif('t124-grey', grey)
+    expect(await spread(control.outputPath)).toBeGreaterThan(100)
+    expect(await spread(graded.outputPath), 'the graded GIF is still coloured').toBeLessThan(12)
+  })
+
+  it('zoom, shake, grade and the panel\'s speed together are a graph ffmpeg accepts, at the chosen size', async () => {
+    const clip = makeClip({
+      id: 'busy',
+      startSec: 0,
+      endSec: 4,
+      // The panel's speed wins over the clip's own.
+      speedMultiplier: 3,
+      autoZoom: true,
+      hypeShake: true,
+      colorGrade: { brightness: 0.1, contrast: 1.2, saturation: 0.5, temperature: 0.5 }
+    })
+    const { outputPath } = await gif('t124-busy', clip, 2)
+    const v = (await ffprobeJson(outputPath)).streams.find((s) => s.codec_type === 'video')
+    expect([v?.width, v?.height]).toEqual([320, 180])
+    expect(v?.avg_frame_rate).toBe('10/1')
+    // 4 s at 2x is 2 s: there is a frame at 1.8 s and none at 2.3 s.
+    expect((await samplePixels(outputPath, 1.8, 'crop=2:2:0:0', 'gray')).length).toBe(4)
+    expect((await samplePixels(outputPath, 2.3, 'crop=2:2:0:0', 'gray')).length).toBe(0)
+  })
+
+  it.skipIf(process.platform !== 'win32')(
+    'the clip\'s text and the watermark are painted on the GIF',
+    async () => {
+      const clip = makeClip({
+        id: 'words',
+        startSec: 0,
+        endSec: 1,
+        textOverlays: [
+          {
+            id: 't',
+            text: 'WWWW',
+            x: 0.1,
+            y: 0.1,
+            sizePx: 200,
+            colorHex: '#ffffff',
+            startSec: 0,
+            endSec: 1
+          }
+        ]
+      })
+      const { outputPath } = await runGifExport({
+        jobId: 't124-words',
+        sourcePath: flatGraySrc,
+        outDir: workDir,
+        clip,
+        watermark: buildWatermark('@imagii', 'bottom-right'),
+        width: 480,
+        fps: 10,
+        speed: 1
+      })
+      for (const [name, region] of [
+        ['text', 'crop=200:60:48:27'],
+        ['watermark', 'crop=200:40:280:230']
+      ] as const) {
+        const { min, max } = await regionLuma(outputPath, 0.3, region)
+        expect(max - min, `nothing painted where the ${name} goes`).toBeGreaterThan(40)
+      }
+    }
+  )
 })

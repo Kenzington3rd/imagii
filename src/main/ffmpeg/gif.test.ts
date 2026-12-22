@@ -1,13 +1,13 @@
 import { describe, it, expect } from 'vitest'
-import { buildGifFilter } from './gif'
+import { buildGifFilter, type GifJobSpec } from './gif'
 import { cropToFrame } from './filters'
+import type { ClipRecipe } from '../../shared/clip'
 
 /**
- * T-96 — the GIF's filter graph. It took no crop, so a clip cropped to 9:16
- * came out as the whole frame. The crop now comes first (`cropToFrame`, the
- * platform export's own chain, with no target shape: the GIF keeps the shape
- * the user drew), ahead of the frame rate, the scale and the palette. Layer 5
- * ("a cropped clip compiled or GIF'd keeps its crop") proves real ffmpeg agrees.
+ * T-96 / T-124 — the GIF's filter graph: the export's own chain
+ * (`buildVideoFilter`) at a GIF-shaped size, then the frame rate and the
+ * palette. Layer 5 ("a GIF runs the clip the user built", "a cropped clip
+ * compiled or GIF'd keeps its crop") proves real ffmpeg agrees.
  */
 
 const src = { width: 1920, height: 1080 }
@@ -16,44 +16,73 @@ const TAIL =
 // 960x720 at (480, 180).
 const fourThree = { x: 480.25 / 1920, y: 180.25 / 1080, w: 960.25 / 1920, h: 720.25 / 1080 }
 
-describe('buildGifFilter (T-96)', () => {
-  it('an uncropped GIF\'s graph is byte for byte what it was, at 1x and at speed', () => {
-    expect(buildGifFilter({ width: 480, fps: 15, speed: 1 })).toBe(
-      `fps=15,scale=480:-1:flags=lanczos,${TAIL}`
-    )
-    expect(buildGifFilter({ width: 320, fps: 12, speed: 2, cropRect: null })).toBe(
-      `setpts=PTS/2,fps=12,scale=320:-1:flags=lanczos,${TAIL}`
-    )
+const clip = (over: Partial<ClipRecipe> = {}): ClipRecipe => ({
+  startSec: 10,
+  endSec: 14,
+  textOverlays: [],
+  cropRect: null,
+  ...over
+})
+const graph = (
+  over: Partial<ClipRecipe> = {},
+  spec: Partial<GifJobSpec> = {}
+): string =>
+  buildGifFilter(
+    { width: 480, fps: 15, speed: 1, clip: clip(over), ...spec },
+    src,
+    () => '/tmp/t.txt'
+  )
+
+describe('buildGifFilter', () => {
+  it('a plain clip is scaled, given the frame rate and paletted', () => {
+    expect(graph()).toBe(`scale=480:270:flags=lanczos,setsar=1,fps=15,${TAIL}`)
   })
 
-  it('a cropped GIF is cropped before anything else is computed', () => {
-    expect(buildGifFilter({ width: 480, fps: 15, speed: 1, cropRect: fourThree }, src)).toBe(
-      `crop=960:720:480:180,fps=15,scale=480:-1:flags=lanczos,${TAIL}`
-    )
+  it('the panel speed replaces the clip speed, and is applied once', () => {
+    const g = graph({ speedMultiplier: 3 }, { speed: 2 })
+    expect(g.startsWith('setpts=PTS/2.0000,scale=')).toBe(true)
+    expect(g.match(/setpts/g)).toHaveLength(1)
+    expect(graph({ speedMultiplier: 3 }, { speed: 1 })).not.toContain('setpts')
   })
 
-  it('keeps the shape the user drew: one crop, no cut to a target shape', () => {
-    const tall = { x: 690 / 1920, y: 60 / 1080, w: 540 / 1920, h: 960.25 / 1080 }
-    const graph = buildGifFilter({ width: 320, fps: 10, speed: 1, cropRect: tall }, src)
-    expect(graph.match(/crop=/g)).toHaveLength(1)
-    expect(graph.startsWith('crop=540:960:690:60,fps=10,')).toBe(true)
-  })
-
-  it('puts the crop after the speed change and before the frame rate', () => {
-    const graph = buildGifFilter({ width: 320, fps: 10, speed: 3, cropRect: fourThree }, src)
-    expect(graph.startsWith('setpts=PTS/3,crop=960:720:480:180,fps=10,scale=')).toBe(true)
-  })
-
-  it('uses the same crop stages as every other caller of the chain', () => {
+  it('a crop comes first, through the same stages as every other export', () => {
     const stages = cropToFrame(fourThree, src, null).join(',')
-    expect(buildGifFilter({ width: 480, fps: 15, speed: 1, cropRect: fourThree }, src)).toContain(
-      `${stages},fps=`
-    )
+    expect(graph({ cropRect: fourThree }).startsWith(`${stages},scale=480:360:`)).toBe(true)
+    expect(graph({ cropRect: fourThree }).match(/crop=/g)).toHaveLength(1)
   })
 
-  it('refuses a crop it was not given the frame for (a crop is a fraction of the frame)', () => {
-    expect(() => buildGifFilter({ width: 480, fps: 15, speed: 1, cropRect: fourThree })).toThrow(
-      /source dimensions/
+  it('keeps the crop shape, with both sides even', () => {
+    const tall = { x: 690 / 1920, y: 60 / 1080, w: 540 / 1920, h: 960.25 / 1080 }
+    const g = graph({ cropRect: tall }, { width: 320 })
+    expect(g.startsWith('crop=540:960:690:60,scale=320:568:')).toBe(true)
+    expect(graph({}, { width: 240 })).toContain('scale=240:136:')
+  })
+
+  it('carries the grade, the effects, the text and the watermark', () => {
+    const g = graph(
+      {
+        colorGrade: { brightness: 0, contrast: 1, saturation: 0, temperature: 0 },
+        autoZoom: true,
+        hypeShake: true,
+        textOverlays: [
+          { id: 't', text: 'GG', x: 0.5, y: 0.5, sizePx: 96, font: 'Arial', colorHex: '#ffffff', startSec: 11, endSec: 13 }
+        ]
+      },
+      { watermark: { text: '@me', position: 'top-left', opacity: 0.8, fontSizePct: 10 } }
     )
+    expect(g).toContain('eq=saturation=0.000')
+    expect(g).toContain('zoompan=')
+    expect(g).toContain('s=480x270')
+    expect(g).toContain('crop=iw-6:ih-6')
+    expect(g.match(/drawtext=/g)).toHaveLength(2)
+    expect(g).toContain("enable='between(t,1.000,3.000)'")
+  })
+
+  it('draws the text at the same share of the frame a 1080p export does', () => {
+    const overlay = {
+      id: 't', text: 'GG', x: 0.5, y: 0.5, sizePx: 96, font: 'Arial', colorHex: '#ffffff', startSec: 10, endSec: 14
+    }
+    // 480x270 is a quarter of 1920x1080.
+    expect(graph({ textOverlays: [overlay] })).toContain('fontsize=24:')
   })
 })
