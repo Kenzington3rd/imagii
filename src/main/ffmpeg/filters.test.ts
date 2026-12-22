@@ -463,3 +463,43 @@ describe('Auto Zoom keeps the clip\'s clock and centre (T-107)', () => {
     expect(chain).toContain("x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)'")
   })
 })
+
+describe('the overlay font reaches drawtext (T-113)', () => {
+  const chainFor = (font: string): string =>
+    buildVideoFilter(
+      {
+        id: 'c',
+        name: 'c',
+        startSec: 0,
+        endSec: 3,
+        cropRect: null,
+        selectedPresets: ['youtube'],
+        textOverlays: [
+          {
+            id: 'o',
+            text: 'hi',
+            font,
+            sizePx: 48,
+            colorHex: '#ffffff',
+            x: 0.1,
+            y: 0.1,
+            startSec: 0,
+            endSec: 3
+          }
+        ]
+      },
+      PLATFORM_PRESETS.youtube,
+      { width: 1920, height: 1080 },
+      null,
+      () => '/tmp/t.txt'
+    )
+
+  it.each([
+    ['Impact', 'impact.ttf'],
+    ['Comic Sans MS', 'comic.ttf'],
+    ['Arial Black', 'ariblk.ttf'],
+    ["nope':evil", 'arial.ttf']
+  ])('draws %s with %s', (font, file) => {
+    expect(chainFor(font)).toContain(`fontfile='C\\:/Windows/Fonts/${file}'`)
+  })
+})

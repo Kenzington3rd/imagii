@@ -2122,3 +2122,33 @@ All `image.spec.ts` "Image Studio — T-114" unless named. No HL rows.
   Enter, select, delete (dismiss then accept)", focus + Enter.
 - **Image · Undo of the first canvas step:** now leaves an empty canvas with its tools, not the start
   screen (home-chrome.spec.ts global Undo order).
+
+## Dispositions — T-113 (wrong-file bugs in Video Studio)
+
+E2E names are "T-113: ..." in `video-core.spec.ts` unless stated.
+
+- **Video 4q - "+ Add text" (default changed to `#ffffff`):** video-pipelines.spec.ts "\"+ Add text\" then Export
+  is accepted and reaches the encoder". On Linux the bundled ffmpeg has no drawtext, so the end state there is
+  the encoder's refusal of that filter; a written file is asserted on win32 only.
+- **Video 4q - Color (changed: native colour picker, was a text box):** "text overlays: add, edit every field,
+  remove" and the preview test. The picker's popup is the OS's; the value is set on the input.
+- **Video 4q - Font menu (changed: seven fonts, each a real file):** preview test (CSS family); `filters.test.ts`
+  and Layer 5 (the font file in the graph). Glyph pixels in each font: win32 only, no test.
+- **Video 4q - Size, X, Y and time fields (changed: draft, saved on blur or Enter):** "typing a number into a
+  field never rewrites it mid-typing"; `clampDraft.test.ts`. The same component serves the PiP width and margin
+  (PiP test) and the two chat-spike fields (ChatHighlightPanel tests).
+- **Video 4h - Output preview text (new):** "\"+ Add text\" shows on the output preview, and only inside its
+  time window": text, colour, family, position, hidden outside the window.
+- **Video 4c - Play clip (new button) and clip selection seeking:** "selecting a clip jumps to its In, and Play
+  clip stops at its Out".
+- **Video 4c/4e - Space, I, O, `,`, `.` (now studio-wide):** "Space, I, O and frame keys work from anywhere in
+  the studio" (also: a text field and an open dialog keep them); `transportKeys.test.ts`. The open tutorial
+  coachmark blocks them by the same flag; no test of its own.
+- **Video 4e - Trim handles (now sliders):** "the trim handles are sliders"; the drag tests, unchanged in
+  behavior.
+- **Video 4k - Export with no folder (behavior changed):** video-pipelines.spec.ts "asks for a folder when none
+  is chosen" (backing out, then picking).
+- **Video 4k - Watermark field and position (now saved as changed):** video-pipelines.spec.ts "clearing the
+  watermark field is remembered" and the T-49 relaunch test.
+- **Video 4g - Find chat spikes (merge changed):** `chatLog.test.ts`; the existing panel tests.
+

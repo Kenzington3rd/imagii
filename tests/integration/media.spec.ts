@@ -4179,6 +4179,41 @@ describe('T-107: length, text, frame size, rotation, audio codec (real ffmpeg)',
    * backslash: ffmpeg must parse the graph, open the file main wrote, and paint
    * it. The temp folder has a space and an apostrophe in its name.
    */
+  it('T-113: an overlay in a non-default font builds its font file and the graph still runs', async () => {
+    const clip: Clip = {
+      id: 'c-font',
+      name: 'font',
+      startSec: 0,
+      endSec: 2,
+      cropRect: null,
+      selectedPresets: ['youtube'],
+      textOverlays: [
+        {
+          id: 'o1',
+          text: 'GG',
+          font: 'Impact',
+          sizePx: 96,
+          colorHex: '#ffffff',
+          x: 0.1,
+          y: 0.1,
+          startSec: 0,
+          endSec: 2
+        }
+      ]
+    }
+    const { buildVideoFilter } = await import('../../src/main/ffmpeg/filters')
+    const chain = buildVideoFilter(
+      clip,
+      PLATFORM_PRESETS.youtube,
+      { width: 1920, height: 1080 },
+      null,
+      () => 't.txt'
+    )
+    expect(chain).toContain("fontfile='C\\:/Windows/Fonts/impact.ttf'")
+    const out = await exportWithDrawboxStandIn(makeJob(thirtyFpsSrc, 'youtube', clip, 'job-font'))
+    expect(await videoSeconds(out)).toBeCloseTo(2, 0)
+  }, 120_000)
+
   it('text with an apostrophe parses the graph, is read from its file, and the file is removed', async () => {
     const tmp = path.join(workDir, "O'Brien temp")
     await mkdir(tmp, { recursive: true })

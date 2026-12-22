@@ -642,3 +642,49 @@ describe('a clip with the scanner\'s peak time (T-119)', () => {
     expect(result.ok).toBe(true)
   })
 })
+
+describe('the `white` overlay colour older builds saved (T-113)', () => {
+  /** The shape "+ Add text" wrote into autosaves and .imagii.json files. */
+  const saved = (colorHex: string): string =>
+    JSON.stringify({
+      ...baseProject,
+      videoStudio: {
+        sourcePath: 'C:/safe.mp4',
+        clips: [
+          {
+            id: 'c1',
+            textOverlays: [
+              {
+                id: 'o1',
+                text: 'Your text here',
+                font: 'Arial',
+                sizePx: 48,
+                colorHex,
+                x: 0.1,
+                y: 0.85,
+                startSec: 0,
+                endSec: 2
+              }
+            ]
+          }
+        ],
+        selectedClipId: 'c1'
+      }
+    })
+
+  const colourOf = (raw: string): unknown => {
+    const result = validateProjectJsonString(raw)
+    expect(result.ok, result.ok ? '' : result.reason).toBe(true)
+    if (!result.ok) return null
+    const clips = result.project.videoStudio?.clips
+    return clips?.[0]?.textOverlays[0]?.colorHex
+  }
+
+  it('restores a saved `white` as #ffffff', () => {
+    expect(colourOf(saved('white'))).toBe('#ffffff')
+  })
+
+  it('adds the # a colour picker needs to a bare six-digit value', () => {
+    expect(colourOf(saved('FFCC00'))).toBe('#FFCC00')
+  })
+})

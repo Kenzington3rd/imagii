@@ -207,9 +207,12 @@ export function ExportPanel(): JSX.Element | null {
 
   async function startExport(): Promise<void> {
     if (!source) return
-    if (!outDir) {
-      toast.error('Choose an output folder first')
-      return
+    // T-113: no folder yet means ask for one and carry on, as GIF and Compile do.
+    let dir = outDir
+    if (!dir) {
+      dir = await window.api.video.pickOutputDir()
+      if (!dir) return
+      setOutDir(dir)
     }
     // Phase 3.4: check for safe-zone collisions across the user's selected
     // platforms before kicking off the queue. If anything is flagged, defer
@@ -224,23 +227,19 @@ export function ExportPanel(): JSX.Element | null {
       setPendingSafeZoneRows(issues)
       return
     }
-    await runExportQueue()
+    await runExportQueue(dir)
   }
 
   function cancelBatch(): void {
     if (batchId) void window.api.video.cancelBatch(batchId)
   }
 
-  async function runExportQueue(): Promise<void> {
+  async function runExportQueue(outDir: string | null): Promise<void> {
     if (!source) return
     if (!outDir || useVideoJobs.getState().export.running) return
     // T-85: the same constructor Clip Kit uses on the saved values, so the
     // panel and the kit cannot stamp two different looks.
     const watermark: WatermarkSpec | null = buildWatermark(watermarkText, watermarkPosition)
-    if (watermark) {
-      await window.api.settings.set('streamerHandle', watermark.text)
-      await window.api.settings.set('watermarkPosition', watermark.position)
-    }
     if (filenameTemplate) await window.api.settings.set('filenameTemplate', filenameTemplate)
     const sourceBase = source.fileName.replace(/\.[^.]+$/, '')
     const queue: ExportJobSpec[] = []
@@ -340,7 +339,7 @@ export function ExportPanel(): JSX.Element | null {
       onCancel={() => setPendingSafeZoneRows(null)}
       onContinue={() => {
         setPendingSafeZoneRows(null)
-        void runExportQueue()
+        void runExportQueue(outDir)
       }}
     />
     {/* INIT-I (round 16): confirm before cancelling a multi-job batch. */}
@@ -428,14 +427,23 @@ export function ExportPanel(): JSX.Element | null {
           type="text"
           placeholder="@yourhandle (leave blank for none)"
           value={watermarkText}
-          onChange={(e) => setWatermarkText(e.target.value)}
+          // T-113: saved as typed, cleared included, so Clip Kit always
+          // stamps what this field says.
+          onChange={(e) => {
+            setWatermarkText(e.target.value)
+            void window.api.settings.set('streamerHandle', e.target.value.trim())
+          }}
           className="flex-1 bg-bg-base rounded px-2 py-1 font-mono"
           maxLength={40}
         />
         <select
           className="bg-bg-base rounded px-2 py-1"
           value={watermarkPosition}
-          onChange={(e) => setWatermarkPosition(e.target.value as WatermarkSpec['position'])}
+          onChange={(e) => {
+            const position = e.target.value as WatermarkSpec['position']
+            setWatermarkPosition(position)
+            void window.api.settings.set('watermarkPosition', position)
+          }}
           aria-label="Watermark position"
         >
           {WATERMARK_POSITIONS.map((position) => (

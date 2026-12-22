@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import toast from 'react-hot-toast'
 import { useNavigate } from 'react-router-dom'
 import { countOf } from '@shared/plural'
@@ -7,7 +7,7 @@ import { Icon } from '../../components/Icon'
 import { useVideoStore } from './store/videoStore'
 import { useAudioStore } from '../audio-studio/state/audioStore'
 import { Importer } from './Importer'
-import { Player } from './Player'
+import { Player, setMarkerAt, stepFrames, togglePlayback } from './Player'
 import { Timeline } from './Timeline'
 import { ClipList } from './ClipList'
 import { ExportPanel } from './ExportPanel'
@@ -28,7 +28,83 @@ import { useTutorial } from '../../hooks/useTutorial'
 import { useUndoRedoHotkeys } from '../../hooks/useUndoRedoHotkeys'
 import { reportFailure } from '../../lib/reportFailure'
 import { confirmReplaceWork } from '../../lib/replaceWork'
+import { isModalOpen } from '../../components/Modal'
 import { videoTutorial } from '../../tutorials/videoTutorial'
+
+type TransportAction = 'toggle' | 'in' | 'out' | 'back' | 'forward'
+
+/** Input types that take no typed text, so letter keys mean nothing to them. */
+const NON_TEXT_INPUTS = new Set(['checkbox', 'radio', 'range', 'button', 'color', 'file'])
+
+/**
+ * T-113 — which transport action a keypress anywhere in the studio means, or
+ * null when it belongs to someone else: a field being typed in, a menu, a
+ * dialog, a browser shortcut, or (for Space) the button or checkbox that Space
+ * already presses (T-63).
+ */
+export function transportIntent(e: {
+  key: string
+  ctrlKey: boolean
+  metaKey: boolean
+  altKey: boolean
+  repeat: boolean
+  tagName: string
+  inputType: string | null
+  isContentEditable: boolean
+  blocked: boolean
+}): TransportAction | null {
+  if (e.blocked || e.ctrlKey || e.metaKey || e.altKey || e.isContentEditable) return null
+  const tag = e.tagName.toUpperCase()
+  if (tag === 'TEXTAREA' || tag === 'SELECT') return null
+  if (tag === 'INPUT' && !NON_TEXT_INPUTS.has(e.inputType ?? 'text')) return null
+  switch (e.key) {
+    case ' ':
+      if (e.repeat || tag === 'BUTTON' || tag === 'INPUT' || tag === 'A') return null
+      return 'toggle'
+    case 'i':
+    case 'I':
+      return 'in'
+    case 'o':
+    case 'O':
+      return 'out'
+    case ',':
+      return 'back'
+    case '.':
+      return 'forward'
+    default:
+      return null
+  }
+}
+
+/** Space, I, O, `,` and `.` for the loaded video, wherever focus is. */
+function useTransportKeys(video: HTMLVideoElement | null, tourOpen: boolean): void {
+  useEffect(() => {
+    if (!video) return
+    const v = video
+    function onKey(e: KeyboardEvent): void {
+      const target = e.target instanceof HTMLElement ? e.target : null
+      const action = transportIntent({
+        key: e.key,
+        ctrlKey: e.ctrlKey,
+        metaKey: e.metaKey,
+        altKey: e.altKey,
+        repeat: e.repeat,
+        tagName: target?.tagName ?? '',
+        inputType: target instanceof HTMLInputElement ? target.type : null,
+        isContentEditable: target?.isContentEditable ?? false,
+        blocked: tourOpen || isModalOpen()
+      })
+      if (!action) return
+      e.preventDefault()
+      if (action === 'toggle') togglePlayback(v)
+      else if (action === 'back') stepFrames(v, -1)
+      else if (action === 'forward') stepFrames(v, 1)
+      else setMarkerAt(v, action)
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [video, tourOpen])
+}
 
 export function VideoStudio(): JSX.Element {
   const source = useVideoStore((s) => s.source)
@@ -56,6 +132,7 @@ export function VideoStudio(): JSX.Element {
   // exposed no way to reach it — trims, clip removal, and color grades were
   // un-undoable in place. Same binding as Audio Studio and Stream Graphics.
   useUndoRedoHotkeys(undo, redo)
+  useTransportKeys(videoEl, tutorial.active)
 
   function handleClose(): void {
     // UX round 18: clearSource() silently wiped every clip and its edits.

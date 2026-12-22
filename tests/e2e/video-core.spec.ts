@@ -856,7 +856,7 @@ test.describe('Video Studio core editing surface', () => {
        * single mouse round trip (T-55).
        */
       async function dragHandle(label: string, toRatio: number): Promise<void> {
-        const handle = window.getByRole('button', { name: label })
+        const handle = window.getByRole('slider', { name: label })
         const box = (await handle.boundingBox())!
         const readout = label === 'Trim start' ? 0 : 2
         await dragTo(
@@ -937,7 +937,7 @@ test.describe('Video Studio core editing surface', () => {
       const trackBox = (await track.boundingBox())!
 
       async function dragStartTo(toRatio: number): Promise<void> {
-        const handle = window.getByRole('button', { name: 'Trim start' })
+        const handle = window.getByRole('slider', { name: 'Trim start' })
         const box = (await handle.boundingBox())!
         await dragTo(
           window,
@@ -1067,7 +1067,7 @@ test.describe('Video Studio core editing surface', () => {
       // ── a mousedown that STARTS on a trim handle drags the handle only ──
       // The handles are the more specific gesture and they sit on top of the
       // scrub surface; the playhead must not jump to where the drag ended.
-      const handle = window.getByRole('button', { name: 'Trim end' })
+      const handle = window.getByRole('slider', { name: 'Trim end' })
       const handleBox = (await handle.boundingBox())!
       const dropAt = await trackPointAt(window, 0.6)
       await dragTo(
@@ -1770,21 +1770,26 @@ test.describe('Video Studio core editing surface', () => {
       const numbers = row.locator('input[type="number"]')
       await expect(numbers).toHaveCount(5)
       await numbers.nth(0).fill('72')
+      await numbers.nth(0).press('Enter')
       await expect(numbers.nth(0)).toHaveValue('72')
 
-      await row.getByPlaceholder('white or #ffcc00').fill('#ffcc00')
-      await expect(row.getByPlaceholder('white or #ffcc00')).toHaveValue('#ffcc00')
+      await row.getByLabel('Text color').fill('#ffcc00')
+      await expect(row.getByLabel('Text color')).toHaveValue('#ffcc00')
 
       await numbers.nth(1).fill('0.42')
+      await numbers.nth(1).press('Enter')
       await expect(numbers.nth(1)).toHaveValue('0.42')
       await numbers.nth(2).fill('0.66')
+      await numbers.nth(2).press('Enter')
       await expect(numbers.nth(2)).toHaveValue('0.66')
 
       // The two time fields round-trip through the store, which re-formats
       // them to two decimals — proof the value went through the clip.
       await row.getByRole('spinbutton', { name: 'Overlay start second' }).fill('0.4')
+      await row.getByRole('spinbutton', { name: 'Overlay start second' }).press('Enter')
       await expect(row.getByRole('spinbutton', { name: 'Overlay start second' })).toHaveValue('0.40')
       await row.getByRole('spinbutton', { name: 'Overlay end second' }).fill('1.6')
+      await row.getByRole('spinbutton', { name: 'Overlay end second' }).press('Enter')
       await expect(row.getByRole('spinbutton', { name: 'Overlay end second' })).toHaveValue('1.60')
 
       // A second overlay proves the list is per-clip, not a singleton.
@@ -1800,6 +1805,179 @@ test.describe('Video Studio core editing surface', () => {
       await card.locator('li').first().getByRole('button', { name: 'Remove overlay' }).click()
       await expect(card.locator('h3')).toHaveText('Text overlays (0)')
       await expect(card.locator('li')).toHaveCount(0)
+    } finally {
+      await app.close()
+    }
+  })
+
+  // ─────────────────────────── T-113 (wrong files) ──────────────────────────
+
+  test('T-113: "+ Add text" shows on the output preview, and only inside its time window', async () => {
+    test.setTimeout(90_000)
+    const { app, window } = await launchWithVideo('t113preview')
+    try {
+      const card = overlayCard(window)
+      await card.getByRole('button', { name: '+ Add text' }).click()
+      const drawn = window.locator('[data-preview-overlay]')
+      await expect(drawn).toHaveText('Your text here')
+      await expect(drawn).toBeVisible()
+      await expect(drawn).toHaveCSS('color', 'rgb(255, 255, 255)')
+      // The colour, font and position the export will use.
+      await card.getByLabel('Text color').fill('#ffcc00')
+      await expect(drawn).toHaveCSS('color', 'rgb(255, 204, 0)')
+      await card.locator('li select').selectOption('Impact')
+      await expect(drawn).toHaveCSS('font-family', /Impact/)
+      await expect(drawn).toHaveAttribute('style', /left: 10%; top: 85%/)
+      // Every control sits inside its card, at the narrowest side column too.
+      const row = await boxOf(card.locator('li'), 'overlay row')
+      for (const control of await card.locator('li input, li select, li button').all()) {
+        const box = await boxOf(control, 'overlay control')
+        expect(box.x + box.w).toBeLessThanOrEqual(row.x + row.w)
+      }
+      await card.scrollIntoViewIfNeeded()
+      await window.screenshot({ path: path.join(SCREENSHOTS, 'video-core-t113-editor.png') })
+      await drawn.scrollIntoViewIfNeeded()
+      await window.screenshot({ path: path.join(SCREENSHOTS, 'video-core-t113-preview.png') })
+      await card.getByRole('spinbutton', { name: 'Overlay start second' }).fill('1.5')
+      await card.getByRole('spinbutton', { name: 'Overlay start second' }).press('Enter')
+      await expect(drawn).toHaveCount(0)
+      await seekTo(window, 1.8)
+      await expect(drawn).toBeVisible()
+    } finally {
+      await app.close()
+    }
+  })
+
+  test('T-113: typing a number into a field never rewrites it mid-typing', async () => {
+    test.setTimeout(90_000)
+    const { app, window } = await launchWithVideo('t113numbers')
+    try {
+      const card = overlayCard(window)
+      await card.getByRole('button', { name: '+ Add text' }).click()
+      const size = card.getByRole('spinbutton', { name: 'Text size' })
+      const field = card.locator('li input[type="number"]').first()
+      await field.press('Control+a')
+      await field.pressSequentially('64')
+      await expect(field).toHaveValue('64')
+      await field.press('Tab')
+      await expect(size).toHaveValue('64')
+      // Below the floor: clamped when the field is left, not while typing.
+      await size.press('Control+a')
+      await size.pressSequentially('3')
+      await expect(size).toHaveValue('3')
+      await size.press('Tab')
+      await expect(size).toHaveValue('8')
+      const start = card.getByRole('spinbutton', { name: 'Overlay start second' })
+      await start.press('Control+a')
+      await start.pressSequentially('0.5')
+      await expect(start).toHaveValue('0.5')
+      await start.press('Enter')
+      await expect(start).toHaveValue('0.50')
+    } finally {
+      await app.close()
+    }
+  })
+
+  test('T-113: selecting a clip jumps to its In, and Play clip stops at its Out', async () => {
+    test.setTimeout(90_000)
+    const { app, window } = await launchWithVideo('t113clip')
+    try {
+      const player = window.locator('[data-tutorial="video-player"] [tabindex="0"]')
+      await seekTo(window, 0.4)
+      await player.focus()
+      await window.keyboard.press('i')
+      await seekTo(window, 1.0)
+      await player.focus()
+      await window.keyboard.press('o')
+      await clipListCard(window).getByRole('button', { name: '+ Add clip' }).click()
+      await seekTo(window, 1.6)
+      await window.getByRole('button', { name: 'Select clip Clip 1' }).click()
+      await expect.poll(async () => (await videoState(window)).t).toBeCloseTo(0.4, 1)
+
+      // Started with the mouse, Space still pauses it rather than restarting.
+      await window.getByRole('button', { name: 'Play clip' }).click()
+      await expect.poll(async () => (await videoState(window)).paused).toBe(false)
+      await window.keyboard.press('Space')
+      await expect.poll(async () => (await videoState(window)).paused).toBe(true)
+
+      await window.getByRole('button', { name: 'Play clip' }).click()
+      await expect.poll(async () => (await videoState(window)).paused).toBe(false)
+      await expect.poll(async () => (await videoState(window)).paused, { timeout: 10_000 }).toBe(true)
+      expect(Math.abs((await videoState(window)).t - 1.0)).toBeLessThan(0.1)
+    } finally {
+      await app.close()
+    }
+  })
+
+  test('T-113: Space, I, O and frame keys work from anywhere in the studio, not only the player', async () => {
+    test.setTimeout(90_000)
+    const { app, window } = await launchWithVideo('t113keys')
+    try {
+      const blur = (): Promise<void> =>
+        window.evaluate(() => (document.activeElement as HTMLElement | null)?.blur())
+      await seekTo(window, 0.4)
+      await blur()
+      await window.keyboard.press('i')
+      // The readouts truncate to a tenth, so allow that much.
+      const marker = async (i: 0 | 2, at: number): Promise<number> =>
+        Math.abs((await timelineReadouts(window))[i] - at)
+      await expect.poll(() => marker(0, 0.4)).toBeLessThan(0.15)
+      await seekTo(window, 1.2)
+      await blur()
+      await window.keyboard.press('o')
+      await expect.poll(() => marker(2, 1.2)).toBeLessThan(0.15)
+      const parked = await seekTo(window, 0.8)
+      await window.keyboard.press('.')
+      await expectLanded(window, parked + 1 / FIXTURE_FPS, '. from the page body')
+      await window.keyboard.press('Space')
+      await expect.poll(async () => (await videoState(window)).paused).toBe(false)
+      await window.keyboard.press('Space')
+      await expect.poll(async () => (await videoState(window)).paused).toBe(true)
+      // Typing is typing: the same keys in a text field stay in the field.
+      await overlayCard(window).getByRole('button', { name: '+ Add text' }).click()
+      const caption = overlayCard(window).getByPlaceholder('Caption')
+      const before = await timelineReadouts(window)
+      await caption.fill('')
+      await caption.pressSequentially('i o . ,')
+      await expect(caption).toHaveValue('i o . ,')
+      expect(await timelineReadouts(window)).toEqual(before)
+      expect((await videoState(window)).paused).toBe(true)
+      // And an open dialog owns the keyboard.
+      await window.locator('h1').click()
+      await window.keyboard.press('?')
+      await expect(window.getByRole('dialog')).toBeVisible()
+      await window.keyboard.press('i')
+      expect(await timelineReadouts(window)).toEqual(before)
+    } finally {
+      await app.close()
+    }
+  })
+
+  test('T-113: the trim handles are sliders — arrows step a frame, Shift a second, Home/End to the limit', async () => {
+    test.setTimeout(90_000)
+    const { app, window } = await launchWithVideo('t113trim')
+    try {
+      const start = window.getByRole('slider', { name: 'Trim start' })
+      const end = window.getByRole('slider', { name: 'Trim end' })
+      const now = async (l: Locator): Promise<number> =>
+        Number(await l.getAttribute('aria-valuenow'))
+      await start.focus()
+      await window.keyboard.press('ArrowRight')
+      await expect.poll(() => now(start)).toBeCloseTo(1 / FIXTURE_FPS, 2)
+      await window.keyboard.press('Shift+ArrowRight')
+      await expect.poll(() => now(start)).toBeCloseTo(1 / FIXTURE_FPS + 1, 2)
+      await window.keyboard.press('Home')
+      await expect.poll(() => now(start)).toBe(0)
+      await window.keyboard.press('End')
+      await expect.poll(() => now(start)).toBeCloseTo(FIXTURE_SECONDS - 0.1, 2)
+      await window.keyboard.press('Home')
+      await end.focus()
+      await window.keyboard.press('ArrowLeft')
+      await expect.poll(() => now(end)).toBeCloseTo(FIXTURE_SECONDS - 1 / FIXTURE_FPS, 2)
+      await window.keyboard.press('Home')
+      await expect.poll(() => now(end)).toBeCloseTo(0.1, 2)
+      await window.keyboard.press('End')
+      await expect.poll(() => now(end)).toBeCloseTo(FIXTURE_SECONDS, 1)
     } finally {
       await app.close()
     }

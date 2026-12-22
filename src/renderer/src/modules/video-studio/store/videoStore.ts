@@ -2,6 +2,7 @@ import { create } from 'zustand'
 import { nanoid } from 'nanoid'
 import type { PointerEvent as ReactPointerEvent } from 'react'
 import type { VideoProbe } from '@shared/api'
+import type { ChatSpike } from '@shared/chatLog'
 import { DEFAULT_COLOR_GRADE } from '@shared/clip'
 import type { Clip, ColorGrade, CropRect, PlatformId, TextOverlay } from '@shared/clip'
 import type { CaptionSegment, CaptionsProgress, ModelInstallProgress } from '@shared/captions'
@@ -409,7 +410,15 @@ export const useVideoStore = create<VideoStudioState>((set, get) => {
     },
     // Selection is not undoable on its own, but it breaks a coalescing
     // run: after switching clips, the next gesture starts a fresh step.
-    selectClip: (id) => set({ selectedClipId: id, historyKey: null }),
+    // T-113: switching to a clip also jumps the player to its In, so the clip
+    // you picked is the one you are looking at. Re-clicking the selected clip
+    // (to rename it, say) leaves the playhead where you put it.
+    selectClip: (id) => {
+      const { clips, selectedClipId } = get()
+      set({ selectedClipId: id, historyKey: null })
+      const clip = clips.find((c) => c.id === id)
+      if (clip && id !== selectedClipId) get().requestSeek(clip.startSec)
+    },
     renameClip: (id, name) =>
       // Fired per keystroke by the inline name input — coalesce.
       set({
@@ -682,11 +691,7 @@ export interface ExportRow {
   canceled?: boolean
 }
 
-export interface ChatPeak {
-  bucketStart: number
-  count: number
-  topMessages: string[]
-}
+export type ChatPeak = ChatSpike
 
 export interface VideoJobs {
   export: { running: boolean; batchId: string | null; outDir: string | null; rows: ExportRow[] }

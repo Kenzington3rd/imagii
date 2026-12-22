@@ -127,6 +127,18 @@ export function isValidTextOverlay(v: unknown): boolean {
 }
 
 /**
+ * T-113: "+ Add text" used to store the colour as `white`, which the validator
+ * then refused, so the whole autosave or project read as damaged. Rewrite that
+ * one literal, and give a bare six-digit value the `#` a colour picker needs.
+ * Runs before validation; everything else is left for the validator to judge.
+ */
+function migrateOverlayColor(overlay: unknown): void {
+  if (!isPlainObject(overlay) || typeof overlay.colorHex !== 'string') return
+  if (overlay.colorHex === 'white') overlay.colorHex = '#ffffff'
+  else if (/^[0-9A-Fa-f]{6}$/.test(overlay.colorHex)) overlay.colorHex = `#${overlay.colorHex}`
+}
+
+/**
  * Validate the `textOverlays` field of a clip. Absent is fine
  * (back-compat); if present it must be an array of well-formed overlays.
  * Returns a reason string on failure, or null on success.
@@ -139,6 +151,7 @@ function validateClipTextOverlays(clip: unknown, idx: number): string | null {
     return `videoStudio.clips[${idx}].textOverlays not an array`
   }
   for (let i = 0; i < overlays.length; i++) {
+    migrateOverlayColor(overlays[i])
     if (!isValidTextOverlay(overlays[i])) {
       return `videoStudio.clips[${idx}].textOverlays[${i}] malformed`
     }

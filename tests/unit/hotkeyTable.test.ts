@@ -22,6 +22,9 @@ const APP_TSX = readFileSync(path.join(RENDERER_ROOT, 'App.tsx'), 'utf8')
 const KEYBOARD_EVIDENCE: Record<string, RegExp> = {
   'Space': /case ' ':/,
   '← / →': /case 'ArrowLeft':/,
+  // T-113: the trim handles are sliders.
+  '← / → on a trim handle': /onTrimKey/,
+  'Shift+← / →': /e\.shiftKey \? 1/,
   // T-52: the Timeline track's own scrubber keys.
   'Home / End': /case 'Home':/,
   ', / .': /case ',':/,

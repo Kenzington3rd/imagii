@@ -18,9 +18,11 @@ export interface Shortcut {
  */
 export const SHORTCUTS_BY_ROUTE: Record<string, Shortcut[]> = {
   '/video': [
-    { keys: 'Space', description: 'Play / pause (player focused)' },
+    { keys: 'Space', description: 'Play / pause' },
     { keys: '← / →', description: 'Nudge 0.1 s (player or timeline focused)' },
-    { keys: 'Home / End', description: 'Jump to start / end (timeline focused)' },
+    { keys: '← / → on a trim handle', description: 'Move it one frame' },
+    { keys: 'Shift+← / →', description: 'Move a focused trim handle 1 s' },
+    { keys: 'Home / End', description: 'Jump to start / end (timeline or trim handle focused)' },
     { keys: 'Click timeline', description: 'Scrub the playhead to that point' },
     { keys: ', / .', description: 'Frame step back / forward' },
     { keys: 'I / O', description: 'Set in / out point at playhead' },

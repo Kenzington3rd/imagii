@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { parseChatLog, parseTimestampToSec } from './chatLog'
+import { parseChatLog, parseTimestampToSec , findChatSpikes } from './chatLog'
 
 describe('parseTimestampToSec', () => {
   it('parses [hh:mm:ss] form', () => {
@@ -52,5 +52,38 @@ describe('parseChatLog', () => {
     const messages = parseChatLog(log)
     expect(messages).toHaveLength(1)
     expect(messages[0]?.text).toBe('real')
+  })
+})
+
+/** Ten-second buckets: one quiet message each, then a burst in the buckets named. */
+function burstsAt(...starts: number[]): { tSec: number; text: string }[] {
+  const msgs = Array.from({ length: 30 }, (_, i) => ({ tSec: i * 10 + 1, text: 'quiet' }))
+  for (const start of starts) {
+    for (let i = 0; i < 12; i++) msgs.push({ tSec: start + 2, text: 'POG' })
+  }
+  return msgs
+}
+
+describe('findChatSpikes merging (T-113)', () => {
+  it('merges neighbouring spikes at the default padding and runs to the later one', () => {
+    const found = findChatSpikes(burstsAt(100, 110), 10, 15)
+    expect(found.map((s) => [s.bucketStart, s.endSec])).toEqual([[85, 135]])
+    expect(found[0]?.count).toBe(26)
+  })
+
+  it('merges a gap no wider than the padding, and keeps a wider one apart', () => {
+    expect(findChatSpikes(burstsAt(100, 120), 10, 15)).toHaveLength(1)
+    expect(findChatSpikes(burstsAt(100, 130), 10, 15)).toHaveLength(2)
+  })
+
+  it('keeps a 2 s minimum gap when the padding is zero', () => {
+    const found = findChatSpikes(burstsAt(100, 110), 10, 0)
+    expect(found.map((s) => [s.bucketStart, s.endSec])).toEqual([[100, 120]])
+  })
+
+  it('a lone spike spans its window plus the padding on both sides', () => {
+    expect(findChatSpikes(burstsAt(100), 10, 15).map((s) => [s.bucketStart, s.endSec])).toEqual([
+      [85, 125]
+    ])
   })
 })

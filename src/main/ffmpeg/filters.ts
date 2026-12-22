@@ -1,3 +1,4 @@
+import { fontFileFor } from '../../shared/fonts'
 import type { Clip, CropRect, TextOverlay, WatermarkSpec, ColorGrade } from '../../shared/clip'
 import type { PlatformPreset } from './presets'
 import { escapeSubtitlesPath } from '../../shared/captions'
@@ -237,7 +238,7 @@ function drawTextFilter(
   speed: number,
   textFile: TextFileFor
 ): string {
-  const fontPath = 'C\\:/Windows/Fonts/arial.ttf'
+  const fontPath = fontFileFor(overlay.font)
   const x = Math.round(overlay.x * preset.width)
   const y = Math.round(overlay.y * preset.height)
   const text = textSource(overlay.text, textFile)

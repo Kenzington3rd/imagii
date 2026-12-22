@@ -1,9 +1,21 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type { PlatformId } from '@shared/clip'
+import { overlayFontFor } from '@shared/fonts'
 import { outputSourceRect } from '@shared/safeZone'
 import { useVideoStore } from './store/videoStore'
 import { ALL_PLATFORM_IDS, PLATFORM_INFO } from './presets'
 import { PanelHeader } from '../../components/PanelHeader'
+
+/** Longest side of the preview canvas, in CSS pixels. */
+const PREVIEW_MAX_DIM = 240
+
+/** A seek lands within a frame of where it was asked to; the text's time
+ *  window is judged with that much slack. */
+const WINDOW_SLACK_SEC = 0.05
+
+function previewScaleFor(width: number, height: number): number {
+  return Math.min(PREVIEW_MAX_DIM / width, PREVIEW_MAX_DIM / height)
+}
 
 interface OutputPreviewProps {
   videoElement: HTMLVideoElement | null
@@ -13,6 +25,7 @@ export function OutputPreview({ videoElement }: OutputPreviewProps): JSX.Element
   const source = useVideoStore((s) => s.source)
   const clips = useVideoStore((s) => s.clips)
   const selectedClipId = useVideoStore((s) => s.selectedClipId)
+  const currentTime = useVideoStore((s) => s.currentTime)
   const [previewPlatform, setPreviewPlatform] = useState<PlatformId>('reels')
   const canvasRef = useRef<HTMLCanvasElement>(null)
 
@@ -36,8 +49,7 @@ export function OutputPreview({ videoElement }: OutputPreviewProps): JSX.Element
     )
     const targetW = platform.width
     const targetH = platform.height
-    const previewMaxDim = 240
-    const previewScale = Math.min(previewMaxDim / targetW, previewMaxDim / targetH)
+    const previewScale = previewScaleFor(targetW, targetH)
     canvas.width = Math.round(targetW * previewScale)
     canvas.height = Math.round(targetH * previewScale)
     ctx.fillStyle = '#000'
@@ -83,6 +95,16 @@ export function OutputPreview({ videoElement }: OutputPreviewProps): JSX.Element
 
   if (!source) return null
 
+  // T-113: the export draws each overlay with its top-left corner at x/y of the
+  // output frame, `sizePx` output pixels tall, only inside its time window.
+  // The preview does the same, scaled down.
+  const { width, height } = PLATFORM_INFO[previewPlatform]
+  const textScale = previewScaleFor(width, height)
+  const shownText = (clips.find((c) => c.id === selectedClipId)?.textOverlays ?? []).filter(
+    (o) =>
+      currentTime >= o.startSec - WINDOW_SLACK_SEC && currentTime <= o.endSec + WINDOW_SLACK_SEC
+  )
+
   return (
     <div className="card p-3 flex flex-col gap-2 text-sm">
       <PanelHeader
@@ -106,11 +128,29 @@ export function OutputPreview({ videoElement }: OutputPreviewProps): JSX.Element
         Output preview
       </PanelHeader>
       <div className="flex justify-center bg-bg-base rounded p-2">
-        <canvas ref={canvasRef} className="rounded shadow-md" />
+        <div className="relative overflow-hidden rounded shadow-md">
+          <canvas ref={canvasRef} className="block" />
+          {shownText.map((o) => (
+            <span
+              key={o.id}
+              data-preview-overlay
+              className="absolute whitespace-pre leading-none pointer-events-none"
+              style={{
+                left: `${o.x * 100}%`,
+                top: `${o.y * 100}%`,
+                fontSize: o.sizePx * textScale,
+                fontFamily: `"${overlayFontFor(o.font).id}", sans-serif`,
+                color: o.colorHex
+              }}
+            >
+              {o.text}
+            </span>
+          ))}
+        </div>
       </div>
       <p className="text-xs text-ink-dim">
         Live snapshot at the playhead position: your crop first, then this platform's shape cut
-        from it. Move the playhead to see different moments.
+        from it, with your text on top. Move the playhead to see different moments.
       </p>
     </div>
   )

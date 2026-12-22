@@ -14,6 +14,35 @@ Entries are grouped by date. Most recent first.
 
 ---
 
+## 2026-12-22 — T-113: "+ Add text" made an export that could not run
+
+### Bug (T-113) — default text was refused, controls did nothing, and keys and clips ignored the user
+
+- **Bug.** "+ Add text" then Export, Clip Kit or Save project failed with `textOverlays[0] malformed`, and the
+  autosave holding it was reported as damaged. The font menu changed nothing. Overlays were placed blind. A
+  cleared watermark stayed saved, so Clip Kit kept stamping the old handle. Export with no folder only
+  complained. A selected clip could not be previewed. Space, I and O worked only with focus inside the player,
+  and the trim handles were tab stops with no keys. Neighbouring chat spikes came out as overlapping
+  duplicates. Typing "64" into the text size gave 84.
+- **Root cause.** The writer and the validator of one field never met (`'white'` against a six-digit hex
+  rule). The filter hardcoded one font. The watermark was saved only inside `if (watermark)`, which a blank
+  field never reaches. The spike merge compared a raw window start with a padded one, so at the default
+  padding the test could not pass. Number fields clamped inside `onChange`.
+- **Fix.** Default `#ffffff`, with a load-time rewrite of a saved `white`; the colour is a native picker, so
+  an unusable value cannot be typed. `shared/fonts.ts` is the one font table for drawtext and the preview,
+  and the preview draws each overlay at its place, size, colour and time. The watermark saves as typed. Export
+  asks for a folder and carries on. Selecting a clip seeks to its In; "Play clip" stops at its Out. Transport
+  keys are bound at studio level (`transportIntent`), trim handles are sliders, `findChatSpikes` merges by the
+  gap between windows, and number fields hold a draft until blur or Enter.
+- **Test.** `projectValidation.test.ts` "the `white` overlay colour", `filters.test.ts` "the overlay font
+  reaches drawtext", `chatLog.test.ts` "findChatSpikes merging", `fonts`/`clampDraft`/`transportKeys` tests;
+  `video-core.spec.ts` and `video-pipelines.spec.ts` "T-113: ..."; Layer 5 "T-113: an overlay in a
+  non-default font".
+- **Lesson.** A default value is input too: feed what the UI creates through the validator that will judge it.
+  And a control the preview cannot show is a control the user sets blind.
+
+---
+
 ## 2026-12-22 — T-108: the Record studio could lose the take
 
 ### Bug (T-108) — a failed save deleted the recording, and so did the X, Quit and a second Esc

@@ -1831,6 +1831,48 @@ test.describe('ExportPanel', () => {
     }
   })
 
+  test('T-113: clearing the watermark field is remembered, so Clip Kit stops stamping it', async () => {
+    test.setTimeout(120_000)
+    const { app, window, userDataDir } = await launchWithVideo('wmclear', clipSrc, {
+      streamerHandle: '@old_handle'
+    })
+    try {
+      const handle = exportCard(window).getByPlaceholder('@yourhandle (leave blank for none)')
+      await expect(handle).toHaveValue('@old_handle')
+      await handle.fill('')
+      await expect.poll(() => readConfig(userDataDir).streamerHandle).toBe('')
+    } finally {
+      await app.close()
+    }
+  })
+
+  test('T-113: "+ Add text" then Export is accepted and reaches the encoder', async () => {
+    test.setTimeout(300_000)
+    const { app, window, outDir } = await launchWithVideo('addtext')
+    try {
+      await stubDialogs(app, { open: [outDir] })
+      const consoleLines: string[] = []
+      window.on('console', (message) => consoleLines.push(message.text()))
+      await window.getByRole('button', { name: '+ Add text' }).click()
+      const card = exportCard(window)
+      await card.getByRole('button', { name: 'Choose folder…' }).click()
+      await card.getByRole('button', { name: 'Export 1' }).click()
+      if (process.platform === 'win32') {
+        await expectToast(window, 'Exported 1 file')
+        expect(mp4sIn(outDir)).toHaveLength(1)
+      } else {
+        // Same platform pin as T-49: the bundled Linux ffmpeg has no
+        // drawtext. Reaching it is the proof the job passed validation.
+        await expect
+          .poll(() => consoleLines.join('\n'), { timeout: 60_000 })
+          .toContain("No such filter: 'drawtext'")
+        expect(consoleLines.join('\n')).not.toContain('malformed')
+      }
+    } finally {
+      await app.close()
+    }
+  })
+
   test('the safe-zone pre-flight warns before a mixed-aspect batch, and both answers are honoured', async () => {
     test.setTimeout(600_000)
     const studio = await launchWithVideo('safezone')
@@ -2265,18 +2307,24 @@ test.describe('ExportPanel', () => {
     }
   })
 
-  test('refuses to start without an output folder, and cannot start with nothing selected', async () => {
-    test.setTimeout(120_000)
+  test('asks for a folder when none is chosen, and cannot start with nothing selected', async () => {
+    test.setTimeout(300_000)
     const studio = await launchWithVideo('exportneg')
     const { app, window, outDir } = studio
     try {
       const card = exportCard(window)
-      // ── negative 1: no output folder ──
+      // ── T-113: no output folder — the chooser opens; backing out is quiet ──
+      await stubDialogs(app, { open: [null, outDir] })
       await card.getByRole('button', { name: 'Export 1' }).click()
-      await expectToast(window, 'Choose an output folder first')
-      await expect(window.getByText('Choose an output folder first').first()).toBeVisible()
       await expect(card.getByText('Queue', { exact: true })).toHaveCount(0)
       expect(mp4sIn(outDir)).toEqual([])
+      expect(await readToastLog(window)).not.toEqual(
+        expect.arrayContaining([expect.stringContaining('folder')])
+      )
+      // …and picking one carries straight on into the export.
+      await card.getByRole('button', { name: 'Export 1' }).click()
+      await expectToast(window, 'Exported 1 file')
+      expect(mp4sIn(outDir)).toHaveLength(1)
 
       // ── negative 2: nothing selected disables the button outright ──
       await presetBox(window, 'YouTube').uncheck()

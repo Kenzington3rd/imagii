@@ -6,6 +6,7 @@ import { OutputDirLabel } from '../../components/OutputDirLabel'
 import { PanelHeader } from '../../components/PanelHeader'
 import { reportFailure } from '../../lib/reportFailure'
 import { toastSaved } from '../../lib/savedToast'
+import { DraftNumberInput } from './TextOverlayEditor'
 
 type Position = 'top-left' | 'top-right' | 'bottom-left' | 'bottom-right'
 
@@ -99,25 +100,23 @@ export function PipPanel(): JSX.Element {
       <div className="grid grid-cols-3 gap-2 text-xs">
         <label className="flex flex-col gap-1">
           <span className="text-ink-muted">Overlay width (px)</span>
-          <input
-            type="number"
+          <DraftNumberInput
             min={120}
             max={960}
             step={20}
             value={overlayWidth}
-            onChange={(e) => setOverlayWidth(Number(e.target.value) || 360)}
+            onCommit={(n) => setOverlayWidth(Math.round(n))}
             className="bg-bg-base rounded px-2 py-1"
           />
         </label>
         <label className="flex flex-col gap-1">
           <span className="text-ink-muted">Margin (px)</span>
-          <input
-            type="number"
+          <DraftNumberInput
             min={0}
             max={200}
             step={4}
             value={margin}
-            onChange={(e) => setMargin(Number(e.target.value) || 0)}
+            onCommit={(n) => setMargin(Math.round(n))}
             className="bg-bg-base rounded px-2 py-1"
           />
         </label>

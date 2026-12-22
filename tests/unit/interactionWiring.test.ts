@@ -421,11 +421,16 @@ describe('T-49 — the export panel carries no copy a user can never reach', () 
   })
 
   it('remembers the watermark corner with the handle, not instead of it', () => {
-    // Both keys are written in the same block, so a future edit cannot drop
-    // one and leave the export remembering half of one preference.
-    const persist = panel.slice(panel.indexOf('if (watermark) {'), panel.indexOf('const sourceBase'))
-    expect(persist).toMatch(/settings\.set\('streamerHandle', watermark\.text\)/)
-    expect(persist).toMatch(/settings\.set\('watermarkPosition', watermark\.position\)/)
+    // Each control writes its own half as it changes, so an export can never
+    // leave one remembered and the other forgotten.
+    expect(panel).toMatch(/settings\.set\('streamerHandle', e\.target\.value\.trim\(\)\)/)
+    expect(panel).toMatch(/settings\.set\('watermarkPosition', position\)/)
+  })
+
+  it('T-113: a cleared handle is saved as blank, not skipped', () => {
+    // The old write sat behind `if (watermark)`, which a blank field never
+    // reached, so Clip Kit went on stamping the old handle.
+    expect(panel).not.toMatch(/settings\.set\('streamerHandle', watermark/)
   })
 })
 
