@@ -4,7 +4,7 @@ import { nanoid } from 'nanoid'
 import path from 'path-browserify'
 import type { Clip } from '@shared/clip'
 import { sanitizeFilename } from '@shared/filename'
-import { captionsSkippedMessage } from '@shared/captions'
+import { kitCaptionsOutcomeMessage } from '@shared/captions'
 import { buildWatermark } from '@shared/watermark'
 import { outputDurationSec, type PlatformInfo } from './presets'
 import {
@@ -29,11 +29,6 @@ interface ClipKitButtonProps {
 
 /** Why the captions file was left out of a kit, in plain words (T-100). */
 export function srtNotBundledMessage(reason: string): string {
-  // Nothing went wrong and there is nothing to retry, so it is not phrased
-  // as a failure (T-122).
-  if (reason === 'no cue in range') {
-    return 'No captions fall inside this clip, so no captions file was added to your Clip Kit.'
-  }
   const failed = "The captions file wasn't added to your Clip Kit."
   if (reason === 'source SRT not found') {
     return `${failed} It has been moved or deleted. Transcribe again, then make the kit again.`
@@ -47,7 +42,8 @@ export function srtNotBundledMessage(reason: string): string {
 /**
  * Phase 4D: one-click "Clip Kit" export. Bundles every platform export
  * + 3 thumbnail JPGs into a single named subfolder, ready to drag into a
- * posting tool, plus the clip's own .srt when the video has a transcript.
+ * posting tool. With a transcript, the captions are either burned into the
+ * videos or bundled as the clip's own .srt, never both (T-123).
  *
  * Orchestration is renderer-side (multiple IPC calls), not a single
  * monolithic main-process call — this lets the UI report progress per
@@ -91,7 +87,11 @@ export function ClipKitButton({ clip }: ClipKitButtonProps): JSX.Element | null 
   const vertical = isVerticalClip(kitSource, clip)
 
   const captions = burnCaptions && srtPath ? { srtPath, style: captionStyle } : undefined
-  const withCaptions = captions ? ', with captions' : ''
+  const withCaptions = captions
+    ? ', with captions burned in'
+    : srtPath
+      ? ', with a captions file'
+      : ''
 
   function startKit(): void {
     if (!source) return
@@ -191,11 +191,13 @@ export function ClipKitButton({ clip }: ClipKitButtonProps): JSX.Element | null 
         })
       }
 
-      // Tech-debt fix: bundle the SRT when the project has a transcribed
-      // one. Silent failure (file moved/deleted since transcription) so
-      // the user still gets the rest of the kit.
+      // Bundle the SRT when the project has a transcript. A failure here
+      // (file moved since transcription) is reported and the user still gets
+      // the rest of the kit. Not when the captions are burned in (T-123):
+      // uploading both draws them twice.
       stopIfCanceled()
-      if (srtPath) {
+      let noCueInRange = false
+      if (srtPath && !captions) {
         setPhase('Bundling captions…')
         const srtDest = path.join(kitDir, `${safeName}.srt`)
         const result = await window.api.captions.copySrtTo({
@@ -210,7 +212,9 @@ export function ClipKitButton({ clip }: ClipKitButtonProps): JSX.Element | null 
             speed: clip.speedMultiplier && clip.speedMultiplier > 0 ? clip.speedMultiplier : 1
           }
         })
-        if (!result.ok) {
+        if (!result.ok && result.reason === 'no cue in range') {
+          noCueInRange = true
+        } else if (!result.ok) {
           toast(srtNotBundledMessage(result.reason), {
             icon: <Icon name="warning" size={18} />,
             duration: 6000
@@ -219,18 +223,19 @@ export function ClipKitButton({ clip }: ClipKitButtonProps): JSX.Element | null 
       }
 
       stopIfCanceled()
-      toast.success(
-        vertical ? `Saved your Clip Kit. ${KIT_VERTICAL_NOTE}` : 'Saved your Clip Kit',
-        { duration: vertical ? 10000 : 6000 }
-      )
+      const captionsNote = srtPath
+        ? kitCaptionsOutcomeMessage({
+            burn: captions !== undefined,
+            skippedVideos: results.filter((r) => r.captionsSkipped).length,
+            noCueInRange
+          })
+        : null
+      const saved = vertical ? `Saved your Clip Kit. ${KIT_VERTICAL_NOTE}` : 'Saved your Clip Kit'
+      // One toast says it all, so nothing about the kit is said twice.
+      toast.success(captionsNote ? `${saved}. ${captionsNote}` : saved, {
+        duration: vertical || captionsNote ? 10000 : 6000
+      })
       // INIT-E (round 15): persist the parent on success.
-      const skipped = results.filter((r) => r.captionsSkipped).length
-      if (skipped > 0) {
-        toast(captionsSkippedMessage(skipped), {
-          icon: <Icon name="warning" size={18} />,
-          duration: 6000
-        })
-      }
       void window.api.settings.set('clipKit.lastOutputDir', parentDir)
       // Reveal the folder so the user can grab it for posting.
       const first = queue[0]?.outputFilename

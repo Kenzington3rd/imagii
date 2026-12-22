@@ -263,6 +263,26 @@ export function captionsSkippedMessage(count: number): string {
   } saved without captions.`
 }
 
+/**
+ * The one sentence a finished Clip Kit says about its captions, or null when
+ * the bundled captions file needs no comment (T-123). Every file in a kit
+ * covers the same range, so any skipped video means nothing was said.
+ */
+export function kitCaptionsOutcomeMessage(outcome: {
+  burn: boolean
+  skippedVideos: number
+  noCueInRange: boolean
+}): string | null {
+  if (outcome.burn) {
+    return outcome.skippedVideos > 0
+      ? 'No captions fall inside this clip, so the videos were saved without them.'
+      : 'Captions are burned into the videos, so no separate captions file was added.'
+  }
+  return outcome.noCueInRange
+    ? 'No captions fall inside this clip, so no captions file was added to your Clip Kit.'
+    : null
+}
+
 /** The toast after a transcription: lines of caption, counted properly. */
 export function captionsReadyMessage(segmentCount: number): string {
   return `Captions ready (${countOf(segmentCount, 'line')})`

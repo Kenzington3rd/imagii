@@ -2093,7 +2093,11 @@ state of a failed convert.
   cropped thumbnail pixels in Layer 5. The bundled captions file (T-122): video-pipelines.spec.ts "the kit's .srt
   is timed for the clip..." asserts its first cue time on a clip with a non-zero In at 2x, then selects a clip with
   nothing said and asserts the toast "No captions fall inside this clip, so no captions file was added to your Clip
-  Kit." and that no `.srt` is in that folder; the handler's refusals are in `captionsCopySrt.test.ts`. DISPOSITION: the vertical-clip success toast and label
+  Kit." (on the success toast, the only one about captions) and that no `.srt` is in that folder. With burn on
+  (T-123), "with \"Burn captions into exports\" on, the kit adds no .srt..." asserts six MP4s and no `.srt`, the
+  "Captions are burned into the videos..." toast, and on a silent clip "...the videos were saved without them.";
+  both specs assert the button title (", with a captions file" / ", with captions burned in"); sentence selection
+  in `captions.test.ts`; the handler's refusals are in `captionsCopySrt.test.ts`. DISPOSITION: the vertical-clip success toast and label
   have no E2E; the deepest layer covered is the queue unit test.
 - **Video 4t ExportPanel Presets / OutputPreview platform selects:** gain the Shorts option
   from the same `ALL_PLATFORM_IDS` list (pinned by `presetTablesInSync.test.ts`).
@@ -2192,7 +2196,7 @@ E2E names are "T-113: ..." in `video-core.spec.ts` unless stated.
   project with an SRT, exports one TikTok file unchecked and one checked, and reads changed pixels in the
   lower fifth; then deletes the SRT and asserts the plain-words toast. Absence without a transcript is
   asserted in the not-ready captions test.
-- **Video - Clip Kit button (title says ", with captions" when the box is on):** title asserted in the same
+- **Video - Clip Kit button (title says ", with captions burned in" when the box is on, T-123):** title asserted in the same
   spec; the jobs carrying the transcript are pinned by clipKit.test.ts. The kit's captioned files are not
   rendered in E2E; the same runner is driven by Layer 5 "captions on exports".
 - **Video 4o Captions - Size slider (range 24-160 px, readout "N px tall on the exported video") and the four

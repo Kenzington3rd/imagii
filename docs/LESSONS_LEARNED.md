@@ -14,6 +14,24 @@ Entries are grouped by date. Most recent first.
 
 ---
 
+## 2026-12-22 — T-123: a kit with burned captions also shipped the .srt, and said it twice
+
+### Bug (T-123) — captions drawn twice, and two toasts for one silent clip
+
+- **Bug.** With "Burn captions into exports" on, the kit wrote captioned videos and the matching `.srt`; uploading
+  both draws the captions twice. A clip with nothing said raised one toast from T-118 and another from T-122.
+- **Root cause.** The burn step and the bundling step each looked only at "is there a transcript", and each
+  reported its own outcome.
+- **Fix.** The kit bundles the `.srt` only when burn is off, and one pure function
+  (`kitCaptionsOutcomeMessage`) picks the single sentence, which rides on the success toast. The button's title
+  says "with captions burned in" or "with a captions file".
+- **Test.** `captions.test.ts`; `video-pipelines.spec.ts` "... the kit adds no .srt and says it once (T-123)"
+  (red against the old build: `Talk.srt` was in the folder).
+- **Lesson.** **Two ways of delivering one thing are a choice, not a pair.** When a second route to the same
+  result is added, decide what the first one does when the second is on, and report the outcome from one place.
+
+---
+
 ## 2026-12-22 — T-122: the Clip Kit's captions file was timed for the whole video
 
 ### Bug (T-122) — a 20-second upload whose first caption was due at 2:10

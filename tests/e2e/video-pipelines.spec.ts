@@ -1538,7 +1538,7 @@ test.describe('CaptionsPanel', () => {
       // ── Clip Kit honours the same box and says so ──
       await expect(
         clipListCard(window).getByTitle(
-          'Export this clip for all 6 platforms + 3 thumbnails into one folder, with captions'
+          'Export this clip for all 6 platforms + 3 thumbnails into one folder, with captions burned in'
         )
       ).toBeVisible()
 
@@ -2715,6 +2715,7 @@ test.describe('ClipKit', () => {
       await gotoVideoStudio(window)
       await installToastLog(window)
       const kit = kitButton(window)
+      await expect(kit).toHaveAttribute('title', /, with a captions file$/)
 
       // Said at 1.0 s of the source, from an In of 0.5 s, played at 2x.
       await kit.click()
@@ -2744,6 +2745,81 @@ test.describe('ClipKit', () => {
         .toBe(3)
       await expect(kit).toHaveText('Clip Kit (6 + thumbs)', { timeout: 120_000 })
       expect(readdirSync(quiet).filter((f) => f.endsWith('.srt'))).toEqual([])
+      // T-123: one sentence about captions for the whole kit, not two.
+      expect((await readToastLog(window)).filter((t) => /caption/i.test(t))).toHaveLength(1)
+    } finally {
+      await app.close()
+    }
+  })
+  test('with "Burn captions into exports" on, the kit adds no .srt and says it once (T-123)', async () => {
+    test.setTimeout(600_000)
+    const studio = await launchHome('t123kitburn')
+    const { app, window, userDataDir, outDir } = studio
+    try {
+      const srtPath = path.join(userDataDir, 'captions', 'kit.srt')
+      mkdirSync(path.dirname(srtPath), { recursive: true })
+      writeFileSync(srtPath, '1\n00:00:01,000 --> 00:00:01,500\nHELLO CHAT\n', 'utf8')
+      const clip = (id: string, name: string, startSec: number, endSec: number): object => ({
+        id,
+        name,
+        startSec,
+        endSec,
+        cropRect: null,
+        textOverlays: [],
+        selectedPresets: ['tiktok']
+      })
+      const projectPath = path.join(root, `t123-${Date.now().toString(36)}.imagii.json`)
+      writeFileSync(
+        projectPath,
+        JSON.stringify({
+          schemaVersion: 2,
+          savedAt: Date.now(),
+          appVersion: '1.0.0',
+          videoStudio: {
+            sourcePath: clipSrc,
+            clips: [clip('c1', 'Talk', 0.5, 2), clip('c2', 'Quiet', 0, 0.5)],
+            selectedClipId: 'c1',
+            watermark: null,
+            srtPath
+          }
+        }),
+        'utf8'
+      )
+      await stubDialogs(app, { open: [projectPath, outDir, outDir] })
+      await window.getByRole('button', { name: 'Open project' }).click()
+      await gotoVideoStudio(window)
+      await installToastLog(window)
+      const box = exportCard(window).getByRole('checkbox', {
+        name: /Burn captions into exports/
+      })
+      await box.check()
+      const kit = kitButton(window)
+      await expect(kit).toHaveAttribute('title', /, with captions burned in$/)
+
+      /** Run one kit to the end; return the toasts about captions so far. */
+      const makeKit = async (name: string): Promise<string[]> => {
+        await kit.click()
+        await expectToast(window, 'Saved your Clip Kit')
+        await expect(kit).toHaveText('Clip Kit (6 + thumbs)', { timeout: 120_000 })
+        const files = readdirSync(path.join(outDir, `${name}-kit-${kitStamp()}`))
+        expect(files.filter((f) => f.endsWith('.mp4'))).toHaveLength(6)
+        expect(files.filter((f) => f.endsWith('.srt'))).toEqual([])
+        return (await readToastLog(window)).filter((t) => /caption/i.test(t))
+      }
+
+      expect(await makeKit('Talk')).toEqual([
+        'Saved your Clip Kit. Captions are burned into the videos, so no separate captions file was added.'
+      ])
+      await installToastLog(window)
+
+      await clipListCard(window)
+        .getByRole('button', { name: /^Select clip/ })
+        .nth(1)
+        .click()
+      await expect(kit).toHaveText('Clip Kit (6 + thumbs)', { timeout: 30_000 })
+      expect((await makeKit('Quiet')).at(-1)).toBe(
+        'Saved your Clip Kit. No captions fall inside this clip, so the videos were saved without them.'
+      )
     } finally {
       await app.close()
     }

@@ -7,6 +7,7 @@ import {
   alignmentForPosition,
   buildForceStyle,
   captionsSkippedMessage,
+  kitCaptionsOutcomeMessage,
   hexToAssColor,
   isValidCaptionStyle,
   rechunkSrt,
@@ -364,6 +365,32 @@ describe('captionsSkippedMessage (T-118)', () => {
       "No captions fall inside the clip's time range, so 1 file was saved without captions."
     )
     expect(captionsSkippedMessage(3)).toContain('3 files were saved without captions.')
+  })
+})
+
+describe('kitCaptionsOutcomeMessage (T-123)', () => {
+  it('says the captions are in the videos when they were burned in', () => {
+    expect(kitCaptionsOutcomeMessage({ burn: true, skippedVideos: 0, noCueInRange: false })).toBe(
+      'Captions are burned into the videos, so no separate captions file was added.'
+    )
+  })
+
+  it('says once that nothing was said, when captions were to be burned in', () => {
+    expect(kitCaptionsOutcomeMessage({ burn: true, skippedVideos: 6, noCueInRange: false })).toBe(
+      'No captions fall inside this clip, so the videos were saved without them.'
+    )
+  })
+
+  it('says nothing extra when the captions file was bundled', () => {
+    expect(
+      kitCaptionsOutcomeMessage({ burn: false, skippedVideos: 0, noCueInRange: false })
+    ).toBeNull()
+  })
+
+  it('says why there is no captions file when nothing was said', () => {
+    expect(kitCaptionsOutcomeMessage({ burn: false, skippedVideos: 0, noCueInRange: true })).toBe(
+      'No captions fall inside this clip, so no captions file was added to your Clip Kit.'
+    )
   })
 })
 
