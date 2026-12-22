@@ -2017,7 +2017,7 @@ IMG-PREC.
   - [ ] Burn-in progress divides output µs by the probed duration; unit test
         on the parser with a fake child (the existing captionsProgress harness).
   - [ ] `npm run verify` and `npm run test:media` green; LESSONS entry.
-- **Status:** open
+- **Status:** done (4557ad7)
 
 ## T-108 — Record studio can lose the take: failed saves delete it, the X deletes it, Esc deletes it
 
@@ -2064,7 +2064,7 @@ IMG-PREC.
         gameplay to mush before any re-encode.
   - [ ] Ledger rows updated for Start/Stop/Discard/Save; verify green;
         LESSONS entry.
-- **Status:** open
+- **Status:** done (9cb82ed)
 
 ## T-109 — the shell phones home for dictionaries and leaves the renderer unguarded
 
@@ -2175,7 +2175,7 @@ IMG-PREC.
         50/60 Hz choice; fixWizard.test.ts updated for every combination.
   - [ ] The two copy lines corrected (second one conditional on duck);
         audioStudioCopy test green; verify + test:media green; LESSONS.
-- **Status:** open
+- **Status:** done (82d6897)
 
 ## T-112 — a studio forgets its running job when you leave it, and one panel's Cancel kills another's batch
 
