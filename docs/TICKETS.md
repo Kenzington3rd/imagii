@@ -1970,6 +1970,531 @@ IMG-PREC.
   per the standing bar; LESSONS entry.
 - **Status:** open
 
+## T-107 — ffmpeg filter graphs that change the clip's length, drop its text, or refuse its frame
+
+- **Spec:** 2026-12-22 full review, ffmpeg-pipeline + QA reviewers; every
+  item reproduced against the bundled binary. (1) `autoZoomFilter`
+  (`filters.ts`) omits `fps=` from `zoompan`, which restamps to 25 fps: a
+  3 s 30 fps clip exports 3.6 s of video against 3 s of audio (60 fps: 2x).
+  It also zooms toward the top-left (x/y default 0). (2) `escapeDrawtext`
+  writes `\'` inside a single-quoted value, which the filtergraph parser does
+  not honour: "Don't miss" drops the apostrophe or fails the graph, `%` is
+  expanded, and `\n` renders a literal n. (3) `convertToMp4` (`convert.ts`),
+  burn-in (`whisperManager.ts`), and PiP (`concat.ts`) hand odd-sized frames
+  to libx264, which refuses them ("width not divisible by 2") — a 641x361
+  window capture cannot be converted. (4) `probeVideo` returns coded
+  width/height, so a phone video with rotation ±90 is treated as landscape
+  and squashed. (5) PiP uses `-shortest`, so a longer overlay runs on a
+  frozen base when the base has no audio, and a shorter one truncates the
+  base. (6) Burn-in copies the source audio (Opus/PCM) into MP4.
+  (7) Burn-in progress reads `out_time_ms` as milliseconds (it is
+  microseconds) and ignores the duration, so the number is invented.
+- **Acceptance criteria:**
+  - [ ] Auto Zoom carries `fps=<preset.fps>` (one `fps=` stage before it as
+        well, so VFR input is regular) and zooms on centre; Layer 5 asserts
+        output duration equals the clip's (±0.1 s) for a 30 fps and a 60 fps
+        source — red first.
+  - [ ] Overlay/watermark text reaches drawtext through `textfile=` (a
+        per-job temp file under the `imagii-export` temp family, removed
+        after the run) with `expansion=none`; unit tests pin apostrophe,
+        `%`, `:` , backslash and newline round-trips through the builder;
+        the drawtext string shape test is updated. Layer 5 stays win32-gated
+        for pixels, but a Linux Layer 5 case proves the graph PARSES with an
+        apostrophe (use a stand-in filter if drawtext is absent, as the
+        reviewer did).
+  - [ ] One shared even-dimension stage (`cropToEven` or the existing
+        `even()` helper, applied as `scale=trunc(iw/2)*2:trunc(ih/2)*2`) in
+        convertToMp4, burn-in and PiP; Layer 5 converts a 641x361 source and
+        PiPs an odd base — red first.
+  - [ ] `probeVideo` swaps width/height when the stream's rotation (side
+        data or `tags.rotate`) is ±90/270; unit test on a captured ffprobe
+        JSON fixture.
+  - [ ] PiP bounds output to the base's duration (`-t <base duration>`
+        from the probe, no `-shortest`); Layer 5 with a longer overlay — red
+        first.
+  - [ ] Burn-in encodes audio as AAC 192k; Layer 5 burns into a WebM/Opus
+        source and probes `aac` — red first.
+  - [ ] Burn-in progress divides output µs by the probed duration; unit test
+        on the parser with a fake child (the existing captionsProgress harness).
+  - [ ] `npm run verify` and `npm run test:media` green; LESSONS entry.
+- **Status:** open
+
+## T-108 — Record studio can lose the take: failed saves delete it, the X deletes it, Esc deletes it
+
+- **Spec:** 2026-12-22 review, QA + Electron + UX reviewers agree. (1)
+  `recording.ts` `finally { unlink(tempPath) }` runs on a FAILED convert or
+  copy, so disk-full or the odd-size failure of T-107 deletes the only copy
+  while the toast says "try again". (2) Closing the window or quitting while
+  recording, converting, or at the save dialog runs
+  `abandonAllRecordingStreams` with no confirmation. (3) Esc stops the
+  recording and opens Save; a second Esc cancels the dialog and the take is
+  deleted — the dialog title is the only warning. (4) With "Convert to MP4"
+  off, the WebM is `copyFile`d as-is; MediaRecorder writes no duration
+  header, `probeVideo` rejects `duration=N/A`, so "Edit in Video Studio"
+  fails on every kept-WebM take. (5) `backgroundThrottling` is left on and
+  the compositor draws on `requestAnimationFrame`, so a webcam PiP
+  recording freezes when imagii is minimised behind the game. (6) Start
+  stays enabled during setup (double-click starts two recorders); no
+  `ended` handler on the capture track (a closed game window records
+  frozen frames silently).
+- **Acceptance criteria:**
+  - [ ] The temp recording is deleted only on a successful save or an
+        explicit Discard; on failure it is kept and the error names the
+        path and offers "Show in folder" and Retry (the post-Stop card
+        stays up with the take). Unit test with the recordingCancel harness:
+        convert throws -> temp file still exists.
+  - [ ] Cancelling the save dialog does not delete the take: the card
+        returns to its "Save / Discard" state. Discard asks "Discard this
+        recording?" (the shared confirm). recordingCancel tests updated.
+  - [ ] `recording.ts` exports `hasLiveRecording()`; `index.ts` `close` and
+        `before-quit` show a native confirm ("A recording is in progress.
+        Quit and discard it?") when it is true; unit test on the predicate.
+  - [ ] Kept-WebM saves remux with `-c copy` (writes the duration/cues);
+        Layer 5 probes a MediaRecorder-style headerless WebM fixture (pipe
+        ffmpeg's webm output through stdout to make one) after remux and
+        gets a finite duration — red first.
+  - [ ] `backgroundThrottling: false` on the BrowserWindow (document in
+        LESSONS why: the compositor); Start disabled while setup is in
+        flight; a capture track `ended` stops the recording and toasts
+        "The window you were recording closed — recording stopped and
+        saved" (then the normal save card).
+  - [ ] MediaRecorder gets `videoBitsPerSecond` scaled by capture area
+        (12 Mbps at 1080p30, 20 Mbps at 1080p60, proportional otherwise;
+        shared pure helper, unit-tested) — Chrome's 2.5 Mbps default turns
+        gameplay to mush before any re-encode.
+  - [ ] Ledger rows updated for Start/Stop/Discard/Save; verify green;
+        LESSONS entry.
+- **Status:** open
+
+## T-109 — the shell phones home for dictionaries and leaves the renderer unguarded
+
+- **Spec:** 2026-12-22 privacy + Electron reviewers. Electron's
+  spellchecker is on by default and on Windows downloads Hunspell
+  dictionaries from Google's CDN with no user action — a phone-home, a
+  bug under the local-first promise. Also: no `requestSingleInstanceLock`
+  (the portable exe shows nothing for 10 s, a second double-click runs
+  two instances over one autosave); no `render-process-gone` handler
+  (a renderer crash leaves a blank window); `ELECTRON_RENDERER_URL` is
+  honoured in the packaged app; no `will-navigate` guard, no
+  permission-request handler, default menu keeps DevTools; CSP allows
+  `connect-src ws:` everywhere and lacks `object-src`/`base-uri`/
+  `form-action`; no `<meta name="referrer">`; default User-Agent names
+  the app and Electron version to thumbnail hosts; `asarUnpack` ships
+  ffprobe/ffmpeg for darwin/linux/ia32 (hundreds of MB the Windows user
+  downloads and unpacks every launch); `fluent-ffmpeg`, `music-metadata`,
+  `file-type`, `pdf-lib` are dependencies with no import in `src/`.
+- **Acceptance criteria:**
+  - [ ] `spellcheck: false` in webPreferences and
+        `session.defaultSession.setSpellCheckerEnabled(false)`; a unit test
+        over `index.ts` source (the structural style) pins both.
+  - [ ] Single-instance lock with focus-existing-window; `render-process-gone`
+        reloads the window (and logs the reason); renderer URL gated on
+        `!app.isPackaged`; `will-navigate` denies everything but the app's
+        own file URL; `setPermissionRequestHandler` allows only `media`
+        and `display-capture`; `Menu.setApplicationMenu(null)` when packaged.
+  - [ ] CSP: `ws:` only in dev (electron-vite's dev flag), add
+        `object-src 'none'; base-uri 'none'; form-action 'none'`; add
+        `<meta name="referrer" content="no-referrer">`; set
+        `app.userAgentFallback` to a generic Chromium UA.
+  - [ ] electron-builder.yml excludes non-win32-x64 binaries from both
+        static packages (verify with `npm run build` + an inspection of
+        the files list, documented in LESSONS); the four unused packages are
+        removed from package.json (grep proves no import).
+  - [ ] PRODUCT_GUIDE/README network list mentions the model download and
+        the two external links; verify green; LESSONS entry.
+- **Status:** open
+
+## T-110 — project files and boards can reach the network without the user asking
+
+- **Spec:** 2026-12-22 privacy reviewer. (1) `projectValidation.ts` checks
+  only that an image layer's `doc` is an object, so a shared
+  `.imagii.json` can carry `src: https://…` and the canvas fetches it
+  (a tracking pixel) on open. (2) `MoodBoardPanel` falls back to the
+  REMOTE thumbnail URL whenever the cached file is missing and never
+  re-caches; dropping that result onto the canvas stores the remote URL
+  in the layer. (3) `moodboard.ts` fetches whatever URL the result
+  carries (`http:`, `file:`). (4) A DuckDuckGo query starting with a bang
+  (`!g`) can redirect to a third party; `net.fetch` follows. (5) A
+  failed board save shows no toast.
+- **Acceptance criteria:**
+  - [ ] Image-layer `src` must be `data:` or `imagii-file:` to load; a
+        project with an `https:` src is refused with the T-84 voice; unit
+        test red first.
+  - [ ] A missing cached thumbnail shows a placeholder (the existing
+        broken-image state) and re-caches through main on next save; a
+        canvas drop only ever carries the cached local path; unit/E2E.
+  - [ ] Thumbnail fetch requires `https:`; DDG queries strip leading
+        `!`/`\` tokens and fetch with `redirect: 'error'`; searchValidate
+        tests extended.
+  - [ ] Board save failure calls `reportFailure`; verify green; LESSONS.
+- **Status:** open
+
+## T-111 — the audio mix bus drops the voice 6 dB, runs to the music's length, and fails on silence
+
+- **Spec:** 2026-12-22 audio-engineer + ffmpeg reviewers, measured.
+  (1) `process.ts` `amix … weights='1 1'` leaves `normalize=1`, so adding
+  a second track scales the voice by 0.5 (-6 dB), and when the shorter
+  track ends the level jumps back. (2) `duration=longest`: a 4 s voice
+  over a 12 s bed exports 12 s; ducked it stops at the shorter input, so
+  the file length depends on the duck checkbox. (3) `parseLoudnormJson`
+  passes `-inf` strings through; pass 2 rejects `measured_I=-inf`, so a
+  muted-mic take with Even volume fails with a raw ffmpeg error.
+  (4) Manual gain runs BEFORE loudnorm, so with Even volume on the
+  slider does nothing. (5) Non-loudnorm chains have no limiter: compressor
+  makeup (+6 dB) plus gain (+12 dB) clips. (6) Re-attach with cuts uses
+  `setpts=N/FRAME_RATE/TB` on VFR video (every screen recording): a 10 s
+  take with a 1 s cut came out 4.8 s and out of sync. (7) `afftdn` `nf`
+  moves inversely to strength (Light assumes the loudest noise).
+  (8) Fix Wizard: "a little" noise -> Medium; music gets Aggressive speech
+  denoise and -16; hum notch always on. (9) LevelsPanel coerces every
+  keystroke (`|| -16`), so `-18` cannot be typed; IPC allows targets up to
+  0 that loudnorm refuses (-70..-5). (10) Copy: CleanupPanel's "-25 is
+  about Medium" is Light's value; SecondaryTrackPanel says the track dips
+  even when ducking is off.
+- **Acceptance criteria:**
+  - [ ] Both `amix` graphs carry `normalize=0` and end in
+        `alimiter=limit=0.84:level=false` (-1.5 dBTP) before any mix-bus
+        loudnorm; Layer 5 measures the voice's mean level with and without
+        a silent bed within 0.5 dB — red first.
+  - [ ] Both graphs use `duration=first`; Layer 5: 4 s voice + 12 s bed
+        -> 4 s file, ducked and unducked — red first.
+  - [ ] A non-finite measurement makes `parseLoudnormJson` return null and
+        the caller skips loudnorm with the toast "This audio is silent, so
+        volume levelling was skipped" (T-84 voice); Layer 5 on an
+        `anullsrc` source succeeds — red first.
+  - [ ] Manual gain is applied after loudnorm (then the limiter); unit on
+        the chain builder; `audio:process` IPC clamps the target to
+        -70..-5 and LevelsPanel keeps a draft string, clamping on blur
+        (unit on the pure clamp).
+  - [ ] Re-attach prefixes `fps=<probed avg fps>` before `select`; Layer 5
+        on a VFR fixture (generate with `-vsync vfr` or a stuttered
+        timestamp source) asserts duration = source - cut ±0.1 s — red
+        first; the even-dimension stage from T-107 applied here too.
+  - [ ] `nf` fixed at -30 for all three strengths, `nr` varies; wizard:
+        mild -> Light, music -> Light + -14, hum asked separately with a
+        50/60 Hz choice; fixWizard.test.ts updated for every combination.
+  - [ ] The two copy lines corrected (second one conditional on duck);
+        audioStudioCopy test green; verify + test:media green; LESSONS.
+- **Status:** open
+
+## T-112 — a studio forgets its running job when you leave it, and one panel's Cancel kills another's batch
+
+- **Spec:** 2026-12-22 QA + UX + Electron reviewers; extends T-98/T-100.
+  Export, Clip Kit, audio Export, highlight scan, chat log and transcript
+  state live in component state (`ExportPanel.tsx`, `ClipKitButton.tsx`,
+  `audio ExportDialog.tsx`, `HighlightPanel`, `ChatHighlightPanel`,
+  `CaptionsPanel`): visiting another studio mid-job drops progress,
+  results and Cancel, and the idle-looking button starts a second batch on
+  top. Clip Kit's Cancel calls `video:cancelAll`, which also kills the
+  Export panel's batch. Transcribe has no Cancel (main has
+  `cancelTranscribe`, no IPC/preload); import conversion has no progress
+  or Cancel; `audio/extract.ts` spawns an unregistered child that survives
+  quit. A transcription finishing after the user loaded a different video
+  attaches to the new one (`CaptionsPanel.tsx:95`).
+- **Acceptance criteria:**
+  - [ ] Job state (running, progress, results, jobIds) for Export, Clip
+        Kit, audio Export, highlights, chat spikes and captions moves into
+        the studio stores (not persisted to project); navigating away and
+        back shows the live bar and a working Cancel; the Start button is
+        disabled while its own batch runs; E2E for Export at minimum.
+  - [ ] Cancel is per batch: Export cancels its jobIds, Clip Kit its own
+        (frame extracts included) — folds in T-98's latch.
+  - [ ] `captions:cancelTranscribe` IPC + preload + a Cancel on the panel
+        during transcription; the completed transcript is dropped if the
+        source path changed meanwhile (unit on the guard).
+  - [ ] `video:convertForImport` reports progress and takes a jobId;
+        Importer shows percent and Cancel; extract's child registered in
+        the cancel registry (quit reaps it).
+  - [ ] Ledger rows for every new/changed control; verify green; LESSONS.
+- **Status:** open
+
+## T-113 — Video Studio: "+ Add text" makes an export that cannot run, and other wrong-file bugs
+
+- **Spec:** 2026-12-22 QA + UX reviewers. (1) `TextOverlayEditor`'s
+  default is `colorHex: 'white'`; `isValidTextOverlay` demands 6-digit
+  hex, so "+ Add text" then Export/Clip Kit/Save project is rejected
+  (`textOverlays[0] malformed`) and the autosave is refused as damaged.
+  (2) The font picker has no effect: the filter always uses arialbd.
+  (3) Overlays are placed blind — neither player nor OutputPreview draws
+  them. (4) Clearing the watermark field never saves blank: Clip Kit
+  keeps stamping the old handle. (5) Export toasts "Choose an output
+  folder first" where GIF/Compile open the picker. (6) Selecting a clip
+  neither seeks to In nor stops at Out — a clip cannot be previewed.
+  (7) I/O/Space work only with focus in the Player, the timeline hint
+  says "press I / O", the trim handles are tab stops with no keys.
+  (8) ChatHighlightPanel's default padding never merges adjacent spikes
+  (overlapping duplicates). (9) Number fields clamp per keystroke (size
+  64 -> 84; times reformat mid-typing).
+- **Acceptance criteria:**
+  - [ ] Default `#ffffff`; `projectValidation`/store load migrates a
+        literal `white` to `#ffffff` (regression test on the saved shape);
+        E2E: add text -> export succeeds.
+  - [ ] The font select maps to a real Windows font file (Arial, Arial
+        Black, Impact, Verdana, Georgia, Trebuchet MS, Comic Sans MS —
+        `C:/Windows/Fonts/*.ttf`) through one shared table used by
+        drawtext and the preview; unit pins the table; unknown -> Arial.
+  - [ ] OutputPreview draws each overlay's text at its x/y in its colour
+        and relative size (Konva or absolutely positioned spans); E2E
+        asserts the text is visible in the preview.
+  - [ ] Watermark text persists as '' when cleared (settings test).
+  - [ ] Export with no folder opens the folder picker and continues.
+  - [ ] Selecting a clip seeks to its In; a "Play clip" control plays In
+        to Out and stops; E2E.
+  - [ ] Studio-level key handling for Space, I, O, `,`, `.`; trim handles
+        are `role="slider"` with arrow keys (frame step, Shift = 1 s);
+        HotkeyOverlay rows stay true (hotkeyTable test).
+  - [ ] Spike merge uses a minimum gap so adjacent spikes merge and
+        extend; unit red first.
+  - [ ] Number inputs in TextOverlayEditor and PipPanel hold a draft
+        string and clamp on blur (unit on the pure clamp).
+  - [ ] Ledger rows; verify green; LESSONS.
+- **Status:** open
+
+## T-114 — Stream Graphics: images cannot be resized, new text can be invisible, the layout breaks at 1080p windows
+
+- **Spec:** 2026-12-22 QA + UX + design + a11y reviewers. (1)
+  `Canvas.tsx` passes image layers a throwaway ref object, so `nodeRefs`
+  never holds an image: no transform handles, or handles left on the
+  previously selected shape. (2) The transformer effect does not depend
+  on `tool`, so handles vanish after R then V. (3) `canvasStore.addText`
+  fills with `BG_BASE`, the exact background of several templates —
+  invisible text. (4) No "Blank canvas"; deleting the last layer removes
+  the canvas and tools. (5) Line/pencil layers show no stroke controls;
+  no W/H fields. (6) `LayerPanel` rows are `li onClick` — not keyboard
+  selectable; MoodBoardPanel boards likewise. (7) Rotation presets
+  overflow behind a scrollbar; layer names truncate at 1280. (8) Below
+  the `lg` breakpoint (a 1024x640 window) the canvas paints over Layers
+  and Export is off-screen with no scroll (`min-h-[400px]`, root
+  `overflow-hidden`). (9) Transformer uses Konva's default blue.
+- **Acceptance criteria:**
+  - [ ] Image nodes register through `setNodeRef`; transformer clears when
+        the node is missing and re-attaches on tool change; E2E resizes an
+        imported image and asserts the layer's width changed.
+  - [ ] New text picks `INK_BASE` or `BG_BASE` by the document
+        background's luminance (shared helper, unit-tested both ways).
+  - [ ] "Blank canvas" in ImportPanel (preset size picker); deleting the
+        last layer keeps the empty document.
+  - [ ] PropertiesPanel shows stroke colour/width for line and pencil;
+        W/H fields for every sized layer.
+  - [ ] Layer rows and board rows: the name is a `<button aria-pressed>`
+        (interactiveNesting test green); rotation presets `flex-wrap`; the
+        hint tag shortened so names survive at 1280.
+  - [ ] Root scrolls below `lg`/short heights; canvas minimum height
+        removed; a Playwright check at 1024x640 asserts Export is
+        reachable.
+  - [ ] Transformer border/anchor use `ACCENT` from tokens.
+  - [ ] Ledger rows; verify green; LESSONS.
+- **Status:** open
+
+## T-115 — projects that save but cannot reopen, and loads that replace work without asking
+
+- **Spec:** 2026-12-22 QA + Electron + UX reviewers; extends T-99.
+  (1) `project:save` has no size check; load refuses over 50 MB; images
+  are stored as data URLs, so a few screenshots give "Project saved" then
+  "Couldn't open", and autosave stops with only a console warning.
+  (2) Converted imports (`imagii-import` temp family) are referenced by
+  path like T-99's WAVs and pruned after 6 h. (3) "Edit in Video Studio",
+  "Clean audio" and Home's Open replace the current studio state (and
+  wipe undo) with no confirmation; Close asks. (4) Opening a project keeps
+  studios absent from the file. (5) The restore banner returns on every
+  Home visit offering the CURRENT session; "Later" is overwritten by the
+  next autosave. (6) `useAutosave` debounce has no max wait and playhead
+  updates keep resetting it, so nothing saves during playback.
+- **Acceptance criteria:**
+  - [ ] Save and autosave enforce the same cap with a visible message
+        naming the cause ("This project holds N MB of images…") — unit red
+        first; imported images over 2 MB are written to
+        `userData/projects/assets/<hash>.<ext>` and referenced by
+        `imagii-file:` path (T-110's allowlist admits it); projectValidation
+        accepts the path form; round-trip test.
+  - [ ] T-99 + import working copies: `userData/working/` instead of the
+        temp family, with a project-referenced-files sweep at launch that
+        only removes files no recent project or autosave points at (the
+        T-79 pattern); unit on the sweep's `referenced` set; LESSONS.
+  - [ ] One shared "Replace your current work?" guard used by Home Open,
+        Edit in Video Studio, Clean audio, and project open; skipped when
+        the target studio is pristine (the existing dirty predicates);
+        E2E.
+  - [ ] Project open resets studios absent from the file to defaults.
+  - [ ] The restore offer appears once per launch and only for a snapshot
+        older than the session start; "Later" hides it for the session.
+  - [ ] Autosave: max wait 30 s regardless of resets; playhead changes do
+        not schedule a save (unit).
+  - [ ] Ledger rows; verify green; LESSONS.
+- **Status:** open
+
+## T-116 — renderer-wide: native controls in Chromium blue, no focus ring, selected state by colour only, unnamed inputs
+
+- **Spec:** 2026-12-22 design + a11y reviewers (grouped, counts in the
+  reports). No `color-scheme: dark`/`accent-color` so ~60 checkboxes,
+  sliders and scrollbars render light/blue; most raw buttons/inputs have no
+  accent focus ring and `.btn-primary`'s ring is accent-on-accent;
+  disabled styling inconsistent; inputs on cards have no border (1.06:1);
+  selected state has no `aria-pressed` (9 sites); placeholder is the only
+  label (10 sites) and two controls have no name; progress bars have no
+  role (6 sites); hover-only buttons stay at opacity 0 on focus (2
+  sites); action toasts expire before a keyboard user can reach them;
+  accent-on-wash text fails AA (2 sites); many `.btn-primary` per view;
+  toaster icons default green/red; "→ Canvas" label; no `<main>`; modals
+  render two headings; Tutorial body not announced and smooth-scroll
+  ignores reduced motion; Home not centred at 4K; Video Studio's side
+  column is 12 stacked panels with the player scrolling away.
+- **Acceptance criteria:**
+  - [ ] `:root { color-scheme: dark; accent-color: theme(accent) }`; a
+        global `:focus-visible` ring from tokens with `ring-offset-2
+        ring-offset-bg-base` (`.btn-primary` included); `.btn-*` carry
+        `disabled:opacity-50 disabled:pointer-events-none disabled:shadow-none`;
+        a shared `.input` class with an `ink-dim` border applied to every
+        bare input/select/textarea (structural test: no bare
+        `<input`/`<select` without `.input` or an allowlisted class).
+  - [ ] `aria-pressed`/`aria-current` on every selected-state control named
+        in the a11y report; `aria-label` on every placeholder-only input and
+        the two unnamed controls; one shared `ProgressBar` with
+        `role="progressbar"` replacing the six hand bars; structural tests
+        pin "no `<input` without a label or aria-label" and "no progress
+        div outside ProgressBar".
+  - [ ] Hover-only actions get `group-focus-within:opacity-100`; action
+        toasts (`savedToast`) persist until dismissed or pause on
+        focus/hover; Tutorial title+body `aria-live="polite"` and scroll
+        honours `prefers-reduced-motion`.
+  - [ ] Accent-on-wash text -> `text-ink-base`; one `.btn-primary` per
+        studio view (Export), panel actions `.btn-ghost`; toaster icon
+        themes from tokens; "Add to canvas"; `<main>` per route with focus
+        moved to the h1 on route change; Modal renders one heading;
+        Home `mx-auto`; Video Studio player sticky within its column.
+  - [ ] designTokensInSync and copyConventions green; verify green;
+        LESSONS.
+- **Status:** open
+
+## T-117 — hygiene: dead code, raw colours, output collisions, a validator that production can switch off
+
+- **Spec:** folds T-101, T-104 and T-106 with the 2026-12-22 additions:
+  design found eight more raw colours (`Tutorial.tsx` scrim,
+  `Canvas.tsx`/`CropOverlay.tsx` shadows, `index.css` accent rgba,
+  `OutputPreview.tsx` `#000`, `bg-black` in RecordStudio/Player,
+  `bg-black/60` in MoodBoardPanel/ReferencePanel, ErrorBoundary's
+  off-palette red); QA found that clip names repeat (`clips.length+1`
+  after a delete) so two clips export to one path, and Reframe/PiP use
+  fixed names; `video:exportBatch` does not check `outputFilename` is a
+  bare filename; `assert.ts` turns every IPC validator into a warning
+  when `NODE_ENV=production` is set in the user's environment.
+- **Acceptance criteria:**
+  - [ ] T-101: `addClipFromRange` and `recording.save` deleted, tests
+        retargeted at `appendRange`.
+  - [ ] T-104 + the eight sites: every colour from tokens (`withAlpha`
+        for rgba; `theme()` in CSS); a structural test keeps raw hex/rgb/
+        `bg-black` out of `src/renderer` (tests excluded, the documented
+        ErrorBoundary exception listed explicitly with token values).
+  - [ ] T-106 + QA: one `uniqueOutputPath(dir, name)` in
+        `main/ffmpeg/paths.ts` adds ` (2)`, ` (3)` before the extension on
+        collision, used by export, GIF, concat, reframe, PiP; clip names
+        use the next unused number; `exportBatch` validates `cropRect` and
+        `basename(outputFilename) === outputFilename`; unit + Layer 5
+        (two jobs, two files) red first.
+  - [ ] `assert()` always throws; the production-warn branch removed; test.
+  - [ ] Ledger; verify + test:media green; LESSONS.
+- **Status:** open
+
+## T-118 — burned captions are sized against a 288-line script, and no export can carry them
+
+- **Spec:** 2026-12-22 streamer-workflow reviewer, confirmed against
+  libass behaviour: `subtitles=` on an SRT assumes PlayResY=288, so
+  `FontSize=56` ("TikTok bold") renders ~210 px on 1080p and ~373 px on
+  1080x1920; the default 32 is ~213 px on vertical; `MarginV=40` is ~267
+  px on vertical, under TikTok's UI. Cues have no word limit (a Whisper
+  segment can be a whole sentence). Captions burn only into the ORIGINAL
+  file; the platform exports and Clip Kit carry none, and burning first
+  then cropping cuts the text — so there is no path to the single most
+  posted artefact, a captioned vertical clip.
+- **Acceptance criteria:**
+  - [ ] `buildForceStyle` takes the output height and scales:
+        `FontSize = round(px * 288 / outputHeight)` so the number in the
+        panel is the pixel height on the OUTPUT; MarginV scales the same
+        way from a per-position pixel margin (bottom: 10% of height on
+        vertical, 5% on landscape); unit tests pin 1080p and 1080x1920.
+  - [ ] Transcript cues are re-chunked to at most 6 words / 2 lines
+        (shared pure helper, unit-tested) before the SRT is written.
+  - [ ] `ExportJobSpec` gains optional `captions: { srtPath, style }`;
+        `buildVideoFilter` appends `subtitles=` AFTER crop/scale with the
+        scaled style; the Export panel and Clip Kit offer "Burn captions"
+        when a transcript exists for the source; IPC validates the path
+        (assertSafeAbsolutePath, `.srt`); Layer 5 burns into a 1080x1920
+        export and asserts the frame differs from a control render — red
+        first.
+  - [ ] Ledger rows; verify + test:media green; LESSONS.
+- **Status:** open
+
+## T-119 — platform presets and the kit: 30 fps everywhere, no Shorts, vertical sources crushed for X/Facebook
+
+- **Spec:** 2026-12-22 streamer-workflow reviewer with sources. Every
+  preset forces `fps: 30` (YouTube: keep the source rate; 60 fps gameplay
+  is the norm) and the bitrate table is 30 fps's; there is no YouTube
+  Shorts preset in the grid, and the kit makes a Short only when the
+  source is already vertical (Shorts run to 3 min); from a vertical
+  source the kit centre-crops X and Facebook to 16:9, keeping ~32% of the
+  picture with no warning; kit thumbnails ignore the clip's crop and are
+  not 1280x720; the hook badge grades the clip's first 3 s, which the
+  scanner fills with 5 s of pre-roll, so it grades lead-in.
+- **Acceptance criteria:**
+  - [ ] Presets carry `maxFps: 60`; the runner emits
+        `-r min(sourceFps, maxFps)` and picks the bitrate row for the
+        resulting rate (1080p: 8M at ≤30, 12M at >30; vertical 1080x1920
+        the same; 720p: 5M/7.5M); presetTablesInSync and the grid
+        verdicts updated; Layer 5: a 60 fps source exports at 60 — red
+        first.
+  - [ ] A `youtube-shorts` preset (1080x1920, sweet spot 15-60 s, hard
+        limit 180 s) in both tables, the grid, and the kit (the kit makes
+        a Short from any source; the vertical-source swap becomes "YouTube
+        1080p -> Shorts" with the existing suffix); clipKit tests updated.
+  - [ ] From a vertical source the X and Facebook kit jobs keep 9:16
+        (both platforms accept vertical) — no centre crop; clipKit test red
+        first.
+  - [ ] Kit thumbnails apply the clip's crop and scale to 1280x720
+        (`extractFrame` takes an optional cropRect + size); unit on the
+        args, Layer 5 on the dimensions.
+  - [ ] The hook analysis window starts at the scanner's peak time
+        (clip start + pre-roll) when the clip came from the scanner;
+        unit.
+  - [ ] Ledger; verify + test:media green; LESSONS.
+- **Status:** open
+
+## T-120 — one recipe: Compile, GIF and Reframe run the clip the user built
+
+- **Spec:** folds T-105 with the 2026-12-22 streamer finding that
+  Reframe also ignores the clip's manual crop, speed, grade, text and
+  watermark and names its output without the clip (clip 2 overwrites
+  clip 1). After T-107 and T-117 land, the builders and the unique-name
+  helper exist to route all three through.
+- **Acceptance criteria:** T-105's criteria verbatim, plus: Reframe's
+  segment goes through `buildVideoFilter` (crop -> reframe strip ->
+  grade/overlays/zoom/shake -> watermark) with `clipSpeed`, and its
+  output name carries the clip name through `uniqueOutputPath`; Layer 5
+  red-first for speed on Reframe as well; LESSONS.
+- **Status:** open
+
+## T-121 — streamer features the review recommends (owner decision)
+
+- **Spec:** 2026-12-22 streamer-workflow reviewer. Not bugs — features
+  the five-minute loop wants. Listed for the owner to rank; none is
+  dispatched in this round.
+  1. Reframe layout "facecam over gameplay": two crop boxes stacked
+     into 9:16 (the corner webcam is cut in half or lost by every fixed
+     strip today).
+  2. Game/desktop audio capture on Windows (WASAPI loopback via
+     `desktopCapturer` audio or a loopback device) — gameplay clips
+     without game sound are rarely postable.
+  3. A global hotkey to stop recording and to drop a marker; markers
+     become clips.
+  4. Platform UI safe zones (TikTok/Reels/Shorts) in SafeZoneOverlay.
+  5. Thumbnail export: byte-size readout and a JPG suggestion over 2 MB.
+  6. An "even volume" (loudnorm -14) toggle on video export, default on
+     for short-form.
+  7. A processed-audio preview in Audio Studio so a setting can be heard
+     before export.
+  8. Auto-save recordings to a default folder and a persistent "Last
+     recording" card, removing the Save dialog from the hot path.
+- **Status:** open (needs owner ranking)
+
 ---
 
 ## Done
