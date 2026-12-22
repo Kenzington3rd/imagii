@@ -2511,6 +2511,24 @@ IMG-PREC.
   in range gets no `.srt` and the toast says so in the T-100 voice;
   unit test on the shifted text red first; the Clip Kit E2E asserts
   the bundled file's first cue time; ledger row; LESSONS.
+- **Status:** done (93a7932)
+
+## T-123 — a Clip Kit with burned captions also bundles the .srt, and says it twice
+
+- **Spec:** 2026-12-22 T-122 worker finding. With "Burn captions into
+  exports" on, the kit writes captioned videos AND the matching `.srt`
+  (T-122); a streamer who uploads both gets captions drawn twice, once
+  in the picture and once by the platform. And when the clip has
+  nothing said, two toasts fire: T-118's "saved without captions" and
+  T-122's "no captions fall inside this clip".
+- **Acceptance criteria:** when burn is on, the kit writes no `.srt`
+  and the success toast says the captions are in the videos; when burn
+  is off, the `.srt` is bundled as T-122 made it. A clip with nothing
+  said raises ONE toast whichever way burn is set, saying the videos
+  were saved with no captions because none fall inside the clip. The
+  kit button's title names which it will do. Unit tests on the message
+  selection red first; the Clip Kit E2E covers both settings; ledger
+  row; LESSONS.
 - **Status:** open
 
 ---
