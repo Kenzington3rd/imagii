@@ -260,7 +260,7 @@ export function ClipKitButton({ clip }: ClipKitButtonProps): JSX.Element | null 
             ? `Export this vertical clip for ${fileCount} platforms + 3 thumbnails into one folder (no YouTube 1080p: it gets a Short instead)${withCaptions}`
             : `Export this clip for all ${fileCount} platforms + 3 thumbnails into one folder${withCaptions}`
         }
-        className="text-xs px-2 py-1 rounded border border-accent/40 bg-accent/10 hover:bg-accent/20 text-accent disabled:opacity-50 inline-flex items-center gap-1.5"
+        className="text-xs px-2 py-1 rounded border border-accent/40 bg-accent/10 hover:bg-accent/20 text-ink-base disabled:opacity-50 inline-flex items-center gap-1.5"
       >
         <Icon name="package" size={13} />
         {running
@@ -289,7 +289,7 @@ export function ClipKitButton({ clip }: ClipKitButtonProps): JSX.Element | null 
           <span className="text-warn">
             <Icon name="warning" size={18} />
           </span>
-          <h2 className="text-lg font-semibold">This clip is long for some platforms</h2>
+          <div aria-hidden="true" className="text-lg font-semibold">This clip is long for some platforms</div>
         </div>
         <p className="text-sm text-ink-base mb-3">
           This clip is {formatClipLength(outputSec)}. It is longer than the typical limit for:
@@ -320,7 +320,7 @@ export function ClipKitButton({ clip }: ClipKitButtonProps): JSX.Element | null 
         title="Cancel Clip Kit"
         className="max-w-sm w-full p-5"
       >
-        <h2 className="text-lg font-semibold mb-2">Cancel Clip Kit</h2>
+        <div aria-hidden="true" className="text-lg font-semibold mb-2">Cancel Clip Kit</div>
         <p className="text-sm text-ink-base mb-4">
           Cancel the Clip Kit batch ({fileCount} exports + thumbnails)?
         </p>

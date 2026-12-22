@@ -107,6 +107,7 @@ export function CropControls({
           {PRESETS.map((m) => (
             <button
               key={m}
+              aria-pressed={aspect === m}
               className={`px-2 py-1 rounded ${
                 aspect === m ? 'bg-accent text-bg-base' : 'bg-bg-hover text-ink-base'
               }`}

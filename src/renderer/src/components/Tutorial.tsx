@@ -130,7 +130,12 @@ export function Tutorial({ def, onClose }: TutorialProps): JSX.Element | null {
       if (scrolled) return
       scrolled = true
       try {
-        ;(el as HTMLElement).scrollIntoView({ block: 'center', behavior: 'smooth' })
+        // T-116: an explicit 'smooth' beats the stylesheet's reduced-motion rule.
+        const still = window.matchMedia('(prefers-reduced-motion: reduce)').matches
+        ;(el as HTMLElement).scrollIntoView({
+          block: 'center',
+          behavior: still ? 'auto' : 'smooth'
+        })
       } catch {
         /* ignore */
       }
@@ -249,8 +254,12 @@ export function Tutorial({ def, onClose }: TutorialProps): JSX.Element | null {
             Skip
           </button>
         </div>
-        <h3 className="text-lg font-semibold mb-2">{step.title}</h3>
-        <p className="text-sm text-ink-base leading-relaxed">{step.body}</p>
+        {/* T-116: focus stays on Next between steps, so the new words have to
+            announce themselves. */}
+        <div aria-live="polite" aria-atomic="true">
+          <h3 className="text-lg font-semibold mb-2">{step.title}</h3>
+          <p className="text-sm text-ink-base leading-relaxed">{step.body}</p>
+        </div>
         <div className="flex items-center gap-2 mt-5">
           {stepIndex > 0 ? (
             <button

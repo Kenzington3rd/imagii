@@ -1,3 +1,4 @@
+import { ProgressBar } from '../../components/ProgressBar'
 import { useEffect, useState } from 'react'
 import toast from 'react-hot-toast'
 import { nanoid } from 'nanoid'
@@ -225,7 +226,7 @@ export function CaptionsPanel(): JSX.Element | null {
         icon="microphone"
         actions={
           <button
-            className="btn-primary px-3 py-1.5 text-xs disabled:opacity-50"
+            className="btn-ghost px-3 py-1.5 text-xs disabled:opacity-50"
             onClick={transcribe}
             disabled={running}
           >
@@ -306,7 +307,7 @@ export function CaptionsPanel(): JSX.Element | null {
               {!status?.modelInstalled ? (
                 <div className="flex flex-col gap-1.5 mt-1">
                   <button
-                    className="btn-primary px-3 py-1.5 text-xs disabled:opacity-50 self-start inline-flex items-center gap-1.5"
+                    className="btn-ghost px-3 py-1.5 text-xs disabled:opacity-50 self-start inline-flex items-center gap-1.5"
                     onClick={installModel}
                     disabled={installing}
                   >
@@ -321,17 +322,15 @@ export function CaptionsPanel(): JSX.Element | null {
                   </button>
                   {installing && installProgress ? (
                     <div className="flex items-center gap-2 text-xs">
-                      <div className="flex-1 h-1.5 bg-bg-hover rounded-full overflow-hidden">
-                        <div
-                          className="h-full bg-accent"
-                          style={{
-                            width: `${Math.round(installProgress.percent ?? 0)}%`
-                          }}
-                        />
-                      </div>
-                      <span className="font-mono w-10 text-right">
-                        {Math.round(installProgress.percent ?? 0)}%
-                      </span>
+                      <ProgressBar
+                        label="Caption model download"
+                        percent={installProgress.percent ?? null}
+                      />
+                      {installProgress.percent === undefined ? null : (
+                        <span className="font-mono w-10 text-right">
+                          {Math.round(installProgress.percent)}%
+                        </span>
+                      )}
                       <button
                         className="text-ink-dim hover:text-danger px-1"
                         onClick={() => void window.api.captions.cancelInstall()}
@@ -381,20 +380,10 @@ export function CaptionsPanel(): JSX.Element | null {
       {progress ? (
         <div className="flex items-center gap-2 text-xs text-ink-muted">
           <span>{captionPhaseLabel(progress.phase)}</span>
-          <div
-            className="flex-1 h-1.5 bg-bg-hover rounded-full overflow-hidden"
-            role="progressbar"
-            aria-label={captionPhaseLabel(progress.phase)}
-            aria-valuemin={0}
-            aria-valuemax={100}
-            aria-valuenow={determinate ? Math.round(percent) : undefined}
-          >
-            {determinate ? (
-              <div className="h-full bg-accent" style={{ width: `${Math.round(percent)}%` }} />
-            ) : (
-              <div className="h-full bg-accent progress-indeterminate" />
-            )}
-          </div>
+          <ProgressBar
+            label={captionPhaseLabel(progress.phase)}
+            percent={determinate ? percent : null}
+          />
           {determinate ? (
             <span className="font-mono w-10 text-right">{Math.round(percent)}%</span>
           ) : null}
@@ -466,7 +455,7 @@ export function CaptionsPanel(): JSX.Element | null {
             <label className="col-span-2 flex items-center gap-1.5">
               <span className="text-ink-muted w-14">Position</span>
               <select
-                className="bg-bg-base rounded px-2 py-0.5 flex-1"
+                className="input px-2 py-0.5 flex-1"
                 value={style.position}
                 onChange={(e) => updateStyle({ position: e.target.value as CaptionPosition })}
               >
@@ -515,7 +504,7 @@ export function CaptionsPanel(): JSX.Element | null {
               <Icon name="save" size={14} /> Save .srt
             </button>
             <button
-              className="btn-primary px-3 py-1 disabled:opacity-50"
+              className="btn-ghost px-3 py-1 disabled:opacity-50"
               onClick={burnIn}
               disabled={running || !srtPath}
             >

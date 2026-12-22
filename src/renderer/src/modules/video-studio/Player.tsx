@@ -284,7 +284,9 @@ export function Player({ onVideoElement }: PlayerProps): JSX.Element | null {
 
   return (
     <div
-      className="flex flex-col gap-3 outline-none focus:ring-2 focus:ring-accent"
+      className="flex flex-col gap-3"
+      role="group"
+      aria-label="Video preview"
       tabIndex={0}
       onKeyDown={onKeyDown}
     >

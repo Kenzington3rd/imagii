@@ -1,3 +1,4 @@
+import { ProgressBar } from '../../components/ProgressBar'
 import { useEffect, useState } from 'react'
 import toast from 'react-hot-toast'
 import { nanoid } from 'nanoid'
@@ -118,7 +119,7 @@ export function ExportDialog(): JSX.Element | null {
         <label className="flex items-center gap-1.5">
           <span className="text-ink-muted text-xs">Format</span>
           <select
-            className="bg-bg-base rounded px-2 py-1 disabled:opacity-50"
+            className="input px-2 py-1 disabled:opacity-50"
             value={format}
             onChange={(e) => setFormat(e.target.value as AudioOutputFormat)}
             disabled={Boolean(source.fromVideo && muxBack)}
@@ -135,7 +136,7 @@ export function ExportDialog(): JSX.Element | null {
           <label className="flex items-center gap-1.5">
             <span className="text-ink-muted text-xs">Bitrate</span>
             <select
-              className="bg-bg-base rounded px-2 py-1"
+              className="input px-2 py-1"
               value={bitrate}
               onChange={(e) => setBitrate(e.target.value)}
             >
@@ -192,25 +193,11 @@ export function ExportDialog(): JSX.Element | null {
           >
             {job.stopped ?? AUDIO_PASS_LABELS[job.pass]}
           </span>
-          <div
-            className="flex-1 h-1.5 bg-bg-hover rounded-full overflow-hidden"
-            role="progressbar"
-            aria-label="Audio export progress"
-            aria-valuemin={0}
-            aria-valuemax={100}
-            aria-valuenow={Math.round(job.percent)}
-          >
-            <div
-              className={`h-full ${
-                job.stopped === 'Canceled'
-                  ? 'bg-ink-dim'
-                  : job.stopped
-                    ? 'bg-danger-strong'
-                    : 'bg-accent'
-              }`}
-              style={{ width: `${Math.round(job.percent)}%` }}
-            />
-          </div>
+          <ProgressBar
+            label="Audio export progress"
+            percent={job.percent}
+            tone={job.stopped === 'Canceled' ? 'canceled' : job.stopped ? 'failed' : 'active'}
+          />
           <span className="font-mono text-xs text-ink-muted w-10 text-right">
             {Math.round(job.percent)}%
           </span>

@@ -21,14 +21,14 @@ export function Welcome({ onContinue }: WelcomeProps): JSX.Element {
   }, [])
 
   return (
-    <div className="h-full flex items-center justify-center px-6">
+    <main className="h-full flex items-center justify-center px-6">
       <div className="card max-w-xl w-full p-10 shadow-2xl text-center">
         <div className="flex justify-center mb-4 text-accent">
           <span className="w-16 h-16 rounded-2xl bg-accent/15 flex items-center justify-center">
             <Icon name="sparkle" size={34} />
           </span>
         </div>
-        <h1 className="text-4xl font-semibold mb-3">Hi Mike!</h1>
+        <h1 tabIndex={-1} className="text-4xl font-semibold mb-3">Hi Mike!</h1>
         <p className="text-ink-base mb-2">
           Welcome to <span className="font-semibold">imagii</span> — your free,
           local-first creative studio for streaming.
@@ -49,6 +49,6 @@ export function Welcome({ onContinue }: WelcomeProps): JSX.Element {
         </button>
         <p className="text-xs text-ink-dim mt-6">imagii v{version || '…'}</p>
       </div>
-    </div>
+    </main>
   )
 }

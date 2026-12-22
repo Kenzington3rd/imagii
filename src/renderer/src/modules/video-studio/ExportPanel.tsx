@@ -1,3 +1,4 @@
+import { ProgressBar } from '../../components/ProgressBar'
 import { useCallback, useEffect, useState } from 'react'
 import toast from 'react-hot-toast'
 import { nanoid } from 'nanoid'
@@ -362,7 +363,7 @@ export function ExportPanel(): JSX.Element | null {
       title="Cancel running jobs"
       className="max-w-sm w-full p-5"
     >
-      <h2 className="text-lg font-semibold mb-2">Cancel running jobs</h2>
+      <div aria-hidden="true" className="text-lg font-semibold mb-2">Cancel running jobs</div>
       <p className="text-sm text-ink-base mb-4">
         Cancel {countOf(remainingJobCount, 'running job')}?
       </p>
@@ -450,6 +451,7 @@ export function ExportPanel(): JSX.Element | null {
         <span className="text-ink-muted">Watermark:</span>
         <input
           type="text"
+          aria-label="Watermark handle"
           placeholder="@yourhandle (leave blank for none)"
           value={watermarkText}
           // T-113: saved as typed, cleared included, so Clip Kit always
@@ -458,11 +460,11 @@ export function ExportPanel(): JSX.Element | null {
             setWatermarkText(e.target.value)
             void window.api.settings.set('streamerHandle', e.target.value.trim())
           }}
-          className="flex-1 bg-bg-base rounded px-2 py-1 font-mono"
+          className="input flex-1 px-2 py-1 font-mono"
           maxLength={40}
         />
         <select
-          className="bg-bg-base rounded px-2 py-1"
+          className="input px-2 py-1"
           value={watermarkPosition}
           onChange={(e) => {
             const position = e.target.value as WatermarkSpec['position']
@@ -485,7 +487,8 @@ export function ExportPanel(): JSX.Element | null {
           type="text"
           value={filenameTemplate}
           onChange={(e) => setFilenameTemplate(e.target.value)}
-          className="flex-1 bg-bg-base rounded px-2 py-1 font-mono"
+          className="input flex-1 px-2 py-1 font-mono"
+          aria-label="File name pattern"
           placeholder="{source}_{clip}_{preset}"
         />
         <span className="text-ink-dim font-mono">
@@ -578,14 +581,12 @@ export function ExportPanel(): JSX.Element | null {
               <span className="flex-1 truncate">
                 {j.clipName} · {j.presetLabel}
               </span>
-              <div className="w-40 h-1.5 bg-bg-hover rounded-full overflow-hidden">
-                <div
-                  className={`h-full ${
-                    j.canceled ? 'bg-ink-dim' : j.error ? 'bg-danger-strong' : 'bg-accent'
-                  }`}
-                  style={{ width: `${Math.round(j.percent)}%` }}
-                />
-              </div>
+              <ProgressBar
+                label={`Export progress: ${j.clipName}, ${j.presetLabel}`}
+                percent={j.percent}
+                tone={j.canceled ? 'canceled' : j.error ? 'failed' : 'active'}
+                className="w-40"
+              />
               <span
                 className="font-mono text-xs text-ink-muted w-10 text-right"
                 role="status"

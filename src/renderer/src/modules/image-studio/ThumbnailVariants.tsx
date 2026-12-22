@@ -209,7 +209,7 @@ export function ThumbnailVariants({ open, onClose }: ThumbnailVariantsProps): JS
       className="w-full max-w-3xl max-h-[85vh] flex flex-col"
     >
       <div className="flex items-center justify-between p-4 border-b border-ink-dim/30">
-        <h2 className="text-lg font-semibold">Thumbnail variants</h2>
+        <div aria-hidden="true" className="text-lg font-semibold">Thumbnail variants</div>
         <button
           className="text-ink-dim hover:text-ink-base"
           onClick={onClose}

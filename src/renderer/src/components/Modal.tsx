@@ -141,6 +141,8 @@ export function Modal({
         className={`bg-bg-elevated border border-ink-dim/40 rounded-xl shadow-2xl outline-none ${className}`}
         onClick={(e) => e.stopPropagation()}
       >
+        {/* T-116: the dialog's ONE heading. Content that shows the title to
+            the eye marks that copy aria-hidden instead of adding a second. */}
         {title ? (
           <h2 id={titleId} className="sr-only">
             {title}

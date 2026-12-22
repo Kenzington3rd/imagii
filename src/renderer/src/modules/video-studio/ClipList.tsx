@@ -116,11 +116,12 @@ export function ClipList(): JSX.Element {
                 type="text"
                 value={clip.name}
                 onChange={(e) => renameClip(clip.id, e.target.value)}
-                className="bg-transparent flex-1 min-w-0 outline-none focus:bg-bg-base px-1 rounded text-sm"
+                className="input bg-transparent flex-1 min-w-0 focus:bg-bg-base px-1 text-sm"
                 aria-label={`Rename clip ${clip.name}`}
               />
               <button
                 onClick={() => selectClip(clip.id)}
+                aria-pressed={isSelected}
                 className="text-left flex items-center gap-3 text-xs text-ink-muted font-mono hover:text-ink-base"
                 title="Select clip"
                 aria-label={`Select clip ${clip.name}`}

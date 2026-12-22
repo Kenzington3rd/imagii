@@ -175,8 +175,9 @@ export function MoodBoardPanel(): JSX.Element {
             value={newName}
             onChange={(e) => setNewName(e.target.value)}
             onKeyDown={(e) => e.key === 'Enter' && onCreate()}
+            aria-label="New mood board name"
             placeholder="New board name…"
-            className="flex-1 min-w-0 bg-bg-base rounded px-2 py-1 text-sm"
+            className="input flex-1 min-w-0 px-2 py-1 text-sm"
           />
           <button
             className="btn-ghost px-3 py-1 text-sm"
@@ -292,13 +293,13 @@ export function MoodBoardPanel(): JSX.Element {
                           onError={() => markMissing([item.cachedThumbPath!])}
                         />
                       )}
-                      <div className="absolute inset-0 opacity-0 group-hover:opacity-100 transition-opacity bg-bg-base/60 flex flex-col items-center justify-center gap-2 p-2 text-center">
+                      <div className="absolute inset-0 opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 transition-opacity bg-bg-base/60 flex flex-col items-center justify-center gap-2 p-2 text-center">
                         <span className="text-xs text-ink-base line-clamp-2">{item.title}</span>
                         <button
-                          className="btn-primary px-3 py-1 text-xs"
+                          className="btn-ghost bg-bg-base px-3 py-1 text-xs"
                           onClick={() => void sendToCanvas(item)}
                         >
-                          → Canvas
+                          Add to canvas
                         </button>
                       </div>
                       <button
@@ -321,7 +322,7 @@ export function MoodBoardPanel(): JSX.Element {
               </div>
             )}
             <p className="text-xs text-ink-dim mt-2">
-              Hover an item and click → Canvas to drop it as a 40%-opacity reference layer. It is a guide only: exports leave it out.
+              Hover an item and click Add to canvas to drop it as a 40%-opacity reference layer. It is a guide only: exports leave it out.
             </p>
           </>
         ) : (

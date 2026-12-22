@@ -62,6 +62,7 @@ export function LevelsPanel(): JSX.Element {
           {COMPRESSOR_OPTIONS.map((opt) => (
             <button
               key={opt.value}
+              aria-pressed={chain.compressor === opt.value}
               className={`px-2 py-1.5 rounded border ${
                 chain.compressor === opt.value
                   ? 'bg-accent text-bg-base border-accent'
@@ -93,7 +94,7 @@ export function LevelsPanel(): JSX.Element {
               if (e.key === 'Enter') commitDraft()
             }}
             onClick={(e) => e.stopPropagation()}
-            className="bg-bg-base rounded px-1 py-0.5 w-16 text-center font-mono disabled:opacity-50"
+            className="input px-1 py-0.5 w-16 text-center font-mono disabled:opacity-50"
             disabled={!chain.loudnorm}
             aria-label="Loudness target (LUFS)"
           />{' '}
@@ -108,7 +109,7 @@ export function LevelsPanel(): JSX.Element {
           <label className="flex items-center gap-2 text-xs -mt-2">
             <span className="text-ink-muted">Platform</span>
             <select
-              className="bg-bg-base rounded px-2 py-1 flex-1"
+              className="input px-2 py-1 flex-1"
               value={lufsTargetToPresetId(chain.loudnormTargetLufs)}
               onChange={(e) => {
                 const choice = e.target.value

@@ -13,6 +13,7 @@ import { HotkeyOverlay } from './components/HotkeyOverlay'
 import { Icon } from './components/Icon'
 import { ReplaceWorkDialog } from './components/ReplaceWorkDialog'
 import { useAutosave } from './hooks/useAutosave'
+import { useFocusHeadingOnRoute } from './hooks/useFocusHeadingOnRoute'
 
 type Status = { phase: 'loading' } | { phase: 'welcome' } | { phase: 'ready' }
 
@@ -50,6 +51,7 @@ export function App(): JSX.Element {
   // Gating on `ready` keeps the welcome screen out of the autosave stream.
   // The empty-project skip is handled main-side via isSafeToAutosave.
   useAutosave({ enabled: status.phase === 'ready' })
+  useFocusHeadingOnRoute()
 
   useEffect(() => {
     let cancelled = false

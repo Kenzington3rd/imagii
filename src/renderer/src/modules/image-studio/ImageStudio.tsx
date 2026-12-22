@@ -73,11 +73,11 @@ export function ImageStudio(): JSX.Element {
   }, [selectedLayerId, removeLayer, setTool])
 
   return (
-    <div className="h-full overflow-hidden max-lg:overflow-auto [@media(max-height:720px)]:overflow-auto px-6 py-5 flex flex-col gap-4">
+    <main className="h-full overflow-hidden max-lg:overflow-auto [@media(max-height:720px)]:overflow-auto px-6 py-5 flex flex-col gap-4">
       <header className="flex items-center justify-between flex-shrink-0">
         <div>
           <HomeLink />
-          <h1 className="text-2xl font-semibold mt-1">Stream Graphics</h1>
+          <h1 tabIndex={-1} className="text-2xl font-semibold mt-1">Stream Graphics</h1>
         </div>
         <div className="flex items-center gap-2 text-sm">
           <button
@@ -124,6 +124,6 @@ export function ImageStudio(): JSX.Element {
       {tutorial.active ? (
         <Tutorial def={tutorial.def} onClose={tutorial.stop} />
       ) : null}
-    </div>
+    </main>
   )
 }

@@ -210,7 +210,9 @@ describe('Captions say what they do (T-89)', () => {
   it('progress prints a plain label, never the phase id, and has an indeterminate branch', () => {
     expect(panel).toMatch(/captionPhaseLabel\(progress\.phase\)/)
     expect(panel).not.toMatch(/\{progress\.phase\}/)
-    expect(panel).toMatch(/progress-indeterminate/)
+    // T-116: the sliding bar lives in ProgressBar; an unknown length passes null.
+    expect(panel).toMatch(/percent=\{determinate \? percent : null\}/)
+    expect(read('src/renderer/src/components/ProgressBar.tsx')).toMatch(/progress-indeterminate/)
   })
 
   it('main sends no invented progress number', () => {

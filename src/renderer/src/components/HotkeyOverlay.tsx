@@ -145,7 +145,7 @@ export function HotkeyOverlay(): JSX.Element | null {
       className="max-w-md w-full p-6 ring-1 ring-accent/40"
     >
       <div className="flex items-center justify-between mb-4">
-        <h2 className="text-lg font-semibold">Keyboard shortcuts</h2>
+        <div aria-hidden="true" className="text-lg font-semibold">Keyboard shortcuts</div>
         <button
           onClick={() => setOpen(false)}
           className="text-ink-dim hover:text-ink-base text-sm"

@@ -262,7 +262,8 @@ export function ExportDialog(): JSX.Element {
     <div className="card p-3 flex items-center gap-2 text-sm flex-wrap" data-tutorial="image-export">
       <PanelHeader icon="download">Export</PanelHeader>
       <select
-        className="bg-bg-base rounded px-2 py-1"
+        className="input px-2 py-1"
+        aria-label="File format"
         value={format}
         onChange={(e) => setFormat(e.target.value as FormatOption)}
       >
@@ -290,7 +291,7 @@ export function ExportDialog(): JSX.Element {
       <label className="flex items-center gap-1.5 text-xs">
         <span className="text-ink-muted">Scale</span>
         <select
-          className="bg-bg-base rounded px-1 py-0.5 disabled:opacity-50"
+          className="input px-1 py-0.5 disabled:opacity-50"
           value={scale}
           disabled={emotePack}
           title={emotePack ? 'The emote pack is always 28, 56 and 112 px' : undefined}

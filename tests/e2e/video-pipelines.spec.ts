@@ -2388,6 +2388,9 @@ test.describe('ExportPanel', () => {
       await expect(card.getByText('Failed', { exact: true })).toHaveCount(1)
       await expect(card.getByText('Canceled', { exact: true })).toHaveCount(0)
       await expect(card.locator('.w-40 > .bg-danger-strong')).toHaveCount(1) // the row's bar
+      // T-116: the row's bar says what it is, and how far it got.
+      const rowBar = card.getByRole('progressbar', { name: /^Export progress: / })
+      await expect(rowBar).toHaveAttribute('aria-valuenow', /^\d+$/)
       // …that OUTLIVES the toast: wait for the toaster to empty and look again.
       await expect(window.locator('[data-rht-toaster] [role="status"]')).toHaveCount(0, {
         timeout: 30_000
@@ -2401,6 +2404,7 @@ test.describe('ExportPanel', () => {
       copyFileSync(clipSrc, moved)
       await card.getByRole('button', { name: 'Export 1' }).click()
       await expectToast(window, 'Exported 1 file')
+      await expect(rowBar).toHaveAttribute('aria-valuenow', '100')
       await expect
         .poll(() => mp4sIn(outDir).length, { timeout: 540_000, intervals: [500] })
         .toBe(1)
@@ -3303,6 +3307,18 @@ test.describe('single-output panels', () => {
         .toBe(true)
       await expectToast(window, 'Saved the GIF')
       await expectRevealToast(window, app, output)
+      // T-116: an action toast has no timer, so someone tabbing to it gets
+      // there; it goes when they say so.
+      const reveal = window
+        .locator('[data-rht-toaster]')
+        .getByRole('button', { name: 'Show in folder', exact: true })
+      await window.waitForTimeout(10_000)
+      await expect(reveal, 'still there after 10 s').toBeVisible()
+      await window
+        .locator('[data-rht-toaster]')
+        .getByRole('button', { name: 'Dismiss', exact: true })
+        .click()
+      await expect(reveal).toHaveCount(0)
       const probe = await ffprobeJson(output)
       expect(probe.format?.format_name).toContain('gif')
       const v = videoStream(probe)

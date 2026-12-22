@@ -1,3 +1,4 @@
+import { ProgressBar } from '../../components/ProgressBar'
 import { useState } from 'react'
 import { nanoid } from 'nanoid'
 import toast from 'react-hot-toast'
@@ -123,7 +124,7 @@ export function PipPanel(): JSX.Element {
         <label className="flex flex-col gap-1">
           <span className="text-ink-muted">Position</span>
           <select
-            className="bg-bg-base rounded px-1 py-1"
+            className="input px-0.5 py-1"
             value={position}
             onChange={(e) => setPosition(e.target.value as Position)}
           >
@@ -139,7 +140,7 @@ export function PipPanel(): JSX.Element {
           <OutputDirLabel outDir={outDir} />
         </button>
         <button
-          className="btn-primary px-3 py-1.5 text-xs ml-auto disabled:opacity-50"
+          className="btn-ghost px-3 py-1.5 text-xs ml-auto disabled:opacity-50"
           disabled={running}
           onClick={run}
         >
@@ -158,13 +159,7 @@ export function PipPanel(): JSX.Element {
       </div>
       {/* Main has no measure of a composite's progress, so no number (T-89). */}
       {running ? (
-        <div
-          className="h-1.5 bg-bg-hover rounded-full overflow-hidden"
-          role="progressbar"
-          aria-label="Compositing"
-        >
-          <div className="h-full bg-accent progress-indeterminate" />
-        </div>
+        <ProgressBar label="Compositing" percent={null} className="" />
       ) : null}
     </div>
   )

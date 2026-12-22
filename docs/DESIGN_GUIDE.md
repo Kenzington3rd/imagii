@@ -92,12 +92,18 @@ finding in MoodBoardPanel's remove chip (2.93:1).
 
 ## Component patterns
 
-Three CSS component classes are defined in `styles/index.css`. Use them;
+Four CSS component classes are defined in `styles/index.css`. Use them;
 do not re-derive their styling inline.
 
-- **`.btn-primary`** — filled accent button. Primary action per surface.
+- **`.btn-primary`** — filled accent button. ONE per view: the main action
+  (Export, Search, Start recording), a dialog's answer, or an empty state's way
+  in. Panel actions beside it are `.btn-ghost` (T-116).
 - **`.btn-ghost`** — outlined button. Secondary actions.
 - **`.card`** — elevated surface: `bg-elevated`, dim border, rounded-xl.
+- **`.input`** — every text box, number box, select and textarea: `bg-base`
+  with an `ink-dim` border, because a borderless field on a card is 1.06:1
+  (`tests/unit/inputClass.test.ts`). Checkboxes, sliders and colour wells are
+  native, tinted by `color-scheme: dark` and `accent-color` on `:root`.
 
 Buttons that pair an icon with a label use
 `inline-flex items-center gap-1.5` (or `gap-2` at larger sizes).
@@ -198,8 +204,16 @@ imagii must look right on **1080p, 1440p (2K), and 4K** monitors.
 - Every icon-only button has a `title` or `aria-label`.
 - Decorative icons are `aria-hidden` (the `Icon` component does this
   automatically when no `title` is passed).
-- Interactive elements keep a visible focus ring (`focus:ring-2
-  focus:ring-accent` — baked into `.btn-*`).
+- One keyboard focus ring for everything: the global `:focus-visible` rule in
+  `styles/index.css` (accent, offset by `bg-base`). Don't add per-element
+  `focus:ring-*` or `outline-none`.
+- A chosen state carries `aria-pressed` (or `aria-current`), not colour alone.
+- A field has a `<label>` or `aria-label`; a placeholder is not a name.
+- Anything revealed by `group-hover` is revealed by `group-focus-within` too.
+- Each page is one `<main>` with an `<h1 tabIndex={-1}>`, focused when the
+  route changes (`hooks/useFocusHeadingOnRoute`).
+- `<Modal title>` draws the dialog's one heading; content that shows the title
+  visibly uses an `aria-hidden` element, not a second heading.
 - Color is never the only signal — pair it with text or an icon.
 
 ---

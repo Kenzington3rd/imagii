@@ -1,3 +1,4 @@
+import { ProgressBar } from '../../components/ProgressBar'
 import { useEffect, useMemo, useState } from 'react'
 import toast from 'react-hot-toast'
 import { parseChatLog } from '@shared/chatLog'
@@ -153,7 +154,7 @@ export function HighlightPanel(): JSX.Element | null {
         icon="bolt"
         actions={
           <button
-            className="btn-primary px-3 py-1.5 text-xs disabled:opacity-50"
+            className="btn-ghost px-3 py-1.5 text-xs disabled:opacity-50"
             onClick={scan}
             disabled={scanning}
           >
@@ -183,17 +184,16 @@ export function HighlightPanel(): JSX.Element | null {
             value={chatText}
             onChange={(e) => setChatText(e.target.value)}
             rows={3}
+            aria-label="Chat log"
             placeholder="[0:42] viewer1: POG&#10;[0:43] viewer2: NO WAY&#10;[0:43] viewer3: KEKW"
-            className="bg-bg-base rounded px-2 py-1 text-xs font-mono resize-y w-full mt-1.5"
+            className="input px-2 py-1 text-xs font-mono resize-y w-full mt-1.5"
           />
         ) : null}
       </div>
 
       {scanning ? (
         <div className="flex items-center gap-2 text-xs text-ink-muted">
-          <div className="flex-1 h-1.5 bg-bg-hover rounded-full overflow-hidden">
-            <div className="h-full bg-accent" style={{ width: `${Math.round(progress)}%` }} />
-          </div>
+          <ProgressBar label="Highlight scan progress" percent={progress} />
           <span className="font-mono w-10 text-right">{Math.round(progress)}%</span>
           {/* Round 17 B3: single-slot cancel, no jobId needed. */}
           <button
@@ -215,7 +215,7 @@ export function HighlightPanel(): JSX.Element | null {
                   {formatTime(h.startSec)} → {formatTime(h.endSec)}
                 </span>
                 <span
-                  className="font-mono px-1.5 py-0.5 rounded bg-accent/20 text-accent"
+                  className="font-mono px-1.5 py-0.5 rounded bg-accent/20 text-ink-base"
                   title="Combined score (0–100)"
                 >
                   {Math.round(h.combinedScore * 100)}

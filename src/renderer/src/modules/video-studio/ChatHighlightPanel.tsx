@@ -84,8 +84,9 @@ export function ChatHighlightPanel(): JSX.Element | null {
         value={chatText}
         onChange={(e) => setChatText(e.target.value)}
         rows={4}
+        aria-label="Chat log"
         placeholder="[0:42] viewer1: POG&#10;[0:42] viewer2: NO WAY&#10;[0:43] viewer3: WHAT"
-        className="bg-bg-base rounded px-2 py-1 text-xs font-mono resize-y"
+        className="input px-2 py-1 text-xs font-mono resize-y"
       />
       <div className="grid grid-cols-2 gap-2 text-xs">
         <label className="flex flex-col gap-1">
@@ -109,7 +110,7 @@ export function ChatHighlightPanel(): JSX.Element | null {
           />
         </label>
       </div>
-      <button className="btn-primary px-3 py-1.5 text-xs self-start" onClick={analyze}>
+      <button className="btn-ghost px-3 py-1.5 text-xs self-start" onClick={analyze}>
         Find chat spikes
       </button>
       {peaks && peaks.length > 0 ? (

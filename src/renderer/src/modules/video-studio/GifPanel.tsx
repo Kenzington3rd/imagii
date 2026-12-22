@@ -94,7 +94,7 @@ export function GifPanel(): JSX.Element | null {
         <label className="flex flex-col gap-1 text-xs">
           <span className="text-ink-muted">Width</span>
           <select
-            className="bg-bg-base rounded px-1 py-0.5"
+            className="input px-1 py-0.5"
             value={width}
             onChange={(e) => setWidth(Number(e.target.value))}
           >
@@ -108,7 +108,7 @@ export function GifPanel(): JSX.Element | null {
         <label className="flex flex-col gap-1 text-xs">
           <span className="text-ink-muted">Frame rate</span>
           <select
-            className="bg-bg-base rounded px-1 py-0.5"
+            className="input px-1 py-0.5"
             value={fps}
             onChange={(e) => setFps(Number(e.target.value))}
           >
@@ -123,7 +123,7 @@ export function GifPanel(): JSX.Element | null {
         <label className="flex flex-col gap-1 text-xs">
           <span className="text-ink-muted">Speed</span>
           <select
-            className="bg-bg-base rounded px-1 py-0.5"
+            className="input px-1 py-0.5"
             value={speed}
             onChange={(e) => setPicked({ clipId: clip.id, speed: Number(e.target.value) })}
           >
@@ -140,7 +140,7 @@ export function GifPanel(): JSX.Element | null {
           <OutputDirLabel outDir={outDir} />
         </button>
         <button
-          className="btn-primary px-4 py-1.5 ml-auto disabled:opacity-50"
+          className="btn-ghost px-4 py-1.5 ml-auto disabled:opacity-50"
           disabled={busy}
           onClick={exportGif}
           // The GIF job has no percent feed — this button label IS the

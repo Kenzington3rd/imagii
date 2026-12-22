@@ -33,6 +33,25 @@ coloured: expected 191 to be less than 12`; the text and watermark pixels are wi
 
 **Lesson.** When runners are moved onto one builder, move all of them, and check what each size in the recipe is
 measured in before drawing it on a smaller frame.
+## 2026-12-22 — T-116: the accessibility pass across the whole renderer
+
+### Bug (T-116) — light-blue controls, invisible focus, state told by colour, fields with no name
+
+- **Bug.** Checkboxes, sliders and scrollbars were Chromium light blue on the dark theme; most buttons had no
+  focus ring and the filled button's was accent on accent; fields on cards had no visible edge; chosen
+  buttons differed only by colour; 11 fields and one focusable area had no name; six-plus hand-drawn progress
+  bars were mostly silent to a screen reader; "Show in folder" vanished on a timer; hover-only actions were
+  invisible when tabbed to; dialogs announced two headings.
+- **Root cause.** Every panel wrote its own field, bar and state classes, and nothing read them as a set.
+  A guide line said focus rings were "baked into `.btn-*`", which covered neither raw buttons nor fields.
+- **Fix.** One place for each: `color-scheme`/`accent-color` and a global `:focus-visible` in `index.css`,
+  `.input`, `ProgressBar`, `useFocusHeadingOnRoute`, Modal's single heading, action toasts that stay until
+  "Dismiss", `aria-pressed`/`aria-label` where named.
+- **Test.** `tests/unit/inputClass.test.ts` (red: 54 bare fields) and `accessibleMarkup.test.ts` (red: 19 of
+  20), `savedToast.test.tsx`, and E2E in home-chrome, references, video-core and video-pipelines.
+- **Lesson.** **An affordance every control needs belongs in the stylesheet or in one component, with a test
+  that reads the whole tree.** A convention that each file has to remember is followed by some files.
+
 
 ---
 

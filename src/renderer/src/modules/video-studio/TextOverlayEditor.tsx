@@ -42,6 +42,7 @@ export function DraftNumberInput({
   return (
     <input
       {...rest}
+      className={`input ${rest.className ?? ''}`}
       type="number"
       min={min}
       max={Number.isFinite(max) ? max : undefined}
@@ -137,7 +138,8 @@ export function TextOverlayEditor(): JSX.Element | null {
               onChange={(e) =>
                 updateTextOverlay(clip.id, overlay.id, { text: e.target.value })
               }
-              className="bg-bg-base rounded px-2 py-1 text-sm outline-none focus:ring-1 focus:ring-accent"
+              className="input px-2 py-1 text-sm"
+              aria-label="Overlay text"
               placeholder="Caption"
             />
             {/* One field per row: the side column is 300 px at its narrowest. */}
@@ -149,7 +151,7 @@ export function TextOverlayEditor(): JSX.Element | null {
                   onChange={(e) =>
                     updateTextOverlay(clip.id, overlay.id, { font: e.target.value })
                   }
-                  className="bg-bg-base rounded px-1 py-0.5 flex-1 min-w-0"
+                  className="input px-1 py-0.5 flex-1 min-w-0"
                 >
                   {OVERLAY_FONTS.map((f) => (
                     <option key={f.id} value={f.id}>

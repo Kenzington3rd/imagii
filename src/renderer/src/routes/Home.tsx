@@ -68,93 +68,96 @@ async function handleLoad(): Promise<void> {
 export function Home(): JSX.Element {
   const undo = useGlobalUndo()
   return (
-    <div className="h-full overflow-auto px-10 py-12">
-      <header className="mb-10 flex items-start justify-between">
-        <div>
-          <h1 className="text-4xl font-semibold tracking-tight">imagii</h1>
-          <p className="text-ink-muted mt-2">
-            Hi Mike — pick a studio to get started.
-          </p>
-        </div>
-        <div className="flex items-center gap-2 text-sm">
-          <button
-            className="btn-ghost px-3 py-1.5 disabled:opacity-50 inline-flex items-center gap-1.5"
-            onClick={undo.undo}
-            disabled={!undo.canUndo}
-            title={`Undo last action (${undo.lastLabel})`}
-          >
-            <Icon name="undo" size={15} /> Undo
-          </button>
-          <button
-            className="btn-ghost px-3 py-1.5 disabled:opacity-50 inline-flex items-center gap-1.5"
-            onClick={undo.redo}
-            disabled={!undo.canRedo}
-            title="Redo"
-          >
-            <Icon name="redo" size={15} /> Redo
-          </button>
-          <span className="text-xs text-ink-dim mx-2">
-            last: {undo.lastLabel}
-          </span>
-          <button
-            className="btn-ghost px-3 py-1.5 inline-flex items-center gap-1.5"
-            onClick={handleLoad}
-          >
-            <Icon name="folder-open" size={15} /> Open project
-          </button>
-          <button
-            className="btn-ghost px-3 py-1.5 inline-flex items-center gap-1.5"
-            onClick={handleSave}
-          >
-            <Icon name="save" size={15} /> Save project
-          </button>
-        </div>
-      </header>
+    <main className="h-full overflow-auto px-10 py-12">
+      {/* T-116: centred, so a 4K window does not strand Home in its corner. */}
+      <div className="max-w-5xl mx-auto">
+        <header className="mb-10 flex items-start justify-between">
+          <div>
+            <h1 tabIndex={-1} className="text-4xl font-semibold tracking-tight">imagii</h1>
+            <p className="text-ink-muted mt-2">
+              Hi Mike — pick a studio to get started.
+            </p>
+          </div>
+          <div className="flex items-center gap-2 text-sm">
+            <button
+              className="btn-ghost px-3 py-1.5 disabled:opacity-50 inline-flex items-center gap-1.5"
+              onClick={undo.undo}
+              disabled={!undo.canUndo}
+              title={`Undo last action (${undo.lastLabel})`}
+            >
+              <Icon name="undo" size={15} /> Undo
+            </button>
+            <button
+              className="btn-ghost px-3 py-1.5 disabled:opacity-50 inline-flex items-center gap-1.5"
+              onClick={undo.redo}
+              disabled={!undo.canRedo}
+              title="Redo"
+            >
+              <Icon name="redo" size={15} /> Redo
+            </button>
+            <span className="text-xs text-ink-dim mx-2">
+              last: {undo.lastLabel}
+            </span>
+            <button
+              className="btn-ghost px-3 py-1.5 inline-flex items-center gap-1.5"
+              onClick={handleLoad}
+            >
+              <Icon name="folder-open" size={15} /> Open project
+            </button>
+            <button
+              className="btn-ghost px-3 py-1.5 inline-flex items-center gap-1.5"
+              onClick={handleSave}
+            >
+              <Icon name="save" size={15} /> Save project
+            </button>
+          </div>
+        </header>
 
-      <AutosaveRestore />
+        <AutosaveRestore />
 
-      <div className="grid grid-cols-1 md:grid-cols-2 gap-6 max-w-4xl">
-        <NavCard
-          to="/record"
-          title="Record"
-          description="Record your screen or a window, with your webcam and mic, to one video file. Game and desktop sound are not captured."
-          icon={<Icon name="record" size={26} />}
-          accent={withAlpha(DANGER_STRONG, 0.18)}
-        />
-        <NavCard
-          to="/video"
-          title="Video Studio"
-          description="Trim and clip video, then export for TikTok, Reels, YouTube, X, or Facebook."
-          icon={<Icon name="video" size={26} />}
-          accent={withAlpha(ACCENT, 0.18)}
-        />
-        <NavCard
-          to="/audio"
-          title="Audio Studio"
-          description="Clean noise, level volume, and polish audio to podcast quality."
-          icon={<Icon name="audio" size={26} />}
-          accent={withAlpha(INK_MUTED, 0.18)}
-        />
-        <NavCard
-          to="/image"
-          title="Stream Graphics"
-          description="Templates for thumbnails, Twitch overlays, banners, and emotes — start from a preset or import your own image."
-          icon={<Icon name="image" size={26} />}
-          accent={withAlpha(ACCENT_MUTED, 0.18)}
-        />
-        <NavCard
-          to="/references"
-          title="References"
-          description="Search inspiration, save mood boards, and drop them onto the canvas as reference layers."
-          icon={<Icon name="sparkle" size={26} />}
-          accent={withAlpha(INK_MUTED, 0.18)}
-        />
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+          <NavCard
+            to="/record"
+            title="Record"
+            description="Record your screen or a window, with your webcam and mic, to one video file. Game and desktop sound are not captured."
+            icon={<Icon name="record" size={26} />}
+            accent={withAlpha(DANGER_STRONG, 0.18)}
+          />
+          <NavCard
+            to="/video"
+            title="Video Studio"
+            description="Trim and clip video, then export for TikTok, Reels, YouTube, X, or Facebook."
+            icon={<Icon name="video" size={26} />}
+            accent={withAlpha(ACCENT, 0.18)}
+          />
+          <NavCard
+            to="/audio"
+            title="Audio Studio"
+            description="Clean noise, level volume, and polish audio to podcast quality."
+            icon={<Icon name="audio" size={26} />}
+            accent={withAlpha(INK_MUTED, 0.18)}
+          />
+          <NavCard
+            to="/image"
+            title="Stream Graphics"
+            description="Templates for thumbnails, Twitch overlays, banners, and emotes — start from a preset or import your own image."
+            icon={<Icon name="image" size={26} />}
+            accent={withAlpha(ACCENT_MUTED, 0.18)}
+          />
+          <NavCard
+            to="/references"
+            title="References"
+            description="Search inspiration, save mood boards, and drop them onto the canvas as reference layers."
+            icon={<Icon name="sparkle" size={26} />}
+            accent={withAlpha(INK_MUTED, 0.18)}
+          />
+        </div>
+
+        <footer className="mt-12 text-xs text-ink-dim">
+          imagii runs locally on your computer, except Reference Search and the one-time
+          caption model download, which go online. No accounts. No subscriptions.
+        </footer>
       </div>
-
-      <footer className="mt-12 text-xs text-ink-dim">
-        imagii runs locally on your computer, except Reference Search and the one-time
-        caption model download, which go online. No accounts. No subscriptions.
-      </footer>
-    </div>
+    </main>
   )
 }

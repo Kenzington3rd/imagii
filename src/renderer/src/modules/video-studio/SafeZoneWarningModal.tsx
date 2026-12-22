@@ -41,7 +41,7 @@ export function SafeZoneWarningModal(props: SafeZoneWarningModalProps): JSX.Elem
         <span className="text-warn">
           <Icon name="warning" size={18} />
         </span>
-        <h2 className="text-lg font-semibold">Some platforms will crop the picture</h2>
+        <div aria-hidden="true" className="text-lg font-semibold">Some platforms will crop the picture</div>
       </div>
       <p className="text-sm text-ink-base mb-3">
         Wide and tall platforms need different shapes. When you export one clip for both, the

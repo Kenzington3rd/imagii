@@ -46,6 +46,7 @@ export function CleanupPanel(): JSX.Element {
             <button
               key={opt.value}
               title={opt.description}
+              aria-pressed={chain.denoise === opt.value}
               className={`px-2 py-1.5 rounded border ${
                 chain.denoise === opt.value
                   ? 'bg-accent text-bg-base border-accent'
@@ -111,7 +112,7 @@ export function CleanupPanel(): JSX.Element {
           <label className="flex items-center gap-2 text-xs -mt-1 ml-6">
             <span className="text-ink-muted">Power-line frequency</span>
             <select
-              className="bg-bg-base rounded px-2 py-1 flex-1"
+              className="input px-2 py-1 flex-1"
               value={mains}
               onChange={(e) => patchChain({ humHz: Number(e.target.value) === 50 ? 50 : 60 })}
               aria-label="Power-line frequency"

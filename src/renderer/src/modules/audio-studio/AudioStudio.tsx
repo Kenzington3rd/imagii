@@ -85,11 +85,11 @@ export function AudioStudio(): JSX.Element {
   }
 
   return (
-    <div className="h-full overflow-auto px-8 py-6 flex flex-col gap-5">
+    <main className="h-full overflow-auto px-8 py-6 flex flex-col gap-5">
       <header className="flex items-center justify-between">
         <div>
           <HomeLink />
-          <h1 className="text-2xl font-semibold mt-1">Audio Studio</h1>
+          <h1 tabIndex={-1} className="text-2xl font-semibold mt-1">Audio Studio</h1>
         </div>
         <div className="flex items-center gap-2 text-sm">
           {source ? (
@@ -129,7 +129,7 @@ export function AudioStudio(): JSX.Element {
             <div className="card p-3 flex items-center gap-2 text-sm" data-tutorial="audio-fixwizard">
               <span className="text-ink-muted">Not sure what to enable?</span>
               <button
-                className="btn-primary px-3 py-1.5 text-sm ml-auto inline-flex items-center gap-1.5"
+                className="btn-ghost px-3 py-1.5 text-sm ml-auto inline-flex items-center gap-1.5"
                 onClick={() => setShowFixWizard(true)}
               >
                 <Icon name="sparkle" size={15} /> Help me fix this
@@ -173,6 +173,6 @@ export function AudioStudio(): JSX.Element {
       {tutorial.active ? (
         <Tutorial def={tutorial.def} onClose={tutorial.stop} />
       ) : null}
-    </div>
+    </main>
   )
 }

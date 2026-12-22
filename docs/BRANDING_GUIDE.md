@@ -155,10 +155,11 @@ SAME verb, and the toast that follows uses its past tense.
 - **The completion verb is "Saved" or "Exported"**, plus what and, where it
   helps, where: "Saved the GIF", "Exported 4 files". Never "done", "finished" or
   "ready" for a file that was written.
-- **A toast that carries the ONLY way to do something lasts at least 8 s** and
-  names the action in full: "Show in folder", never a bare "Show"; "Edit in
-  Video Studio". The default 2 s is a notification, not a place to keep a
-  button. `lib/savedToast.tsx` is the one helper that does this.
+- **A toast that carries the ONLY way to do something stays until dismissed**
+  (it ends in "Dismiss") and names the action in full: "Show in folder", never
+  a bare "Show"; "Edit in Video Studio". Any timer takes the button away from
+  someone using the keyboard. A plain confirmation keeps its timer.
+  `lib/savedToast.tsx` is the one helper that does this.
 - A canceled job is neutral ("Export canceled.") and says what survived; it is
   never a red error toast.
 

@@ -87,7 +87,7 @@ export function FixWizard({ open, onClose }: FixWizardProps): JSX.Element | null
         title="Ready to apply"
         className="w-full max-w-md p-6 ring-1 ring-accent/40"
       >
-        <h2 className="text-lg font-semibold mb-2">Ready to apply</h2>
+        <div aria-hidden="true" className="text-lg font-semibold mb-2">Ready to apply</div>
           <p className="text-sm text-ink-muted mb-4">
             Based on your answers, imagii will set:
           </p>
@@ -150,7 +150,7 @@ export function FixWizard({ open, onClose }: FixWizardProps): JSX.Element | null
           Close
         </button>
       </div>
-      <h2 className="text-lg font-semibold mb-4">{q.question}</h2>
+      <div aria-hidden="true" className="text-lg font-semibold mb-4">{q.question}</div>
       <div className="flex flex-col gap-2">
         {q.options.map((opt) => (
           <button

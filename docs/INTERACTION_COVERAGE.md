@@ -2227,3 +2227,34 @@ E2E names are "T-113: ..." in `video-core.spec.ts` unless stated.
   reaches the GIF" proves the panel hands over the clip. Text and watermark pixels need `drawtext`: a win32-gated
   Layer 5 case, plus `gif.test.ts` for the graph.
 
+## Dispositions — T-116 (renderer-wide focus, names, states, toasts, landmarks)
+
+Markup-wide rules (every field has `.input` and a name; chosen buttons carry `aria-pressed`/`aria-current`;
+one `ProgressBar`; hover actions appear on focus; one heading per dialog; one `<main>` and focusable `<h1>`
+per page; one filled button per view) are read from the source by `inputClass.test.ts` and
+`accessibleMarkup.test.ts`. Existing rows' end-state specs still drive the same controls.
+
+- **All - keyboard focus ring (NEW, global):** references.spec.ts canvas test asserts a ring on a tabbed-to
+  button. Its look on other controls, the accent-coloured native checkboxes/sliders/scrollbars and the field
+  borders are CSS, pinned by the stylesheet test; not pixel-asserted.
+- **All - change of page focuses the `<h1>` (NEW):** home-chrome.spec.ts '... focuses its heading, and the
+  first page does not (T-116)', all five studios and back, plus Home centred at 3840 wide.
+- **All - action toast "Show in folder" / "Edit in Video Studio" (no timer now) and "Dismiss" (NEW):**
+  video-pipelines.spec.ts gif test: still there after 10 s, gone on Dismiss. "Edit in Video Studio" closing
+  its own toast: `savedToast.test.tsx`.
+- **Video - Export queue bar (now a named `progressbar`):** video-pipelines.spec.ts T-84 failed-export test
+  (value, red tone, 100 on success).
+- **Video - Captions, Reframe, PiP, Importer bars; Audio export bar:** existing specs by role.
+- **Video - Highlight scan bar, Captions model download bar; Record saving bar (now `progressbar`s):** role
+  declared once in `ProgressBar.tsx`; these three instances are not asserted by role. The model download is
+  live network.
+- **Video - preview column stays in view (NEW layout):** video-core.spec.ts '... Export stays reachable
+  (T-116)' at 1920x1080 and 2560x1440.
+- **References - mood board "Add to canvas" (renamed from "-> Canvas", revealed on focus):** references.spec.ts
+  tabs to it, checks it is visible, presses Enter. The search result "Save" overlay shares the class; its
+  results need live network (source test only).
+- **Tutorial - step text (`aria-live`):** home-chrome.spec.ts Video tutorial run. The reduced-motion scroll
+  is source-pinned only (HL: OS preference).
+- **aria-pressed / aria-label additions:** source tests; the screen-reader output itself is HL.
+- **Video - Player keyboard area (now named "Video preview"):** existing transport specs.
+

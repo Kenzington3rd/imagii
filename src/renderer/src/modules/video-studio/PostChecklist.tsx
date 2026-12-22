@@ -216,7 +216,7 @@ export function PostChecklist(_p: PostChecklistProps = {}): JSX.Element {
       <div className="border-b border-ink-dim/30 pb-3 flex flex-col gap-2">
         <PanelHeader icon="text">Hashtag pack</PanelHeader>
         <select
-          className="bg-bg-base rounded px-2 py-1 text-xs"
+          className="input px-2 py-1 text-xs"
           value={hashtagPick}
           onChange={(e) => setHashtagPick(e.target.value as keyof typeof HASHTAG_TEMPLATES)}
           aria-label="Hashtag pack"
@@ -245,16 +245,18 @@ export function PostChecklist(_p: PostChecklistProps = {}): JSX.Element {
         <div className="flex flex-col gap-1.5">
           <input
             type="text"
+            aria-label="Clip name"
             placeholder="Clip name"
             value={outputName}
             onChange={(e) => setOutputName(e.target.value)}
-            className="bg-bg-base rounded px-2 py-1 text-xs"
+            className="input px-2 py-1 text-xs"
           />
           <div className="flex items-center gap-1.5 flex-wrap">
             {['YouTube', 'Reels', 'TikTok', 'X', 'Twitch', 'Discord'].map((p) => (
               <button
                 key={p}
                 onClick={() => togglePlatform(p)}
+                aria-pressed={platforms.includes(p)}
                 className={`px-2 py-0.5 rounded border text-xs ${
                   platforms.includes(p)
                     ? 'bg-accent text-bg-base border-accent'
@@ -266,13 +268,14 @@ export function PostChecklist(_p: PostChecklistProps = {}): JSX.Element {
             ))}
           </div>
           <textarea
+            aria-label="Post notes"
             placeholder="Notes (caption, time, etc.)"
             value={notes}
             onChange={(e) => setNotes(e.target.value)}
             rows={2}
-            className="bg-bg-base rounded px-2 py-1 text-xs resize-y"
+            className="input px-2 py-1 text-xs resize-y"
           />
-          <button className="btn-primary px-3 py-1 text-xs self-start" onClick={add}>
+          <button className="btn-ghost px-3 py-1 text-xs self-start" onClick={add}>
             + Log post
           </button>
         </div>
@@ -307,7 +310,7 @@ export function PostChecklist(_p: PostChecklistProps = {}): JSX.Element {
                       type="number"
                       value={e.performance?.[f] ?? 0}
                       onChange={(ev) => updatePerf(e.id, f, Number(ev.target.value) || 0)}
-                      className="bg-bg-base rounded px-1 py-0.5 w-16"
+                      className="input px-1 py-0.5 w-16"
                     />
                   </label>
                 ))}

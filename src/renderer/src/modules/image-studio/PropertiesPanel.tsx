@@ -30,7 +30,7 @@ export function PropertiesPanel(): JSX.Element | null {
           type="text"
           value={layer.name}
           onChange={(e) => updateLayer(layer.id, { name: e.target.value })}
-          className="flex-1 min-w-0 bg-bg-base rounded px-2 py-1"
+          className="input flex-1 min-w-0 px-2 py-1"
         />
       </label>
 
@@ -41,7 +41,7 @@ export function PropertiesPanel(): JSX.Element | null {
             type="number"
             value={Math.round(layer.x)}
             onChange={(e) => updateLayer(layer.id, { x: Number(e.target.value) })}
-            className="flex-1 min-w-0 bg-bg-base rounded px-1 py-0.5 font-mono"
+            className="input flex-1 min-w-0 px-1 py-0.5 font-mono"
           />
         </label>
         <label className="flex items-center gap-1.5">
@@ -50,7 +50,7 @@ export function PropertiesPanel(): JSX.Element | null {
             type="number"
             value={Math.round(layer.y)}
             onChange={(e) => updateLayer(layer.id, { y: Number(e.target.value) })}
-            className="flex-1 min-w-0 bg-bg-base rounded px-1 py-0.5 font-mono"
+            className="input flex-1 min-w-0 px-1 py-0.5 font-mono"
           />
         </label>
       </div>
@@ -69,7 +69,7 @@ export function PropertiesPanel(): JSX.Element | null {
             step={0.5}
             value={Number(layer.rotation.toFixed(2))}
             onChange={(e) => setRotation(layer.id, Number(e.target.value) || 0)}
-            className="w-20 bg-bg-base rounded px-1 py-0.5 font-mono"
+            className="input w-20 px-1 py-0.5 font-mono"
           />
         </label>
         <span className="text-ink-dim">°</span>
@@ -145,7 +145,7 @@ function PxField({
           if (px >= 1) onCommit(px)
         }}
         onBlur={() => setDraft(null)}
-        className="flex-1 min-w-0 bg-bg-base rounded px-1 py-0.5 font-mono"
+        className="input flex-1 min-w-0 px-1 py-0.5 font-mono"
       />
     </label>
   )
@@ -199,7 +199,7 @@ function FillField({ layer }: { layer: RectLayer | EllipseLayer }): JSX.Element 
         type="text"
         value={layer.fill}
         onChange={(e) => updateLayer(layer.id, { fill: e.target.value } as Partial<CanvasLayer>)}
-        className="flex-1 min-w-0 bg-bg-base rounded px-2 py-1 font-mono text-xs"
+        className="input flex-1 min-w-0 px-2 py-1 font-mono text-xs"
       />
     </label>
   )
@@ -217,7 +217,7 @@ function StrokeFields({ layer }: { layer: RectLayer | EllipseLayer | LineLayer }
           onChange={(e) =>
             updateLayer(layer.id, { stroke: e.target.value } as Partial<CanvasLayer>)
           }
-          className="flex-1 min-w-0 bg-bg-base rounded px-2 py-1 font-mono text-xs"
+          className="input flex-1 min-w-0 px-2 py-1 font-mono text-xs"
         />
       </label>
       <label className="flex items-center gap-2">
@@ -231,7 +231,7 @@ function StrokeFields({ layer }: { layer: RectLayer | EllipseLayer | LineLayer }
               strokeWidth: Number(e.target.value) || 0
             } as Partial<CanvasLayer>)
           }
-          className="w-20 bg-bg-base rounded px-1 py-0.5 font-mono"
+          className="input w-20 px-1 py-0.5 font-mono"
         />
       </label>
     </>
@@ -249,7 +249,7 @@ function TextFields({ layer }: { layer: TextLayer }): JSX.Element {
           onChange={(e) =>
             updateLayer(layer.id, { text: e.target.value } as Partial<CanvasLayer>)
           }
-          className="flex-1 min-w-0 bg-bg-base rounded px-2 py-1 min-h-[60px] resize-none"
+          className="input flex-1 min-w-0 px-2 py-1 min-h-[60px] resize-none"
         />
       </label>
       <label className="flex items-center gap-2">
@@ -263,7 +263,7 @@ function TextFields({ layer }: { layer: TextLayer }): JSX.Element {
               fontSize: Number(e.target.value) || 4
             } as Partial<CanvasLayer>)
           }
-          className="w-20 bg-bg-base rounded px-1 py-0.5 font-mono"
+          className="input w-20 px-1 py-0.5 font-mono"
         />
       </label>
       <label className="flex items-center gap-2">
@@ -274,7 +274,7 @@ function TextFields({ layer }: { layer: TextLayer }): JSX.Element {
           onChange={(e) =>
             updateLayer(layer.id, { fill: e.target.value } as Partial<CanvasLayer>)
           }
-          className="flex-1 min-w-0 bg-bg-base rounded px-2 py-1 font-mono text-xs"
+          className="input flex-1 min-w-0 px-2 py-1 font-mono text-xs"
         />
       </label>
     </>

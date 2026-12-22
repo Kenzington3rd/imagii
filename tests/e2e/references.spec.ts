@@ -915,7 +915,18 @@ test.describe('imagii References studio', () => {
         .toBe(8)
 
       // ── -> Canvas bridge ──
-      await window.getByRole('button', { name: /Canvas/ }).click()
+      // T-116: the action is drawn on hover. Tabbing to it has to draw it too.
+      const toCanvas = window.getByRole('button', { name: 'Add to canvas' })
+      const overlayOpacity = (): Promise<string> =>
+        toCanvas.evaluate((el) => getComputedStyle(el.parentElement as HTMLElement).opacity)
+      await window.mouse.move(0, 0)
+      await expect.poll(overlayOpacity).toBe('0')
+      await window.getByRole('button', { name: 'Delete', exact: true }).focus()
+      await window.keyboard.press('Tab')
+      await expect(toCanvas).toBeFocused()
+      await expect.poll(overlayOpacity).toBe('1')
+      expect(await toCanvas.evaluate((el) => getComputedStyle(el).boxShadow)).not.toBe('none')
+      await window.keyboard.press('Enter')
       await expect
         .poll(() => readToastLog(window))
         .toContain("Added to canvas as a reference \u2014 it won't be in your export")
@@ -1113,7 +1124,7 @@ test.describe('imagii References studio', () => {
       // The file goes behind the app's back first: the drop itself has to
       // notice, not only the clear button.
       rmSync(cachedThumbPath)
-      await window.getByRole('button', { name: /Canvas/ }).click()
+      await window.getByRole('button', { name: 'Add to canvas' }).click()
       await expect
         .poll(() => readToastLog(window))
         .toContain("This picture isn't cached yet — refresh thumbnails first")

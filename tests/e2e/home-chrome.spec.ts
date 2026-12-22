@@ -394,6 +394,48 @@ test.describe('T-21 Home, Welcome, and shared chrome', () => {
     }
   })
 
+  test('a change of page focuses its heading, and the first page does not (T-116)', async () => {
+    test.setTimeout(120_000)
+    const root = makeRoot('route-focus')
+    const userDataDir = path.join(root, 'userData')
+    seedUserData(userDataDir, {
+      welcomeSeen: true,
+      tutorialSeen: { video: true, audio: true, image: true, ai: true }
+    })
+    const app = await launchApp(userDataDir)
+    try {
+      const window = await app.firstWindow()
+      await waitForHome(window)
+      const focused = (): Promise<string> =>
+        window.evaluate(() => {
+          const el = document.activeElement
+          return `${el?.tagName}:${el?.tagName === 'H1' ? el.textContent : ''}`
+        })
+      expect(await focused()).toBe('BODY:')
+      for (const [link, heading] of [
+        ['Video Studio', 'Video Studio'],
+        ['Audio Studio', 'Audio Studio'],
+        ['Stream Graphics', 'Stream Graphics'],
+        ['Record', 'Record'],
+        ['References', 'References']
+      ] as const) {
+        await window.locator('a', { hasText: link }).first().click()
+        await expect.poll(focused).toBe(`H1:${heading}`)
+        await window.locator('a[href="#/home"]').first().click()
+        await expect.poll(focused).toBe('H1:imagii')
+      }
+
+      // Home sits in the middle of a 4K window, not in its corner.
+      await window.setViewportSize({ width: 3840, height: 2160 })
+      const box = await window.locator('main > div').boundingBox()
+      expect(box).not.toBeNull()
+      expect(Math.abs((box?.x ?? 0) - (3840 - (box?.x ?? 0) - (box?.width ?? 0)))).toBeLessThan(20)
+    } finally {
+      await app.close()
+      cleanup(root)
+    }
+  })
+
   test('HotkeyOverlay: ? opens the route table, the Esc button and Escape both close it', async () => {
     test.setTimeout(120_000)
     const root = makeRoot('hotkeys')
@@ -1326,6 +1368,10 @@ test.describe('T-21 Home, Welcome, and shared chrome', () => {
       // Auto-start after the first import, at step 1 with the real step copy.
       await expect(counter(1)).toBeVisible({ timeout: 20_000 })
       await expect(window.getByText('Welcome to Video Studio')).toBeVisible()
+      // T-116: focus stays on Next, so the step's words are a live region.
+      await expect(window.locator('div[role="dialog"] [aria-live="polite"]')).toContainText(
+        'Welcome to Video Studio'
+      )
       await window.screenshot({ path: path.join(SCREENSHOTS, 'home-04-tutorial.png') })
 
       // Next button.

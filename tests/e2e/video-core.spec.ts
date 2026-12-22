@@ -432,11 +432,6 @@ function canvasSnapshot(window: Page): Promise<{ w: number; h: number; url: stri
 }
 
 /**
- * A canvas of the given size carrying nothing but OutputPreview's own black
- * backdrop. Same size, same fill, same encoder — so a preview that still
- * matches this has drawn no video frame at all.
- */
-/**
  * The undrawn preview: OutputPreview lays down BG_BASE before the frame (pure
  * black until T-117). The reference must use the same colour or the "has a
  * frame yet?" poll passes on an empty canvas and the next snapshot differs.
@@ -1669,6 +1664,35 @@ test.describe('Video Studio core editing surface', () => {
       await expect(autoZoom).toBeChecked()
       await autoZoom.uncheck()
       await expect(autoZoom).not.toBeChecked()
+    } finally {
+      await app.close()
+    }
+  })
+
+  test('the preview stays in view while the side panels scroll, and Export stays reachable (T-116)', async () => {
+    test.setTimeout(120_000)
+    const { app, window } = await launchWithVideo('sticky')
+    try {
+      for (const size of [
+        { width: 1920, height: 1080 },
+        { width: 2560, height: 1440 }
+      ]) {
+        await window.setViewportSize(size)
+        const scrolled = await window.locator('main').evaluate((main) => {
+          main.scrollTop = main.scrollHeight
+          return main.scrollTop
+        })
+        expect(scrolled, `${size.height}: the side panels do scroll`).toBeGreaterThan(200)
+        const video = window.locator('video')
+        await expect(video).toBeInViewport({ ratio: 0.9 })
+        const exportButton = window.getByRole('button', { name: /^Export \d/ })
+        await exportButton.scrollIntoViewIfNeeded()
+        await expect(exportButton).toBeInViewport()
+        await window.locator('[data-tutorial="video-player"]').scrollIntoViewIfNeeded()
+        await window.screenshot({
+          path: path.join(SCREENSHOTS, `video-core-sticky-${size.height}.png`)
+        })
+      }
     } finally {
       await app.close()
     }

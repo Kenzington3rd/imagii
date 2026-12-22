@@ -1,3 +1,4 @@
+import { ProgressBar } from '../../components/ProgressBar'
 import { useEffect, useState, type DragEvent } from 'react'
 import toast from 'react-hot-toast'
 import { nanoid } from 'nanoid'
@@ -134,22 +135,7 @@ export function Importer(): JSX.Element {
       {converting.running ? (
         <div className="flex items-center gap-2 text-xs text-ink-muted mt-5 w-full max-w-md">
           <span>Converting for editing…</span>
-          <div
-            className="flex-1 h-1.5 bg-bg-hover rounded-full overflow-hidden"
-            role="progressbar"
-            aria-label={`Converting ${converting.fileName}`}
-            aria-valuemin={0}
-            aria-valuemax={100}
-            aria-valuenow={
-              converting.percent === null ? undefined : Math.round(converting.percent)
-            }
-          >
-            {converting.percent === null ? (
-              <div className="h-full bg-accent progress-indeterminate" />
-            ) : (
-              <div className="h-full bg-accent" style={{ width: `${converting.percent}%` }} />
-            )}
-          </div>
+          <ProgressBar label={`Converting ${converting.fileName}`} percent={converting.percent} />
           {converting.percent === null ? null : (
             <span className="font-mono w-10 text-right">{Math.round(converting.percent)}%</span>
           )}

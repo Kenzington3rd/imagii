@@ -327,7 +327,7 @@ Gather inspiration and grab ready-made stream assets. References has three tabs.
   caption model download. Hover a result and click **Save** to add it to the
   mood board you have selected. If you have no board yet, imagii asks you to
   name one first.
-- **Mood Boards** — your saved collections. Hover an item and click **→ Canvas**
+- **Mood Boards** — your saved collections. Hover an item and click **Add to canvas**
   to add it to the Stream Graphics canvas as a 40%-opacity reference layer. A
   reference is a guide only: it is tagged **reference — won't export** and is
   left out of exports.

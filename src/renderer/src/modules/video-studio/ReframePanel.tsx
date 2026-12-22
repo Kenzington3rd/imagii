@@ -1,3 +1,4 @@
+import { ProgressBar } from '../../components/ProgressBar'
 import { useEffect, useState } from 'react'
 import { nanoid } from 'nanoid'
 import { ensureVideoJobListeners, useVideoJobs, useVideoStore } from './store/videoStore'
@@ -138,6 +139,7 @@ export function ReframePanel(): JSX.Element | null {
             key={p.id}
             title={p.hint}
             onClick={() => setPosition(p.id)}
+            aria-pressed={position === p.id}
             className={`px-2 py-1.5 text-xs rounded border ${
               position === p.id
                 ? 'bg-accent text-bg-base border-accent'
@@ -153,7 +155,7 @@ export function ReframePanel(): JSX.Element | null {
           <OutputDirLabel outDir={outDir} />
         </button>
         <button
-          className="btn-primary px-4 py-1.5 ml-auto disabled:opacity-50"
+          className="btn-ghost px-4 py-1.5 ml-auto disabled:opacity-50"
           disabled={running}
           onClick={reframe}
         >
@@ -164,20 +166,10 @@ export function ReframePanel(): JSX.Element | null {
         <div className="flex items-center gap-2 text-xs text-ink-muted">
           <span>{reframePhaseLabel(phase)}</span>
           {/* Only the render can be measured; before it there is no number. */}
-          <div
-            className="flex-1 h-1.5 bg-bg-hover rounded-full overflow-hidden"
-            role="progressbar"
-            aria-label={reframePhaseLabel(phase)}
-            aria-valuemin={0}
-            aria-valuemax={100}
-            aria-valuenow={phase === 'rendering' ? Math.round(progress) : undefined}
-          >
-            {phase === 'rendering' || phase === 'done' ? (
-              <div className="h-full bg-accent" style={{ width: `${Math.round(progress)}%` }} />
-            ) : (
-              <div className="h-full bg-accent progress-indeterminate" />
-            )}
-          </div>
+          <ProgressBar
+            label={reframePhaseLabel(phase)}
+            percent={phase === 'rendering' || phase === 'done' ? progress : null}
+          />
           {phase === 'rendering' || phase === 'done' ? (
             <span className="font-mono w-10 text-right">{Math.round(progress)}%</span>
           ) : null}

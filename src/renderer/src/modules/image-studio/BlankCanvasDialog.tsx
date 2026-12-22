@@ -35,7 +35,7 @@ export function BlankCanvasDialog({ open, onClose }: BlankCanvasDialogProps): JS
   return (
     <Modal open={open} onClose={onClose} title="Blank canvas" className="w-full max-w-lg">
       <div className="flex items-center justify-between p-4 border-b border-ink-dim/30">
-        <h2 className="text-lg font-semibold">Blank canvas</h2>
+        <div aria-hidden="true" className="text-lg font-semibold">Blank canvas</div>
         <button className="text-ink-dim hover:text-ink-base" onClick={onClose}>
           Close
         </button>
@@ -73,7 +73,7 @@ export function BlankCanvasDialog({ open, onClose }: BlankCanvasDialogProps): JS
                 type="number"
                 value={width}
                 onChange={(e) => setWidth(e.target.value)}
-                className="w-24 bg-bg-base rounded px-2 py-1 font-mono"
+                className="input w-24 px-2 py-1 font-mono"
               />
             </label>
             <label className="flex items-center gap-1.5">
@@ -82,7 +82,7 @@ export function BlankCanvasDialog({ open, onClose }: BlankCanvasDialogProps): JS
                 type="number"
                 value={height}
                 onChange={(e) => setHeight(e.target.value)}
-                className="w-24 bg-bg-base rounded px-2 py-1 font-mono"
+                className="input w-24 px-2 py-1 font-mono"
               />
             </label>
             <label className="flex items-center gap-1.5">

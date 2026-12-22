@@ -114,7 +114,7 @@ export function CustomPresetManager({
       className="w-full max-w-2xl max-h-[80vh] flex flex-col"
     >
       <div className="flex items-center justify-between p-4 border-b border-ink-dim/30">
-        <h2 className="text-lg font-semibold">Custom export presets</h2>
+        <div aria-hidden="true" className="text-lg font-semibold">Custom export presets</div>
         <button
           className="text-ink-dim hover:text-ink-base"
           onClick={onClose}
@@ -141,7 +141,7 @@ export function CustomPresetManager({
                 placeholder="Preset name (e.g. Discord 1080p)"
                 value={name}
                 onChange={(e) => setName(e.target.value)}
-                className="bg-bg-base rounded px-2 py-1.5"
+                className="input px-2 py-1.5"
                 // M11 fix (round 15): the visible label "Preset name (e.g. …)"
                 // is the placeholder, which AT does not treat as a label.
                 aria-label="Custom preset name"
@@ -151,7 +151,7 @@ export function CustomPresetManager({
                 <select
                   value={base}
                   onChange={(e) => loadFromBase(e.target.value as PlatformId)}
-                  className="bg-bg-base rounded px-2 py-1 flex-1"
+                  className="input px-2 py-1 flex-1"
                 >
                   {ALL_PLATFORM_IDS.map((id) => (
                     <option key={id} value={id}>
@@ -169,7 +169,7 @@ export function CustomPresetManager({
                     min={64}
                     value={width}
                     onChange={(e) => setWidth(Number(e.target.value) || 64)}
-                    className="bg-bg-base rounded px-2 py-1"
+                    className="input px-2 py-1"
                   />
                 </label>
                 <label className="flex flex-col gap-1">
@@ -179,7 +179,7 @@ export function CustomPresetManager({
                     min={64}
                     value={height}
                     onChange={(e) => setHeight(Number(e.target.value) || 64)}
-                    className="bg-bg-base rounded px-2 py-1"
+                    className="input px-2 py-1"
                   />
                 </label>
                 <label className="flex flex-col gap-1">
@@ -190,7 +190,7 @@ export function CustomPresetManager({
                     max={120}
                     value={fps}
                     onChange={(e) => setFps(Number(e.target.value) || 30)}
-                    className="bg-bg-base rounded px-2 py-1"
+                    className="input px-2 py-1"
                   />
                 </label>
                 <label className="flex flex-col gap-1">
@@ -199,7 +199,7 @@ export function CustomPresetManager({
                     type="text"
                     value={videoBitrate}
                     onChange={(e) => setVideoBitrate(e.target.value)}
-                    className="bg-bg-base rounded px-2 py-1 font-mono"
+                    className="input px-2 py-1 font-mono"
                   />
                 </label>
                 <label className="flex flex-col gap-1">
@@ -208,7 +208,7 @@ export function CustomPresetManager({
                     type="text"
                     value={audioBitrate}
                     onChange={(e) => setAudioBitrate(e.target.value)}
-                    className="bg-bg-base rounded px-2 py-1 font-mono"
+                    className="input px-2 py-1 font-mono"
                   />
                 </label>
                 <p className="self-end text-ink-dim">

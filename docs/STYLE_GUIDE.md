@@ -65,7 +65,7 @@ Repeated UI is a component, not copy-paste:
 - **`AppToaster`** — the app-wide toast surface. Its cards are **click-through**
   (`TOAST_STYLE.pointerEvents: 'none'`, T-92): react-hot-toast draws each card with
   `pointer-events: auto`, so a toast over the Export button swallowed the click for its
-  whole life (2 s plain, 8 s for an action toast) and, because the library pauses a
+  whole life and, because the library pauses a
   hovered toast, indefinitely while the pointer rested on it. A button inside a toast
   opts back in with `pointer-events-auto` (`lib/savedToast.tsx` does). Mounted exactly once, in
   `App.tsx` beside `HotkeyOverlay`, so every route has it. Never mount a
@@ -145,13 +145,19 @@ Repeated UI is a component, not copy-paste:
   toast that carries the only way on from a finished file (T-92). The GIF,
   picture-in-picture, reframe and compilation panels and Record all raised a
   `toast.success` holding a bare "Show" button, which react-hot-toast removes after
-  2 s. The helper gives the toast `ACTION_TOAST_MS` (8 s) and the button the full
-  name "Show in folder"; `extra` adds Record's "Edit in Video Studio". `message`
+  2 s. The toast stays until dismissed (T-116: any timer loses the button for a
+  keyboard user), ends in a "Dismiss" button, and names the reveal in full,
+  "Show in folder"; `extra` adds Record's "Edit in Video Studio" (`dismisses:
+  true` closes the toast when the action leaves the page). `message`
   is a completion sentence with no trailing period ("Saved the GIF"). A panel never
   builds its own reveal button inside a toast —
   `tests/unit/copyConventions.test.ts` fails on a bare "Show" button and pins the
   panels to the helper. The wording rules (verbs, names, toast punctuation) are
   `BRANDING_GUIDE.md`, "Copy conventions".
+- **`<ProgressBar percent label tone? className?>`** (`components/ProgressBar.tsx`,
+  T-116) — the only progress bar. `percent: null` is the indeterminate slide with no
+  `aria-valuenow`; `tone` is `canceled` (neutral) or `failed` (red).
+  `tests/unit/accessibleMarkup.test.ts` fails on a hand-drawn percent fill.
 - **`countOf(n, singular, plural?)`** (`@shared/plural`) — the only way a number and
   its noun meet in copy. "1 clip(s)", "Found 1 candidates" and "5 msgs" were each
   a hand-written plural that read wrong at 1; `copyConventions.test.ts` fails on a

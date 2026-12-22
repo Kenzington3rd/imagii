@@ -136,7 +136,7 @@ export function CompilationPanel(): JSX.Element | null {
           <OutputDirLabel outDir={outDir} />
         </button>
         <button
-          className="btn-primary px-3 py-1.5 text-xs ml-auto disabled:opacity-50"
+          className="btn-ghost px-3 py-1.5 text-xs ml-auto disabled:opacity-50"
           disabled={busy || needsSecondClip}
           onClick={exportCompilation}
         >

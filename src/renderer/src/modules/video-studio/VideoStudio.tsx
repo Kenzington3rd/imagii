@@ -174,11 +174,11 @@ export function VideoStudio(): JSX.Element {
   }
 
   return (
-    <div className="h-full overflow-auto px-8 py-6 flex flex-col gap-5">
+    <main className="h-full overflow-auto px-8 py-6 flex flex-col gap-5">
       <header className="flex items-center justify-between">
         <div>
           <HomeLink />
-          <h1 className="text-2xl font-semibold mt-1">Video Studio</h1>
+          <h1 tabIndex={-1} className="text-2xl font-semibold mt-1">Video Studio</h1>
         </div>
         <div className="flex items-center gap-3 text-sm text-ink-muted">
           {source ? (
@@ -219,7 +219,10 @@ export function VideoStudio(): JSX.Element {
 
       {source ? (
         <div className="grid grid-cols-1 lg:grid-cols-[1fr_clamp(300px,18%,460px)] gap-5">
-          <div className="flex flex-col gap-4 min-w-0">
+          {/* T-116: the preview stays in view while the side panels scroll. The
+              column is never taller than the window and scrolls on its own, so
+              the Export panel under the preview is always reachable. */}
+          <div className="flex flex-col gap-4 min-w-0 self-start lg:sticky lg:top-4 lg:max-h-[calc(100vh-2rem)] lg:overflow-y-auto lg:p-1 lg:-m-1">
             <div data-tutorial="video-player"><Player onVideoElement={setVideoEl} /></div>
             <div data-tutorial="video-timeline"><Timeline /></div>
             <ExportPanel />
@@ -246,6 +249,6 @@ export function VideoStudio(): JSX.Element {
       {tutorial.active ? (
         <Tutorial def={tutorial.def} onClose={tutorial.stop} />
       ) : null}
-    </div>
+    </main>
   )
 }

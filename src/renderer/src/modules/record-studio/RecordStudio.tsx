@@ -1,3 +1,4 @@
+import { ProgressBar } from '../../components/ProgressBar'
 import { useEffect, useRef, useState } from 'react'
 import toast from 'react-hot-toast'
 import { useNavigate } from 'react-router-dom'
@@ -533,6 +534,7 @@ export function RecordStudio(): JSX.Element {
         // on from here, so this toast stays up long enough to use them.
         toastSaved(`Saved ${(result.sizeBytes / 1e6).toFixed(1)} MB`, result.outputPath, {
           label: 'Edit in Video Studio',
+          dismisses: true,
           onClick: () => {
             void editInVideoStudio(result.outputPath)
           }
@@ -626,7 +628,7 @@ export function RecordStudio(): JSX.Element {
   )
 
   return (
-    <div className="h-full overflow-auto px-8 py-6 flex flex-col gap-5">
+    <main className="h-full overflow-auto px-8 py-6 flex flex-col gap-5">
       <header className="flex items-center justify-between">
         <div>
           {/* Round 18 B: leaving mid-recording used to silently kill the
@@ -651,7 +653,7 @@ export function RecordStudio(): JSX.Element {
           >
             <HomeLink />
           </span>
-          <h1 className="text-2xl font-semibold mt-1">Record</h1>
+          <h1 tabIndex={-1} className="text-2xl font-semibold mt-1">Record</h1>
           <p className="text-xs text-ink-muted mt-1">
             Capture a screen or window, with optional webcam and mic — saved locally as MP4 (or WebM).
           </p>
@@ -702,7 +704,7 @@ export function RecordStudio(): JSX.Element {
                   </p>
                 ) : null}
                 <button
-                  className="btn-primary px-4 py-2 disabled:opacity-50"
+                  className="btn-ghost px-4 py-2 disabled:opacity-50"
                   onClick={chooseSource}
                   disabled={sourceSearch === 'searching'}
                 >
@@ -715,6 +717,7 @@ export function RecordStudio(): JSX.Element {
                   <button
                     key={s.id}
                     onClick={() => setSelectedSourceId(s.id)}
+                    aria-pressed={selectedSourceId === s.id}
                     className={`text-left card p-2 transition-colors ${
                       selectedSourceId === s.id ? 'border-accent ring-2 ring-accent/50' : ''
                     }`}
@@ -744,7 +747,7 @@ export function RecordStudio(): JSX.Element {
               </label>
               {includeMic && mics.length > 0 ? (
                 <select
-                  className="bg-bg-base rounded px-2 py-1 text-sm"
+                  className="input px-2 py-1 text-sm"
                   aria-label="Microphone"
                   value={selectedMicId ?? mics[0]?.deviceId ?? ''}
                   onChange={(e) => setSelectedMicId(e.target.value)}
@@ -772,7 +775,7 @@ export function RecordStudio(): JSX.Element {
               </label>
               {showCam && cams.length > 0 ? (
                 <select
-                  className="bg-bg-base rounded px-2 py-1 text-sm"
+                  className="input px-2 py-1 text-sm"
                   aria-label="Webcam"
                   value={selectedCamId ?? cams[0]?.deviceId ?? ''}
                   onChange={(e) => setSelectedCamId(e.target.value)}
@@ -800,7 +803,7 @@ export function RecordStudio(): JSX.Element {
                 <label className="flex items-center gap-2 text-xs">
                   <span className="text-ink-muted w-16">Corner</span>
                   <select
-                    className="bg-bg-base rounded px-2 py-1 text-sm flex-1"
+                    className="input px-2 py-1 text-sm flex-1"
                     value={webcamCorner}
                     onChange={(e) => {
                       const corner = e.target.value as WebcamCorner
@@ -907,12 +910,7 @@ export function RecordStudio(): JSX.Element {
               the convert reports progress, so only the convert gets a bar —
               a WebM save used to sit on this bar's 2% floor. */}
           {save.showProgress ? (
-            <div className="w-64 h-1.5 bg-bg-hover rounded-full overflow-hidden">
-              <div
-                className="h-full bg-accent"
-                style={{ width: `${Math.max(2, Math.round(savePercent))}%` }}
-              />
-            </div>
+            <ProgressBar label="Saving recording" percent={savePercent} className="w-64" />
           ) : null}
           <button
             className="btn-ghost px-3 py-1.5 text-sm disabled:opacity-50"
@@ -924,6 +922,6 @@ export function RecordStudio(): JSX.Element {
           {save.note ? <p className="text-xs text-ink-dim">{save.note}</p> : null}
         </div>
       ) : null}
-    </div>
+    </main>
   )
 }

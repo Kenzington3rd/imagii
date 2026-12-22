@@ -138,7 +138,7 @@ The sidebar also has: Output preview, Smart highlight finder (audio peaks), Chat
 
 ### ✨ References
 - **Reference Search** — DuckDuckGo image search with strict SafeSearch hard-coded ON. Click ★ on any result to save to a mood board.
-- **Mood boards** — local JSON-persisted boards. Hover an item and click **→ Canvas** to drop it as a 40%-opacity reference layer in Stream Graphics.
+- **Mood boards** — local JSON-persisted boards. Hover an item and click **Add to canvas** to drop it as a 40%-opacity reference layer in Stream Graphics.
 
 ---
 

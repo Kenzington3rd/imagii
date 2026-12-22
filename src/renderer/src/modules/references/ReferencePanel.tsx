@@ -90,7 +90,8 @@ export function ReferencePanel(): JSX.Element {
           value={query}
           onChange={(e) => setQuery(e.target.value)}
           onKeyDown={(e) => e.key === 'Enter' && submit()}
-          className="flex-1 min-w-0 bg-bg-base rounded px-3 py-2 text-sm outline-none focus:ring-2 focus:ring-accent"
+          className="input flex-1 min-w-0 px-3 py-2 text-sm"
+          aria-label="Search for references"
           placeholder="Search for inspiration… (e.g. minimalist mountain photography)"
         />
         <button className="btn-primary px-4 py-2 disabled:opacity-50" onClick={submit} disabled={loading}>
@@ -138,7 +139,7 @@ export function ReferencePanel(): JSX.Element {
                 className="w-full h-full object-cover"
                 referrerPolicy="no-referrer"
               />
-              <div className="absolute inset-0 opacity-0 group-hover:opacity-100 transition-opacity bg-bg-base/60 flex flex-col items-center justify-center gap-2 p-2 text-center">
+              <div className="absolute inset-0 opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 transition-opacity bg-bg-base/60 flex flex-col items-center justify-center gap-2 p-2 text-center">
                 <span className="text-xs text-ink-base line-clamp-2">{result.title}</span>
                 <span className="text-xs text-ink-dim">{result.source}</span>
                 {/* T-28: never disabled. "You have no board yet" is a reason
@@ -146,7 +147,7 @@ export function ReferencePanel(): JSX.Element {
                     disabled state is what made the first-save prompt
                     unreachable, and hid the fact that it was broken. */}
                 <button
-                  className="btn-primary px-3 py-1 text-xs inline-flex items-center gap-1.5"
+                  className="btn-ghost bg-bg-base px-3 py-1 text-xs inline-flex items-center gap-1.5"
                   onClick={() => saveResult(result)}
                 >
                   <Icon name="star" size={13} /> Save
