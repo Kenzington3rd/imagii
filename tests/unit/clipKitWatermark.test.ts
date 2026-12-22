@@ -41,13 +41,20 @@ function kitJobs(handle: unknown, corner: unknown) {
   })
 }
 
+/** The graph, plus the text main would write into its textfile (T-107). */
 function graphFor(job: ReturnType<typeof kitJobs>[number]): string {
-  return buildVideoFilter(
+  const texts: string[] = []
+  const graph = buildVideoFilter(
     job.clip,
     PLATFORM_PRESETS[job.preset],
     { width: SOURCE.width, height: SOURCE.height },
-    job.watermark
+    job.watermark,
+    (text) => {
+      texts.push(text)
+      return '/tmp/wm.txt'
+    }
   )
+  return [graph, ...texts].join('\n')
 }
 
 describe('the kit\'s jobs, through main\'s filter graph', () => {

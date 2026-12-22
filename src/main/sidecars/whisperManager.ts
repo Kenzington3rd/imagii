@@ -6,6 +6,8 @@ import { existsSync } from 'node:fs'
 import { net } from 'electron'
 import { extractAudioFromVideo } from '../audio/extract'
 import { ffmpegPath } from '../ffmpeg/paths'
+import { EVEN_DIMENSIONS_FILTER } from '../ffmpeg/filters'
+import { probeVideo } from '../ffmpeg/probe'
 import { cancelledOr, killAsCancelled } from '../ffmpeg/cancelMark'
 import {
   captionsOutputDir,
@@ -307,12 +309,27 @@ function buildForceStyle(style: CaptionStyle, legacyFontSizePct: number): string
   ].join(',')
 }
 
+/**
+ * How long the burn's output will be, or null when the source cannot be read
+ * (ffmpeg then reports the real problem, and the bar stays indeterminate).
+ */
+async function burnSeconds(
+  videoPath: string,
+  range: { startSec: number; endSec: number } | null
+): Promise<number | null> {
+  try {
+    const { duration } = await probeVideo(videoPath)
+    const seconds = range ? Math.min(range.endSec, duration) - range.startSec : duration
+    return seconds > 0 ? seconds : null
+  } catch {
+    return null
+  }
+}
+
 export async function runBurnIn(
   req: BurnInRequest,
   onProgress: CaptionsProgressListener
 ): Promise<{ outputPath: string; captioned: boolean }> {
-  onProgress({ jobId: req.jobId, phase: 'burning-in', percent: 5 })
-
   const style = req.style ?? DEFAULT_CAPTION_STYLE
   const forceStyle = buildForceStyle(style, req.fontSizePct)
 
@@ -324,6 +341,17 @@ export async function runBurnIn(
     req.startSec !== undefined && req.endSec !== undefined && req.endSec > req.startSec
       ? { startSec: req.startSec, endSec: req.endSec }
       : null
+
+  // T-107: progress is output time over output length, or no number at all.
+  const totalSec = await burnSeconds(req.videoPath, range)
+  const burningIn = (outSec: number): CaptionsProgress => ({
+    jobId: req.jobId,
+    phase: 'burning-in',
+    ...(totalSec === null
+      ? {}
+      : { percent: Math.max(0, Math.min(99, (outSec / totalSec) * 100)) })
+  })
+  onProgress(burningIn(0))
 
   // TWO TIMEBASES, ONE FILE (T-81 — the same bug class as T-74; see the
   // 2026-08-26 "TWO TIMEBASES, ONE FIELD" entry in docs/LESSONS_LEARNED.md).
@@ -376,10 +404,12 @@ export async function runBurnIn(
     // Round 18: full two-level escaping, unquoted. The old single-quoted form
     // broke on any SRT path containing an apostrophe (source filenames flow
     // into the SRT name untouched), killing the burn-in with a parse error.
-    const filter =
-      burnSrt === null
-        ? null
-        : `subtitles=${escapeSubtitlesPath(burnSrt)}:force_style='${forceStyle}'`
+    const filter = [
+      EVEN_DIMENSIONS_FILTER,
+      ...(burnSrt === null
+        ? []
+        : [`subtitles=${escapeSubtitlesPath(burnSrt)}:force_style='${forceStyle}'`])
+    ].join(',')
 
     const args: string[] = ['-y']
     if (range) {
@@ -388,15 +418,20 @@ export async function runBurnIn(
     args.push(
       '-i',
       req.videoPath,
-      ...(filter === null ? [] : ['-vf', filter]),
+      '-vf',
+      filter,
       '-c:v',
       'libx264',
       '-preset',
       'medium',
       '-pix_fmt',
       'yuv420p',
+      // T-107: the source may carry Opus or PCM, which players and upload
+      // sites reject inside an MP4.
       '-c:a',
-      'copy',
+      'aac',
+      '-b:a',
+      '192k',
       // B6 fix (round 15): the user-facing burn-in MP4 also needs faststart so
       // web players can seek without buffering the moov atom from the tail.
       '-movflags',
@@ -413,15 +448,9 @@ export async function runBurnIn(
       let stderr = ''
       child.stdout.setEncoding('utf8')
       child.stdout.on('data', (chunk: string) => {
+        // ffmpeg's `out_time_ms` is in MICROseconds despite its name.
         const m = chunk.match(/out_time_ms=(\d+)/)
-        if (m) {
-          const ms = Number(m[1]) / 1000
-          onProgress({
-            jobId: req.jobId,
-            phase: 'burning-in',
-            percent: Math.min(99, 5 + (ms / 1000) * 0.5)
-          })
-        }
+        if (m && totalSec !== null) onProgress(burningIn(Number(m[1]) / 1_000_000))
       })
       child.stderr.setEncoding('utf8')
       // B5 fix (round 16): bound the stderr accumulator at 16KB so an

@@ -3,7 +3,7 @@ import { writeFile, unlink } from 'node:fs/promises'
 import path from 'node:path'
 import { tmpdir } from 'node:os'
 import { ffmpegPath } from './paths'
-import { cropToFrame, even, type SourceDimensions } from './filters'
+import { cropToFrame, even, EVEN_DIMENSIONS_FILTER, type SourceDimensions } from './filters'
 import { probeVideo } from './probe'
 import { cancelledOr, killAsCancelled } from './cancelMark'
 import { assertDefined } from '../../shared/assert'
@@ -256,8 +256,12 @@ export async function runPipComposite(
   const x = position.includes('left') ? margin : `main_w-overlay_w-${margin}`
   const y = position.includes('top') ? margin : `main_h-overlay_h-${margin}`
   const filter =
-    `[1:v]scale=${overlayWidth}:-1[ov];` +
-    `[0:v][ov]overlay=${x}:${y}[v]`
+    `[0:v]${EVEN_DIMENSIONS_FILTER}[base];` +
+    `[1:v]scale=${overlayWidth}:-1,${EVEN_DIMENSIONS_FILTER}[ov];` +
+    `[base][ov]overlay=${x}:${y}[v]`
+  // T-107: the base decides how long the result is. `-shortest` let a longer
+  // overlay run on over a frozen last frame whenever the base had no audio.
+  const { duration: baseDuration } = await probeVideo(basePath)
 
   await new Promise<void>((resolve, reject) => {
     const child = spawn(
@@ -284,7 +288,8 @@ export async function runPipComposite(
         'aac',
         '-b:a',
         '192k',
-        '-shortest',
+        '-t',
+        baseDuration.toFixed(3),
         // B5 fix (round 15): PiP composite MP4 needs faststart so web players
         // don't stall while seeking the moov atom.
         '-movflags',

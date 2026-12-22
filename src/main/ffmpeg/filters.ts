@@ -1,5 +1,6 @@
 import type { Clip, CropRect, TextOverlay, WatermarkSpec, ColorGrade } from '../../shared/clip'
 import type { PlatformPreset } from './presets'
+import { escapeSubtitlesPath } from '../../shared/captions'
 
 export interface SourceDimensions {
   width: number
@@ -23,28 +24,34 @@ export function even(n: number): number {
 }
 
 /**
- * Escape arbitrary user text for FFmpeg's drawtext filter param.
- * Handles the well-known offenders (backslash, single-quote, colon,
- * percent) plus newlines / carriage returns — without the newline
- * handling, a multiline text overlay (or a watermark someone pasted
- * with embedded newlines) breaks the filter graph and the entire
- * export fails. We normalize to FFmpeg's `\n` escape sequence.
- *
- * Order matters: escape backslash FIRST so we don't double-escape
- * the `\\` we introduce for other replacements.
+ * T-107: libx264 with yuv420p refuses an odd-sized frame ("width not divisible
+ * by 2"), and window captures are often odd. Every graph that would otherwise
+ * hand libx264 the source's own size starts with this stage. It crops the one
+ * spare row or column instead of scaling: resampling 641 px to 640 would
+ * soften every letter of a screen capture to save one edge line.
  */
-function escapeDrawtext(text: string): string {
-  return text
-    .replace(/\\/g, '\\\\')
-    .replace(/'/g, "\\'")
-    .replace(/:/g, '\\:')
-    .replace(/%/g, '\\%')
-    .replace(/\r\n/g, '\\n')
-    .replace(/\n/g, '\\n')
-    .replace(/\r/g, '\\n')
+export const EVEN_DIMENSIONS_FILTER = 'crop=trunc(iw/2)*2:trunc(ih/2)*2'
+
+/**
+ * T-107: user text never enters a filter graph. drawtext reads it from a file
+ * (`textfile=`), and `expansion=none` prints `%` and `\` as typed, so no
+ * character can end a quoted value or be expanded. The builder stays pure: the
+ * caller owns the file and returns its path.
+ */
+export type TextFileFor = (text: string) => string
+
+const noTextFile: TextFileFor = () => {
+  throw new Error('buildVideoFilter: this clip has text but no textFile writer was given')
 }
 
-export const __testing__ = { escapeDrawtext, safeOverlaySize, safeOverlayColor }
+/** The `textfile=` options for `text`; only the PATH needs filter escaping. */
+function textSource(text: string, textFile: TextFileFor): string {
+  // A stray carriage return would be drawn as a glyph, so lines end in \n.
+  const file = textFile(text.replace(/\r\n?/g, '\n'))
+  return `textfile=${escapeSubtitlesPath(file)}:expansion=none`
+}
+
+export const __testing__ = { safeOverlaySize, safeOverlayColor }
 
 /** The user's manual crop as an even-pixel rectangle of the source. */
 function manualCropRegion(
@@ -227,17 +234,18 @@ function drawTextFilter(
   overlay: TextOverlay,
   preset: PlatformPreset,
   clipStartSec: number,
-  speed: number
+  speed: number,
+  textFile: TextFileFor
 ): string {
   const fontPath = 'C\\:/Windows/Fonts/arial.ttf'
   const x = Math.round(overlay.x * preset.width)
   const y = Math.round(overlay.y * preset.height)
-  const text = escapeDrawtext(overlay.text)
+  const text = textSource(overlay.text, textFile)
   const fontSize = safeOverlaySize(overlay.sizePx)
   const fontColor = safeOverlayColor(overlay.colorHex)
   const from = graphSeconds(overlay.startSec, clipStartSec, speed).toFixed(3)
   const to = graphSeconds(overlay.endSec, clipStartSec, speed).toFixed(3)
-  return `drawtext=fontfile='${fontPath}':text='${text}':fontsize=${fontSize}:fontcolor=${fontColor}:x=${x}:y=${y}:enable='between(t,${from},${to})'`
+  return `drawtext=fontfile='${fontPath}':${text}:fontsize=${fontSize}:fontcolor=${fontColor}:x=${x}:y=${y}:enable='between(t,${from},${to})'`
 }
 
 function colorGradeFilter(g: ColorGrade): string | null {
@@ -268,7 +276,13 @@ function autoZoomFilter(preset: PlatformPreset): string {
   // which would have resized portrait (TikTok/Reels) output back to
   // 1920x1080 landscape. zoompan defaults its output size to hd720
   // when `s` is omitted, so it must always be set to the preset dims.
-  return `zoompan=z='1.0+0.05*abs(sin(time*0.6))':d=1:s=${preset.width}x${preset.height}`
+  //
+  // T-107: zoompan restamps its output at 25 fps unless told otherwise, so a
+  // 30 fps clip ran 20% long against its own audio. `fps=` in front makes the
+  // input regular (VFR captures) and zoompan is told the same rate; x/y keep
+  // the zoom on the centre rather than the top-left corner.
+  const zoom = `z='1.0+0.05*abs(sin(time*0.6))':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)'`
+  return `fps=${preset.fps},zoompan=${zoom}:d=1:s=${preset.width}x${preset.height}:fps=${preset.fps}`
 }
 
 function hypeShakeFilter(): string {
@@ -282,10 +296,14 @@ function hypeShakeFilter(): string {
  * are pinned by the win32-gated T-51 tests in the Layer 5 suite (all four
  * corners, against a control render of the same source).
  */
-function watermarkFilter(spec: WatermarkSpec, preset: PlatformPreset): string {
+function watermarkFilter(
+  spec: WatermarkSpec,
+  preset: PlatformPreset,
+  textFile: TextFileFor
+): string {
   const fontPath = 'C\\:/Windows/Fonts/arialbd.ttf'
   const fontSize = Math.max(12, Math.round((spec.fontSizePct / 100) * preset.height))
-  const text = escapeDrawtext(spec.text)
+  const text = textSource(spec.text, textFile)
   const padding = 20
   let x: string
   let y: string
@@ -309,14 +327,15 @@ function watermarkFilter(spec: WatermarkSpec, preset: PlatformPreset): string {
       break
   }
   const alpha = Math.max(0, Math.min(1, spec.opacity)).toFixed(2)
-  return `drawtext=fontfile='${fontPath}':text='${text}':fontsize=${fontSize}:fontcolor=white@${alpha}:x=${x}:y=${y}:box=1:boxcolor=black@${(Number(alpha) * 0.4).toFixed(2)}:boxborderw=8`
+  return `drawtext=fontfile='${fontPath}':${text}:fontsize=${fontSize}:fontcolor=white@${alpha}:x=${x}:y=${y}:box=1:boxcolor=black@${(Number(alpha) * 0.4).toFixed(2)}:boxborderw=8`
 }
 
 export function buildVideoFilter(
   clip: Clip,
   preset: PlatformPreset,
   source: SourceDimensions,
-  watermark?: WatermarkSpec | null
+  watermark?: WatermarkSpec | null,
+  textFile: TextFileFor = noTextFile
 ): string {
   const parts: string[] = []
   const speed = clip.speedMultiplier && clip.speedMultiplier > 0 ? clip.speedMultiplier : 1
@@ -337,10 +356,10 @@ export function buildVideoFilter(
   for (const overlay of clip.textOverlays) {
     // `speed` is passed because `setpts` above already divided the graph's
     // clock by it — see the timebase note on drawTextFilter.
-    parts.push(drawTextFilter(overlay, preset, clip.startSec, speed))
+    parts.push(drawTextFilter(overlay, preset, clip.startSec, speed, textFile))
   }
   if (watermark && watermark.text.trim()) {
-    parts.push(watermarkFilter(watermark, preset))
+    parts.push(watermarkFilter(watermark, preset, textFile))
   }
   return parts.join(',')
 }

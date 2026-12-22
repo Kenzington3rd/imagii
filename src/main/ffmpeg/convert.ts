@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os'
 import { mkdir } from 'node:fs/promises'
 import { nanoid } from 'nanoid'
 import { ffmpegPath } from './paths'
+import { EVEN_DIMENSIONS_FILTER } from './filters'
 import { CancelledError } from '../../shared/cancel'
 
 /**
@@ -97,6 +98,8 @@ export function convertToMp4(
         '-y',
         '-i',
         inputPath,
+        '-vf',
+        EVEN_DIMENSIONS_FILTER,
         '-c:v',
         'libx264',
         '-preset',

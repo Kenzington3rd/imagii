@@ -1,5 +1,8 @@
 import { spawn, type ChildProcess } from 'node:child_process'
+import { mkdirSync, unlinkSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
+import { tmpdir } from 'node:os'
+import { nanoid } from 'nanoid'
 import { ffmpegPath } from './paths'
 import { resolveExportPreset } from './presets'
 import { buildVideoFilter, buildAudioSpeedFilter } from './filters'
@@ -32,7 +35,15 @@ export async function runExportJob(
   const preset = resolveExportPreset(job.preset, job.customPreset)
   const probe = await probeVideo(job.sourcePath)
   const source = { width: probe.width, height: probe.height }
-  const filterChain = buildVideoFilter(job.clip, preset, source, job.watermark)
+  // T-107: drawtext reads its text from these files; written just before the
+  // spawn and removed when the child is gone.
+  const textDir = path.join(tmpdir(), 'imagii-export')
+  const textFiles = new Map<string, string>()
+  const filterChain = buildVideoFilter(job.clip, preset, source, job.watermark, (text) => {
+    const file = path.join(textDir, `${nanoid()}.txt`)
+    textFiles.set(file, text)
+    return file
+  })
   const speedForDuration =
     job.clip.speedMultiplier && job.clip.speedMultiplier > 0 ? job.clip.speedMultiplier : 1
   // Progress is measured against OUTPUT time (ffmpeg's out_time), and a
@@ -91,6 +102,18 @@ export async function runExportJob(
 
   const startedAt = Date.now()
 
+  if (textFiles.size > 0) mkdirSync(textDir, { recursive: true })
+  for (const [file, text] of textFiles) writeFileSync(file, text, 'utf8')
+  const removeTextFiles = (): void => {
+    for (const file of textFiles.keys()) {
+      try {
+        unlinkSync(file)
+      } catch {
+        /* already gone; the startup sweep covers a locked one */
+      }
+    }
+  }
+
   return new Promise<ExportResult>((resolve, reject) => {
     const child = spawn(ffmpegPath, args, { windowsHide: true })
     activeJobs.set(job.jobId, child)
@@ -130,11 +153,13 @@ export async function runExportJob(
 
     child.on('error', (err) => {
       activeJobs.delete(job.jobId)
+      removeTextFiles()
       reject(cancelledOr(child, err))
     })
 
     child.on('close', (code) => {
       activeJobs.delete(job.jobId)
+      removeTextFiles()
       if (code === 0) {
         onProgress({ jobId: job.jobId, percent: 100 })
         resolve({

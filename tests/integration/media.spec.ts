@@ -3895,5 +3895,198 @@ describe('kept-WebM save (T-108)', () => {
     // Copied, not re-encoded.
     expect(probed.videoCodec).toBe('vp8')
     expect(probed.audioCodec).toBe('opus')
+
+// ---------------------------------------------------------------------------
+// T-107 — filter graphs that change the clip's length, drop its text, or
+// refuse its frame
+// ---------------------------------------------------------------------------
+
+describe('T-107: length, text, frame size, rotation, audio codec (real ffmpeg)', () => {
+  let odd641Src = '' // 641x361 VP8 + Opus webm, 3 s: an odd window capture
+  let sixtyFpsSrc = '' // 640x360 @ 60fps, black with a centred white square
+  let thirtyFpsSrc = '' // the same at 30fps
+
+  beforeAll(async () => {
+    odd641Src = path.join(workDir, 't107-odd.webm')
+    await ff([
+      '-y',
+      '-f', 'lavfi', '-i', 'testsrc2=size=642x362:rate=30:duration=3',
+      '-f', 'lavfi', '-i', 'sine=frequency=440:sample_rate=48000:duration=3',
+      // Cropped in 4:4:4 so the odd size survives; a 4:2:0 source rounds it.
+      '-vf', 'format=yuv444p,crop=641:361:exact=1,format=yuv420p',
+      '-c:v', 'libvpx', '-c:a', 'libopus', '-shortest', odd641Src
+    ])
+    const marker = async (rate: number): Promise<string> => {
+      const out = path.join(workDir, `t107-marker-${rate}.mp4`)
+      await ff([
+        '-y',
+        '-f', 'lavfi', '-i', `color=c=black:size=1920x1080:rate=${rate}:duration=5`,
+        '-f', 'lavfi', '-i', 'sine=frequency=440:sample_rate=48000:duration=5',
+        '-vf', 'drawbox=x=910:y=490:w=100:h=100:color=white:t=fill',
+        '-c:v', 'libx264', '-preset', 'ultrafast', '-pix_fmt', 'yuv420p',
+        '-c:a', 'aac', '-shortest', out
+      ])
+      return out
+    }
+    thirtyFpsSrc = await marker(30)
+    sixtyFpsSrc = await marker(60)
+    const fixture = (await ffprobeJson(odd641Src)).streams.find((s) => s.codec_type === 'video')
+    expect([fixture?.width, fixture?.height], 'the fixture really is odd').toEqual([641, 361])
+  }, 120_000)
+
+  async function videoSeconds(file: string): Promise<number> {
+    const info = await ffprobeJson(file)
+    return Number(info.streams.find((s) => s.codec_type === 'video')?.duration)
+  }
+
+  it.each([30, 60])(
+    'Auto Zoom on a %i fps source keeps the clip length and zooms on the centre',
+    async (rate) => {
+      const src = rate === 30 ? thirtyFpsSrc : sixtyFpsSrc
+      const clip = makeClip({ startSec: 0, endSec: 3, autoZoom: true })
+      const res = await runExportJob(makeJob(src, 'youtube', clip, `t107-zoom-${rate}`), () => {})
+      const seconds = await videoSeconds(res.outputPath)
+      expect(Math.abs(seconds - 3), `video stream is ${seconds} s for a 3 s clip`).toBeLessThan(0.1)
+      // 1.05x toward the top-left would push a centred square ~48px off centre.
+      const box = await brightBox(res.outputPath, 2.6, 1920, 1080)
+      expect(Math.abs(box.cx - 959.5), `marker centre x ${box.cx}`).toBeLessThan(6)
+      expect(Math.abs(box.cy - 539.5), `marker centre y ${box.cy}`).toBeLessThan(6)
+    }
+  )
+
+  /**
+   * The bundled linux build has no drawtext, so `textfile=<path>` is handed to
+   * `subtitles=filename=<path>`, byte for byte as production escaped it. The
+   * overlay text is itself a one-cue SRT holding an apostrophe, `%`, `:` and a
+   * backslash: ffmpeg must parse the graph, open the file main wrote, and paint
+   * it. The temp folder has a space and an apostrophe in its name.
+   */
+  it('text with an apostrophe parses the graph, is read from its file, and the file is removed', async () => {
+    const tmp = path.join(workDir, "O'Brien temp")
+    await mkdir(tmp, { recursive: true })
+    const before = { TMPDIR: process.env.TMPDIR, TEMP: process.env.TEMP, TMP: process.env.TMP }
+    Object.assign(process.env, { TMPDIR: tmp, TEMP: tmp, TMP: tmp })
+    const text = "1\n00:00:00,000 --> 00:00:03,000\nDon't miss: 50% \\ off\n"
+    let chain = ''
+    vi.resetModules()
+    vi.doMock('../../src/main/ffmpeg/filters', async () => {
+      const real = await vi.importActual<typeof import('../../src/main/ffmpeg/filters')>(
+        '../../src/main/ffmpeg/filters'
+      )
+      return {
+        ...real,
+        buildVideoFilter: (...args: Parameters<typeof real.buildVideoFilter>): string => {
+          chain = real.buildVideoFilter(...args)
+          return chain.replace(/drawtext=.*?:textfile=(.*?):expansion=none:.*$/, 'subtitles=filename=$1')
+        }
+      }
+    })
+    try {
+      const { runExportJob: run } = await import('../../src/main/ffmpeg/export')
+      const overlay: TextOverlay = {
+        id: 'o', text, font: 'Arial', sizePx: 48, colorHex: '#ffffff', x: 0, y: 0, startSec: 0, endSec: 3
+      }
+      const clip = makeClip({ startSec: 0, endSec: 3, textOverlays: [overlay] })
+      const res = await run(
+        { ...makeJob(flatGraySrc, 'youtube', clip, 't107-apostrophe'), outputFilename: 't107-text.mp4' },
+        () => {}
+      )
+      expect(chain).toContain('drawtext=')
+      expect(chain).not.toContain('miss')
+      const painted = await regionLuma(res.outputPath, 1, 'crop=1920:200:0:860')
+      expect(painted.max - painted.min, 'the file was read and rendered').toBeGreaterThan(100)
+      expect(await readdir(path.join(tmp, 'imagii-export'))).toEqual([])
+    } finally {
+      vi.doUnmock('../../src/main/ffmpeg/filters')
+      vi.resetModules()
+      for (const [k, v] of Object.entries(before)) {
+        if (v === undefined) delete process.env[k]
+        else process.env[k] = v
+      }
+    }
+  })
+
+  it.skipIf(process.platform !== 'win32')(
+    'drawtext accepts an overlay and watermark holding quotes, %, colon, backslash and a newline',
+    async () => {
+      const text = "Don't miss: 50% \\ off\nnow"
+      const overlay: TextOverlay = {
+        id: 'o', text, font: 'Arial', sizePx: 48, colorHex: '#ffffff', x: 0.1, y: 0.1, startSec: 0, endSec: 3
+      }
+      const clip = makeClip({ startSec: 0, endSec: 3, textOverlays: [overlay] })
+      const res = await runExportJob(
+        {
+          ...makeJob(flatGraySrc, 'youtube', clip, 't107-drawtext'),
+          watermark: { text, position: 'bottom-right', opacity: 0.85, fontSizePct: 3.5 },
+          outputFilename: 't107-drawtext.mp4'
+        },
+        () => {}
+      )
+      const painted = await regionLuma(res.outputPath, 1, 'crop=960:540:0:0')
+      expect(painted.max - painted.min).toBeGreaterThan(100)
+    }
+  )
+
+  it('converts a 641x361 source', async () => {
+    const out = path.join(workDir, 't107-converted.mp4')
+    await convertToMp4('import', odd641Src, out, () => {})
+    const v = (await ffprobeJson(out)).streams.find((s) => s.codec_type === 'video')
+    expect([v?.width, v?.height]).toEqual([640, 360])
+  })
+
+  it('burns captions into an odd-sized WebM/Opus source and writes AAC', async () => {
+    const srt = path.join(workDir, 't107.srt')
+    await writeFile(srt, '1\n00:00:00,200 --> 00:00:02,000\nhello\n', 'utf8')
+    const out = path.join(workDir, 't107-burned.mp4')
+    await runBurnIn(
+      { jobId: 't107-burn', videoPath: odd641Src, srtPath: srt, outputPath: out, fontSizePct: 4 },
+      () => {}
+    )
+    const streams = (await ffprobeJson(out)).streams
+    expect(streams.find((s) => s.codec_type === 'audio')?.codec_name).toBe('aac')
+    const v = streams.find((s) => s.codec_type === 'video')
+    expect([v?.width, v?.height]).toEqual([640, 360])
+  })
+
+  it('picture-in-picture onto an odd-sized base', async () => {
+    const out = path.join(workDir, 't107-pip-odd.mp4')
+    await runPipComposite('t107-pip-odd', odd641Src, pipOverlaySrc, out, {
+      overlayWidth: 201,
+      position: 'top-left',
+      margin: 10
+    })
+    const v = (await ffprobeJson(out)).streams.find((s) => s.codec_type === 'video')
+    expect([v?.width, v?.height]).toEqual([640, 360])
+  })
+
+  it.each([
+    ['longer', 7],
+    ['shorter', 1]
+  ])('picture-in-picture with a %s overlay is as long as the silent base', async (name, seconds) => {
+    const base = path.join(workDir, `t107-base-${name}.mp4`)
+    await ff([
+      '-y', '-f', 'lavfi', '-i', 'testsrc2=size=640x360:rate=30:duration=3',
+      '-c:v', 'libx264', '-preset', 'ultrafast', '-pix_fmt', 'yuv420p', base
+    ])
+    const overlay = path.join(workDir, `t107-overlay-${name}.mp4`)
+    await ff([
+      '-y', '-f', 'lavfi', '-i', `testsrc2=size=320x180:rate=30:duration=${seconds}`,
+      '-c:v', 'libx264', '-preset', 'ultrafast', '-pix_fmt', 'yuv420p', overlay
+    ])
+    const out = path.join(workDir, `t107-pip-${name}.mp4`)
+    await runPipComposite(`t107-pip-${name}`, base, overlay, out, {
+      overlayWidth: 160,
+      position: 'top-left',
+      margin: 10
+    })
+    const length = await videoSeconds(out)
+    expect(Math.abs(length - 3), `output is ${length} s for a 3 s base`).toBeLessThan(0.1)
+  })
+
+  it('probeVideo reports a rotated phone video as portrait', async () => {
+    const rotated = path.join(workDir, 't107-rotated.mp4')
+    await ff(['-y', '-display_rotation', '90', '-i', landscapeSrc, '-c', 'copy', rotated])
+    const p = await probeVideo(rotated)
+    expect([p.width, p.height]).toEqual([1080, 1920])
   })
 })

@@ -65,6 +65,38 @@ Entries are grouped by date. Most recent first.
   nothing is said has to be said, and then measured on the output: the earlier mix tests read the music and the
   total loudness, never the voice beside silence.
 
+## 2026-12-22 — T-107: filter graphs that changed a clip's length, dropped its text, or refused its frame
+
+Seven faults in the ffmpeg commands, each reproduced against the bundled binary. All of them sat behind
+green string-shape tests.
+
+> **Bug** — (1) Auto Zoom turned a 3 s clip into 3.6 s of video (7.2 s from 60 fps) against 3 s of audio,
+> and zoomed toward the top-left. (2) "Don't miss" broke an overlay or watermark; `%` was expanded and a
+> newline drawn as `n`. (3) A 641x361 window capture could not be converted, captioned or used as a PiP
+> base. (4) A rotated phone video was treated as landscape. (5) A longer PiP overlay ran on over a frozen
+> base. (6) Burn-in copied Opus/PCM audio into MP4. (7) Burn-in progress was an invented number.
+> **Root cause** — (1) `zoompan` restamps to 25 fps without `fps=`, and its `x`/`y` default to 0.
+> (2) `\'` does not escape anything inside a single-quoted filter value. (3) libx264 with yuv420p needs even
+> sides and only the preset-scaled paths guaranteed them. (4) ffprobe's `width`/`height` are the stored
+> pixels; rotation is separate metadata that ffmpeg applies before the filters. (5) `-shortest` only
+> compares OUTPUT streams, and the composited video is as long as its longest input. (6) `-c:a copy`.
+> (7) `out_time_ms` is microseconds, and no duration was read.
+> **Fix** — `fps=` before and inside `zoompan`, centred `x`/`y`. drawtext reads `textfile=` with
+> `expansion=none` from a per-job file under `imagii-export`; only the path is escaped
+> (`escapeSubtitlesPath`). One `EVEN_DIMENSIONS_FILTER` for convert, burn-in and PiP, which CROPS the spare
+> line rather than resampling every pixel of a screen capture. `probeVideo` swaps the sides at ±90/270.
+> PiP is bounded by `-t <base duration>`. Burn-in encodes AAC 192k. Progress is output time over the probed
+> length, and absent when the length cannot be read.
+> **Test** — `media.spec.ts` "T-107: ..." (nine cases, eight red before the fix; the shorter-overlay one is
+> a guard), `filters.test.ts` "drawtext text goes through textfile=", `probe.test.ts`,
+> `captionsProgress.test.ts` "progress is output time over the clip length".
+> **Lesson** — Do not escape user text into a filter graph; give the filter a file. Assert the OUTPUT's
+> duration for any filter that can restamp frames. Check that an "odd-sized" fixture really is odd: a 4:2:0
+> `testsrc2=size=641x361` silently encodes as 640x360, and the first version of these tests passed against
+> the bug because of it.
+
+---
+
 ## 2026-10-10 — T-96 + T-97 (round 57): a crop that stopped at the export grid, and a grid that judged the file instead of the picture
 
 Both tickets are the stragglers of round 50. T-83 made a manual crop "the frame an export starts from" and

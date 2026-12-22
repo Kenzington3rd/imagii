@@ -13,6 +13,8 @@ import { CAPTIONS_DIR_NAME, isShiftedSrtName } from '../shared/captions'
  *    audio:extractFromVideo IPC handler returns the path to the renderer
  *    without a matching cleanup hook, so each "extract audio from video"
  *    leaks one wav for the lifetime of the audio editing session).
+ *  - %TEMP%/imagii-export   — overlay and watermark text files (T-107);
+ *    removed after each export, so only a crash leaves any.
  *  - %TEMP%/imagii-concat   — per-segment mp4s + concat list files. Now
  *    cleaned up by runConcat's try/finally on every exit path, but a
  *    crashed imagii leaves leftovers.
@@ -32,7 +34,7 @@ import { CAPTIONS_DIR_NAME, isShiftedSrtName } from '../shared/captions'
 
 const STALE_THRESHOLD_MS = 6 * 60 * 60 * 1000
 
-const TEMP_SUBDIRS = ['imagii-audio', 'imagii-concat', 'imagii-import'] as const
+const TEMP_SUBDIRS = ['imagii-audio', 'imagii-concat', 'imagii-import', 'imagii-export'] as const
 
 /**
  * INIT-D (round 15): a save-time crash in recording.ts could leave a 100+ MB

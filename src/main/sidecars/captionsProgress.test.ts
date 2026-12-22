@@ -68,6 +68,15 @@ vi.mock('../audio/extract', () => ({
   })
 }))
 
+/** The source's length as ffprobe would report it; null = the probe fails. */
+let probedDuration: number | null = 40
+vi.mock('../ffmpeg/probe', () => ({
+  probeVideo: async () => {
+    if (probedDuration === null) throw new Error('ffprobe exit 1')
+    return { duration: probedDuration, width: 1920, height: 1080 }
+  }
+}))
+
 const { runTranscribe, runBurnIn } = await import('./whisperManager')
 
 const SRT =
@@ -77,6 +86,7 @@ beforeEach(() => {
   scratch = mkdtempSync(path.join(tmpdir(), 'imagii-t89-'))
   mkdirSync(path.join(scratch, 'captions'), { recursive: true })
   spawned.length = 0
+  probedDuration = 40
 })
 afterEach(() => {
   rmSync(scratch, { recursive: true, force: true })
@@ -188,13 +198,74 @@ describe('runBurnIn — says whether the file got captions (T-89)', () => {
     const res = await runBurnIn({ ...base(writeSrt()), startSec: 20, endSec: 25 }, () => undefined)
     expect(res.captioned).toBe(false)
     expect(res.outputPath).toBe(path.join(scratch, 'out.mp4'))
-    // The same fact from the other side: the argv has no filter at all.
-    expect(spawned[0]?.args).not.toContain('-vf')
+    // The same fact from the other side: the graph has no subtitle stage.
+    expect(spawned[0]?.args.join(' ')).not.toContain('subtitles=')
   })
 
   it('a range that ends just before the only cue starts is not captioned', async () => {
     succeed()
     const res = await runBurnIn({ ...base(writeSrt()), startSec: 5, endSec: 10 }, () => undefined)
     expect(res.captioned).toBe(false)
+  })
+})
+
+describe('runBurnIn — progress is output time over the clip length (T-107)', () => {
+  function writeSrt(): string {
+    const file = path.join(scratch, 'captions', 'p.srt')
+    writeFileSync(file, SRT, 'utf8')
+    return file
+  }
+
+  /** ffmpeg's `-progress` blocks: BOTH keys are microseconds. */
+  function reportsSeconds(...seconds: number[]): void {
+    onSpawn = (child) => {
+      for (const s of seconds) {
+        const us = Math.round(s * 1_000_000)
+        child.stdout.emit('data', `frame=1\nout_time_us=${us}\nout_time_ms=${us}\n`)
+      }
+      child.emit('close', 0)
+    }
+  }
+
+  async function percents(extra: { startSec?: number; endSec?: number }): Promise<unknown[]> {
+    const events: CaptionsProgress[] = []
+    await runBurnIn(
+      {
+        jobId: 'p1',
+        videoPath: '/tmp/in.mp4',
+        srtPath: writeSrt(),
+        outputPath: path.join(scratch, 'out.mp4'),
+        fontSizePct: 3.2,
+        ...extra
+      },
+      (p) => events.push(p)
+    )
+    return events.filter((e) => e.phase === 'burning-in').map((e) => e.percent)
+  }
+
+  it('a whole-video burn divides by the probed duration', async () => {
+    reportsSeconds(10, 20, 30)
+    expect(await percents({})).toEqual([0, 25, 50, 75])
+  })
+
+  it('a ranged burn divides by the range', async () => {
+    reportsSeconds(1, 2)
+    expect(await percents({ startSec: 2, endSec: 6 })).toEqual([0, 25, 50])
+  })
+
+  it('a range running past the source is as long as what is left of it', async () => {
+    reportsSeconds(5)
+    expect(await percents({ startSec: 30, endSec: 90 })).toEqual([0, 50])
+  })
+
+  it('never passes 99 before the file is finished', async () => {
+    reportsSeconds(400)
+    expect(await percents({})).toEqual([0, 99])
+  })
+
+  it('sends no number when the duration cannot be read', async () => {
+    probedDuration = null
+    reportsSeconds(10)
+    expect(await percents({})).toEqual([undefined])
   })
 })
