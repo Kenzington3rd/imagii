@@ -2364,7 +2364,7 @@ IMG-PREC.
         Home `mx-auto`; Video Studio player sticky within its column.
   - [ ] designTokensInSync and copyConventions green; verify green;
         LESSONS.
-- **Status:** open
+- **Status:** done (af5e456)
 
 ## T-117 — hygiene: dead code, raw colours, output collisions, a validator that production can switch off
 
@@ -2548,6 +2548,29 @@ IMG-PREC.
 ---
 
 ## Done
+
+Round 58 — the 2026-12-22 full review, as tickets and fixes:
+T-107 to T-124 (folding T-98, T-99, T-100, T-101, T-104, T-105,
+T-106). Nine review agents swept the code; every finding that held
+against the source or the real ffmpeg binary became a ticket, each
+shipped by a worker on its own commit and expedited here with its
+checks re-run. ffmpeg: Auto Zoom no longer retimes clips to 25 fps,
+drawtext reads its text from files, odd frames are snapped even, the
+mix bus keeps the voice at level and the export at the clip's length,
+captions are sized in output pixels and reach every platform export
+and the kit, and Compile, GIF and Reframe run the clip's whole recipe
+through the one builder with unique output names. Shell and privacy:
+no dictionary download on launch, one guarded window, crash recovery,
+local-only image layers, honest thumbnails, no redirect follows. Record
+never loses a take; projects reopen and a load over work asks first;
+jobs keep running across studios and leave no half-written files;
+exports keep 60 fps, Shorts exists, vertical video is not cut down for
+X and Facebook. Renderer-wide: focus rings, names, states, one
+ProgressBar, one dialog heading, a <main> per page, action toasts that
+wait. Expedite: verify 2525/2525 (127 files), test:media 154 passed, 8 skipped, full
+Playwright 210/210 under xvfb. Owner items: T-121 (feature
+recommendations, needs ranking), T-102 (Windows hand-test), T-103
+(ruling on template sample text).
 
 Round 57 — content fix wave batch 10: T-96 + T-97, the last of the
 review's wrong-file class. T-96: the crop stage extracted byte for
