@@ -10,6 +10,7 @@ import { ffmpegPath } from '../ffmpeg/paths'
 import { EVEN_DIMENSIONS_FILTER } from '../ffmpeg/filters'
 import { probeVideo } from '../ffmpeg/probe'
 import { cancelledOr, killAsCancelled } from '../ffmpeg/cancelMark'
+import { guardOutput } from '../ffmpeg/partialOutput'
 import {
   captionsOutputDir,
   whisperExePath,
@@ -94,6 +95,10 @@ let transcribeInProgress = false
 // ffmpeg/export.ts activeJobs pattern.
 const activeTranscribe = new Map<string, ChildProcess>()
 const activeBurnIn = new Map<string, ChildProcess>()
+/** Burns that have started but may not have a child yet, and those of them
+ *  a Cancel has reached (T-98). */
+const pendingBurnIn = new Set<string>()
+const cancelledBurnIn = new Set<string>()
 
 /** Cancels that arrived while there was no whisper child yet to kill. */
 const cancelRequests = new Set<string>()
@@ -120,19 +125,15 @@ export function cancelTranscribe(jobId?: string): boolean {
 }
 
 export function cancelBurnIn(jobId?: string): boolean {
-  if (jobId) {
-    const child = activeBurnIn.get(jobId)
-    if (!child) return false
-    killAsCancelled(child)
-    activeBurnIn.delete(jobId)
-    return true
-  }
   let any = false
-  for (const [, child] of activeBurnIn) {
-    killAsCancelled(child)
+  for (const id of jobId ? [jobId] : pendingBurnIn) {
+    if (!pendingBurnIn.has(id)) continue
+    cancelledBurnIn.add(id)
     any = true
+    const child = activeBurnIn.get(id)
+    if (child) killAsCancelled(child)
+    activeBurnIn.delete(id)
   }
-  activeBurnIn.clear()
   return any
 }
 
@@ -342,6 +343,20 @@ export async function runBurnIn(
   req: BurnInRequest,
   onProgress: CaptionsProgressListener
 ): Promise<{ outputPath: string; captioned: boolean }> {
+  // Claimed before the first await, so a Cancel during the probe finds it.
+  pendingBurnIn.add(req.jobId)
+  try {
+    return await burnIn(req, onProgress)
+  } finally {
+    pendingBurnIn.delete(req.jobId)
+    cancelledBurnIn.delete(req.jobId)
+  }
+}
+
+async function burnIn(
+  req: BurnInRequest,
+  onProgress: CaptionsProgressListener
+): Promise<{ outputPath: string; captioned: boolean }> {
   const style = req.style ?? DEFAULT_CAPTION_STYLE
   const forceStyle = buildForceStyle(style, req.fontSizePct)
 
@@ -454,8 +469,14 @@ export async function runBurnIn(
       req.outputPath
     )
 
+    const discardPartial = await guardOutput(req.outputPath)
+    if (cancelledBurnIn.has(req.jobId)) throw new CancelledError()
+
     await new Promise<void>((resolve, reject) => {
       const child = spawn(ffmpegPath, args, { windowsHide: true })
+      const fail = (failure: Error): void => {
+        void discardPartial().then(() => reject(cancelledOr(child, failure)))
+      }
       activeBurnIn.set(req.jobId, child)
       let stderr = ''
       child.stdout.setEncoding('utf8')
@@ -474,12 +495,12 @@ export async function runBurnIn(
       })
       child.on('error', (err) => {
         activeBurnIn.delete(req.jobId)
-        reject(cancelledOr(child, err))
+        fail(err)
       })
       child.on('close', (code) => {
         activeBurnIn.delete(req.jobId)
         if (code === 0) resolve()
-        else reject(cancelledOr(child, new Error(`burn-in exit ${code}: ${stderr.slice(-500)}`)))
+        else fail(new Error(`burn-in exit ${code}: ${stderr.slice(-500)}`))
       })
     })
   } finally {

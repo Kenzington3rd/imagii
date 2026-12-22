@@ -2865,6 +2865,14 @@ test.describe('PipPanel', () => {
       await card.getByRole('button', { name: 'Composite' }).click()
       const cancel = card.getByRole('button', { name: 'Cancel', exact: true })
       await expect(cancel).toBeVisible({ timeout: 30_000 })
+      // T-100: leave the studio and come back — still the same job: its picks,
+      // its bar, a Cancel that works, and no second Composite on top of it.
+      await visitAudioAndReturn(window)
+      await expect(
+        card.getByRole('button', { name: `Base: ${path.basename(longSrc)}` })
+      ).toBeVisible()
+      await expect(card.getByRole('button', { name: 'Compositing…' })).toBeDisabled()
+      await expect(card.getByRole('progressbar', { name: 'Compositing' })).toBeVisible()
       await cancel.click()
       // cancelPip -> cancelConcatJob -> SIGKILL. The kill is marked in main,
       // so the non-zero exit it causes arrives as a cancel (T-84), not as

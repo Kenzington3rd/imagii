@@ -105,3 +105,25 @@ describe('plain words in place of raw fragments (T-100)', () => {
     ])
   })
 })
+
+describe('the picture-in-picture job (T-100)', () => {
+  it('outlives the panel and a change of video: same job, same picks, same Cancel target', () => {
+    expect(useVideoJobs.getState().pip).toEqual({
+      running: false,
+      jobId: null,
+      basePath: null,
+      overlayPath: null,
+      outDir: null
+    })
+    const { patch } = useVideoJobs.getState()
+    patch('pip', { running: true, jobId: 'p1', basePath: '/base.mp4', overlayPath: '/cam.mp4' })
+    useVideoStore.getState().clearSource()
+    expect(useVideoJobs.getState().pip).toMatchObject({
+      running: true,
+      jobId: 'p1',
+      basePath: '/base.mp4',
+      overlayPath: '/cam.mp4'
+    })
+    patch('pip', { running: false, jobId: null })
+  })
+})

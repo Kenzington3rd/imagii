@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { EventEmitter } from 'node:events'
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { CANCELLED_MESSAGE } from '../../shared/cancel'
@@ -34,7 +34,13 @@ vi.mock('./probe', () => ({
   probeVideo: async () => ({ duration: 60, width: 1920, height: 1080 })
 }))
 
+vi.mock('../audio/probe', () => ({
+  probeAudio: async () => ({ duration: 60, channels: 2 })
+}))
+
 const { runExportJob, cancelExportJob } = await import('./export')
+const { runAudioExport, runAudioReattach, cancelAudioJob } = await import('../audio/process')
+const { DEFAULT_CHAIN_SPEC } = await import('../../shared/audio')
 const { runGifExport } = await import('./gif')
 const { runReframe } = await import('./reframe')
 
@@ -128,5 +134,77 @@ describe('half-written outputs', () => {
       )
     ).rejects.toThrow(CANCELLED_MESSAGE)
     expect(children).toHaveLength(0)
+  })
+})
+
+describe('audio export leftovers (T-100)', () => {
+  const chain = { ...DEFAULT_CHAIN_SPEC, loudnorm: false }
+  const audioExport = (jobId: string) =>
+    runAudioExport(
+      { jobId, sourcePath: '/in.wav', outputPath: path.join(dir, 'a.mp3'), chain, format: 'mp3' },
+      () => undefined
+    )
+  const reattach = (jobId: string) =>
+    runAudioReattach(
+      { jobId, videoPath: '/in.mp4', sourcePath: '/in.wav', outputPath: path.join(dir, 'v.mp4'), chain },
+      () => undefined
+    )
+
+  it('a cancelled audio export removes the file it was writing', async () => {
+    const run = audioExport('a1')
+    const child = await spawned()
+    writeFileSync(path.join(dir, 'a.mp3'), 'half')
+    cancelAudioJob('a1')
+    child.emit('close', null)
+    await expect(run).rejects.toThrow(CANCELLED_MESSAGE)
+    expect(existsSync(path.join(dir, 'a.mp3'))).toBe(false)
+  })
+
+  it('a finished audio file that was never reopened is kept', async () => {
+    writeFileSync(path.join(dir, 'a.mp3'), 'yesterday')
+    const run = audioExport('a2')
+    const child = await spawned()
+    child.emit('close', 1)
+    await expect(run).rejects.toThrow(/FFmpeg exit 1/)
+    expect(readFileSync(path.join(dir, 'a.mp3'), 'utf8')).toBe('yesterday')
+  })
+
+  it('a re-attach that fails in the mux pass leaves neither file', async () => {
+    const run = reattach('a3')
+    const render = await spawned()
+    writeFileSync(path.join(dir, 'v.cleaned.wav'), 'audio')
+    render.emit('close', 0)
+    await vi.waitFor(() => expect(children).toHaveLength(2))
+    writeFileSync(path.join(dir, 'v.mp4'), 'half')
+    children[1]!.emit('close', 1)
+    await expect(run).rejects.toThrow(/FFmpeg exit 1/)
+    expect(readdirSync(dir)).toEqual([])
+  })
+
+  it('a Cancel during the probe spawns nothing (T-98)', async () => {
+    for (const [id, start] of [['a4', audioExport], ['a5', reattach]] as const) {
+      const outcome = start(id).then(
+        () => 'finished',
+        (e: Error) => e.message
+      )
+      cancelAudioJob(id) // no child yet: the source is still being read
+      const settled = await Promise.race([
+        outcome,
+        new Promise((r) => setTimeout(() => r(`spawned ${children.length}`), 300))
+      ])
+      expect(settled).toBe(CANCELLED_MESSAGE)
+    }
+    expect(children).toHaveLength(0)
+  })
+
+  it('a re-attach cancelled during the probe keeps an older .cleaned.wav', async () => {
+    writeFileSync(path.join(dir, 'v.cleaned.wav'), 'kept from before')
+    const run = reattach('a6')
+    cancelAudioJob('a6')
+    const failed = expect(run).rejects.toThrow()
+    await new Promise((r) => setTimeout(r, 50))
+    for (const c of children) c.emit('close', 1) // without the latch a render starts: end it
+    await failed
+    expect(readFileSync(path.join(dir, 'v.cleaned.wav'), 'utf8')).toBe('kept from before')
   })
 })

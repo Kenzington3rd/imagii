@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { EventEmitter } from 'node:events'
-import { mkdtempSync, rmSync, writeFileSync, mkdirSync } from 'node:fs'
+import { existsSync, mkdtempSync, rmSync, writeFileSync, mkdirSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import type { CaptionsProgress } from '../../shared/captions'
@@ -77,7 +77,7 @@ vi.mock('../ffmpeg/probe', () => ({
   }
 }))
 
-const { runTranscribe, runBurnIn } = await import('./whisperManager')
+const { runTranscribe, runBurnIn, cancelBurnIn } = await import('./whisperManager')
 
 const SRT =
   '1\n00:00:00,000 --> 00:00:03,000\nhello there\n\n2\n00:00:03,000 --> 00:00:06,000\nsecond line\n'
@@ -267,5 +267,37 @@ describe('runBurnIn — progress is output time over the clip length (T-107)', (
     probedDuration = null
     reportsSeconds(10)
     expect(await percents({})).toEqual([undefined])
+  })
+})
+
+describe('runBurnIn — a burn that does not finish leaves no file (T-100)', () => {
+  const request = (): Parameters<typeof runBurnIn>[0] => {
+    const srtPath = path.join(scratch, 'captions', 'l.srt')
+    writeFileSync(srtPath, SRT, 'utf8')
+    return {
+      jobId: 'l1',
+      videoPath: '/tmp/in.mp4',
+      srtPath,
+      outputPath: path.join(scratch, 'out.mp4'),
+      fontSizePct: 3.2
+    }
+  }
+
+  it('the child exits non-zero: the half-written output is unlinked', async () => {
+    const req = request()
+    onSpawn = (child) => {
+      writeFileSync(req.outputPath, 'half')
+      child.emit('close', 1)
+    }
+    await expect(runBurnIn(req, () => undefined)).rejects.toThrow(/burn-in exit 1/)
+    expect(existsSync(req.outputPath)).toBe(false)
+  })
+
+  it('Cancel before ffmpeg has started spawns nothing (T-98)', async () => {
+    onSpawn = (child) => child.emit('close', 0)
+    const run = runBurnIn(request(), () => undefined)
+    expect(cancelBurnIn()).toBe(true)
+    await expect(run).rejects.toThrow('imagii:cancelled')
+    expect(spawned).toHaveLength(0)
   })
 })

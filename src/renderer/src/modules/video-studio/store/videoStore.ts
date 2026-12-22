@@ -713,6 +713,16 @@ export interface VideoJobs {
   reframe: { running: boolean; jobId: string | null; phase: string; percent: number }
   gif: { running: boolean; jobId: string | null }
   compile: { running: boolean; jobId: string | null }
+  /** The picks live here too: a panel showing "Base: none" beside a running
+   *  composite would not say what is being made. They are not tied to the
+   *  open video, so a new one leaves them alone. */
+  pip: {
+    running: boolean
+    jobId: string | null
+    basePath: string | null
+    overlayPath: string | null
+    outDir: string | null
+  }
   import: { running: boolean; jobId: string | null; fileName: string; percent: number | null }
 }
 
@@ -743,6 +753,7 @@ function idleJobs(): VideoJobs {
     reframe: { running: false, jobId: null, phase: '', percent: 0 },
     gif: { running: false, jobId: null },
     compile: { running: false, jobId: null },
+    pip: { running: false, jobId: null, basePath: null, overlayPath: null, outDir: null },
     import: { running: false, jobId: null, fileName: '', percent: null }
   }
 }

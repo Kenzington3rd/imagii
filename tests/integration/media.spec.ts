@@ -1,14 +1,19 @@
 import { describe, it, expect, beforeAll, afterAll, vi } from 'vitest'
 import { spawn } from 'node:child_process'
 import { copyFile, mkdir, mkdtemp, rm, readFile, readdir, writeFile } from 'node:fs/promises'
-import { existsSync } from 'node:fs'
+import { existsSync, statSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 
 import { ffmpegPath, ffprobePath } from '../../src/main/ffmpeg/paths'
 import { runExportJob, cancelExportJob } from '../../src/main/ffmpeg/export'
 import { runGifExport } from '../../src/main/ffmpeg/gif'
-import { runAudioExport, runAudioMux, runAudioReattach } from '../../src/main/audio/process'
+import {
+  runAudioExport,
+  runAudioMux,
+  runAudioReattach,
+  cancelAudioJob
+} from '../../src/main/audio/process'
 import { probeVideo } from '../../src/main/ffmpeg/probe'
 import { probeAudio } from '../../src/main/audio/probe'
 import {
@@ -23,7 +28,7 @@ import { remuxWebm } from '../../src/main/ffmpeg/remux'
 import { runReframe } from '../../src/main/ffmpeg/reframe'
 import { runConcat, runPipComposite } from '../../src/main/ffmpeg/concat'
 import { analyzeClipHook, findHighlights } from '../../src/main/ffmpeg/highlights'
-import { runBurnIn } from '../../src/main/sidecars/whisperManager'
+import { runBurnIn, cancelBurnIn } from '../../src/main/sidecars/whisperManager'
 import type {
   Clip,
   ExportJobSpec,
@@ -2972,6 +2977,88 @@ describe('cancelled work leaves nothing half-written (real ffmpeg, T-100/T-112)'
       await expect(run).rejects.toThrow('imagii:cancelled')
       expect(existedMidway).toBe(true)
       expect(await readdir(outDir)).toEqual(['finished.mp4'])
+    },
+    120_000
+  )
+
+  /** Run `cancel` once ffmpeg has started writing `file`. */
+  async function cancelOnceWriting(file: string, cancel: () => void): Promise<() => boolean> {
+    let seen = false
+    const timer = setInterval(() => {
+      if (seen || !existsSync(file) || statSync(file).size === 0) return
+      seen = true
+      clearInterval(timer)
+      cancel()
+    }, 5)
+    timer.unref()
+    return () => seen
+  }
+
+  it(
+    'a cancelled audio export removes its own file',
+    async () => {
+      const outDir = await mkdtemp(path.join(workDir, 't100-audio-'))
+      const src = path.join(workDir, 't100-long.wav')
+      await ff(['-y', '-f', 'lavfi', '-i', 'sine=frequency=440:duration=1800', src])
+      const out = path.join(outDir, 'clean.mp3')
+      const wasWriting = await cancelOnceWriting(out, () => cancelAudioJob('t100a'))
+      const run = runAudioExport(
+        {
+          jobId: 't100a',
+          sourcePath: src,
+          outputPath: out,
+          chain: { ...DEFAULT_CHAIN_SPEC, loudnorm: false },
+          format: 'mp3'
+        },
+        () => {}
+      )
+      await expect(run).rejects.toThrow('imagii:cancelled')
+      expect(wasWriting()).toBe(true)
+      expect(await readdir(outDir)).toEqual([])
+    },
+    120_000
+  )
+
+  it(
+    'a re-attach cancelled while the picture re-encodes leaves neither the video nor the WAV',
+    async () => {
+      const video = await longSource('t100-reattach')
+      const outDir = await mkdtemp(path.join(workDir, 't100-mux-'))
+      const out = path.join(outDir, 'cleaned.mp4')
+      const wasWriting = await cancelOnceWriting(out, () => cancelAudioJob('t100m'))
+      const run = runAudioReattach(
+        {
+          jobId: 't100m',
+          videoPath: video,
+          sourcePath: video,
+          outputPath: out,
+          chain: { ...DEFAULT_CHAIN_SPEC, loudnorm: false, cutRegions: [{ startSec: 1, endSec: 2 }] }
+        },
+        () => {}
+      )
+      await expect(run).rejects.toThrow('imagii:cancelled')
+      expect(wasWriting()).toBe(true)
+      expect(await readdir(outDir)).toEqual([])
+    },
+    120_000
+  )
+
+  it(
+    'a cancelled caption burn-in removes its own file',
+    async () => {
+      const video = await longSource('t100-burn')
+      const outDir = await mkdtemp(path.join(workDir, 't100-burn-'))
+      const srtPath = path.join(workDir, 't100.srt')
+      await writeFile(srtPath, '1\n00:00:00,000 --> 00:00:03,000\nhello\n', 'utf8')
+      const out = path.join(outDir, 'captioned.mp4')
+      const wasWriting = await cancelOnceWriting(out, () => cancelBurnIn())
+      const run = runBurnIn(
+        { jobId: 't100b', videoPath: video, srtPath, outputPath: out, fontSizePct: 3.2 },
+        () => {}
+      )
+      await expect(run).rejects.toThrow('imagii:cancelled')
+      expect(wasWriting()).toBe(true)
+      expect(await readdir(outDir)).toEqual([])
     },
     120_000
   )

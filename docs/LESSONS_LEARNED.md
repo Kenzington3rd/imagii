@@ -142,6 +142,16 @@ green string-shape tests.
   nothing half-written"; E2E as above plus the audio export and waveform rows.
 - **Lesson.** **Cleanup belongs to whoever created the file, and only for the file it actually touched.**
 
+**T-100 follow-up (the "Still open" items above, closed).** Audio export, the re-attach (video and its
+`.cleaned.wav`) and caption burn-in now go through `guardOutput`; before, each left the half-written file
+under the finished name (`expected [ 'clean.mp3' ] to deeply equal []`, and the same for the other two).
+The re-attach also deleted its intermediate unconditionally, so a Cancel during the probe removed an older
+`.cleaned.wav` the run had never opened. Audio and burn-in Cancel are now latched for as long as the job
+runs, so a click during the probe or between passes spawns nothing. The latch is released when the job
+ends: the first version kept ids forever, and `cancelSentinel.test.ts` caught a reused id starting out
+cancelled. The PiP panel's running state moved into `useVideoJobs`. Tests: `leftovers.test.ts`,
+`captionsProgress.test.ts`, `videoJobs.test.ts`; Layer 5 "cancelled work leaves nothing half-written".
+
 ## 2026-12-22 — T-115 (with T-99): projects that saved but would not reopen, and loads that replaced work without asking
 
 ### Bug — "Project saved", then "Couldn't open that project"

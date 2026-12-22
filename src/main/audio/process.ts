@@ -1,7 +1,7 @@
 import { spawn, type ChildProcess } from 'node:child_process'
-import { unlink } from 'node:fs/promises'
 import { ffmpegPath } from '../ffmpeg/paths'
 import { cancelledOr, killAsCancelled } from '../ffmpeg/cancelMark'
+import { guardOutput } from '../ffmpeg/partialOutput'
 import {
   aselectForCuts,
   buildChain,
@@ -23,10 +23,30 @@ import type {
 } from '../../shared/audio'
 import { DEFAULT_DUCK_PARAMS } from '../../shared/audio'
 import { assert } from '../../shared/assert'
+import { CancelledError } from '../../shared/cancel'
 
 export type AudioProgressListener = (p: AudioJobProgress) => void
 
 const activeJobs = new Map<string, ChildProcess>()
+
+// T-98: Cancel is a latch, not only a kill. A click while the source is still
+// being read, or between two passes, has no child to reach, so it is
+// remembered for as long as the job runs.
+const pendingJobs = new Set<string>()
+const cancelledJobs = new Set<string>()
+const isCancelled = (jobId: string): boolean => cancelledJobs.has(jobId)
+
+/** Run a job under the latch. A re-attach's inner passes share its claim. */
+async function latched<T>(jobId: string, run: () => Promise<T>): Promise<T> {
+  if (pendingJobs.has(jobId)) return run()
+  pendingJobs.add(jobId)
+  try {
+    return await run()
+  } finally {
+    pendingJobs.delete(jobId)
+    cancelledJobs.delete(jobId)
+  }
+}
 
 function codecArgsFor(format: AudioOutputFormat, bitrate?: string): string[] {
   switch (format) {
@@ -56,6 +76,7 @@ async function runFfmpegJob(
   collectStderr = false
 ): Promise<{ stderr: string }> {
   return new Promise((resolve, reject) => {
+    if (isCancelled(jobId)) return reject(new CancelledError())
     const child = spawn(ffmpegPath, args, { windowsHide: true })
     activeJobs.set(jobId, child)
     let stderr = ''
@@ -98,11 +119,19 @@ async function runFfmpegJob(
   })
 }
 
-export async function runAudioExport(
+export function runAudioExport(
+  spec: AudioExportSpec,
+  onProgress: AudioProgressListener
+): Promise<AudioJobResult> {
+  return latched(spec.jobId, () => exportAudio(spec, onProgress))
+}
+
+async function exportAudio(
   spec: AudioExportSpec,
   onProgress: AudioProgressListener
 ): Promise<AudioJobResult> {
   const startedAt = Date.now()
+  if (isCancelled(spec.jobId)) throw new CancelledError()
   const probe = await probeAudio(spec.sourcePath)
 
   let measurement: LoudnormMeasurement | undefined
@@ -254,7 +283,13 @@ export async function runAudioExport(
     '-nostats',
     spec.outputPath
   )
-  await runFfmpegJob(args, spec.jobId, probe.duration, 'render', onProgress)
+  const discardPartial = await guardOutput(spec.outputPath)
+  try {
+    await runFfmpegJob(args, spec.jobId, probe.duration, 'render', onProgress)
+  } catch (err) {
+    await discardPartial()
+    throw err
+  }
   onProgress({ jobId: spec.jobId, pass: 'render', percent: 100 })
 
   return {
@@ -292,7 +327,7 @@ export async function runAudioExport(
  * few-millisecond tail difference between a video and the audio track
  * extracted from it.
  */
-export async function runAudioMux(
+export function runAudioMux(
   jobId: string,
   videoPath: string,
   audioPath: string,
@@ -300,7 +335,21 @@ export async function runAudioMux(
   onProgress: AudioProgressListener,
   cutRegions: CutRegion[] = []
 ): Promise<AudioJobResult> {
+  return latched(jobId, () =>
+    muxAudio(jobId, videoPath, audioPath, outputPath, onProgress, cutRegions)
+  )
+}
+
+async function muxAudio(
+  jobId: string,
+  videoPath: string,
+  audioPath: string,
+  outputPath: string,
+  onProgress: AudioProgressListener,
+  cutRegions: CutRegion[]
+): Promise<AudioJobResult> {
   const startedAt = Date.now()
+  if (isCancelled(jobId)) throw new CancelledError()
   let pictureCut = vselectForCuts(cutRegions)
   if (pictureCut) {
     // An unreadable video is left for ffmpeg below to report.
@@ -357,7 +406,13 @@ export async function runAudioMux(
   // on a long recording, and the output is exactly as long as the (already
   // cut) audio.
   const total = pictureCut ? (await probeAudio(audioPath)).duration : 0
-  await runFfmpegJob(args, jobId, total, 'mux', onProgress)
+  const discardPartial = await guardOutput(outputPath)
+  try {
+    await runFfmpegJob(args, jobId, total, 'mux', onProgress)
+  } catch (err) {
+    await discardPartial()
+    throw err
+  }
   onProgress({ jobId, pass: 'mux', percent: 100 })
   return { jobId, outputPath, durationMs: Date.now() - startedAt }
 }
@@ -370,24 +425,32 @@ export async function runAudioMux(
  *
  * The WAV is an implementation detail of this one job (~0.7 GB per hour of
  * audio), so it dies with the job: removed after the mux on success AND on
- * any failure or cancel, whichever pass it came from. It lives here, in main,
+ * any failure or cancel, whichever pass it came from. A `.cleaned.wav` that
+ * was already there and that this run never opened is left alone (T-100). It lives here, in main,
  * rather than in the renderer, because only main can delete it on every exit
  * path — and because with mux-back OFF the exported audio file IS the
  * deliverable, which never goes through this function.
  */
-export async function runAudioReattach(
+export function runAudioReattach(
+  spec: AudioMuxSpec,
+  onProgress: AudioProgressListener
+): Promise<AudioJobResult> {
+  return latched(spec.jobId, () => reattachAudio(spec, onProgress))
+}
+
+async function reattachAudio(
   spec: AudioMuxSpec,
   onProgress: AudioProgressListener
 ): Promise<AudioJobResult> {
   const startedAt = Date.now()
   const tempAudioPath = `${spec.outputPath.replace(/\.mp4$/i, '')}.cleaned.wav`
-  // The delete below is unconditional, so it must never be aimed at a file
-  // the job did not make. spec.outputPath cannot collide by construction
+  // The delete below must never be aimed at a file the job did not make. spec.outputPath cannot collide by construction
   // (the suffix differs); the two inputs can, if a file already sits there.
   assert(
     tempAudioPath !== spec.sourcePath && tempAudioPath !== spec.videoPath,
     `intermediate audio path ${tempAudioPath} would overwrite a file this job reads`
   )
+  const discardIntermediate = await guardOutput(tempAudioPath)
   try {
     const { loudnessSkipped } = await runAudioExport(
       {
@@ -414,7 +477,7 @@ export async function runAudioReattach(
       loudnessSkipped
     }
   } finally {
-    await unlink(tempAudioPath).catch(() => {})
+    await discardIntermediate()
   }
 }
 
@@ -431,6 +494,7 @@ export function trackAudioChild(key: string, child: ChildProcess): () => void {
 }
 
 export function cancelAudioJob(jobId: string): boolean {
+  if (pendingJobs.has(jobId)) cancelledJobs.add(jobId)
   const child = activeJobs.get(jobId)
   if (!child) return false
   killAsCancelled(child)
@@ -444,6 +508,8 @@ export function cancelAudioJob(jobId: string): boolean {
  * keep an orphaned ffmpeg child alive after the window closes.
  */
 export function cancelAllAudioJobs(): void {
+  // A job still reading its source must not start ffmpeg after the sweep.
+  for (const jobId of pendingJobs) cancelledJobs.add(jobId)
   for (const [, child] of activeJobs) killAsCancelled(child)
   activeJobs.clear()
 }
