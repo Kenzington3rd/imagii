@@ -1971,6 +1971,17 @@ filter graphs** (Compile's per-segment graph and the GIF's), so Layer 5 is part 
   before they spawn, and the job id is registered only at the spawn (a platform export and Reframe already
   behave this way); the window is the length of an ffprobe call.
 
+## T-115 — loading over work, stored pictures, the restore offer (2026-12-22)
+
+| Element | End state | Coverage |
+|---|---|---|
+| "Replace your current work?" dialog: Keep my work (focused), Replace, Enter | Keep leaves the studio as it was; Replace loads | E2E continuity.spec.ts "a second load asks first"; Escape and outside click are the shared Modal contract (home-chrome.spec.ts) |
+| Home - Open project over work | Asks; studios absent from the file reset | same E2E; ProjectIO.test.ts |
+| Video Studio - Clean audio | Same video: back to the cleanup in progress. Another video over edits: asks | E2E "Clean audio keeps the cleanup in progress" |
+| Record - Edit in Video Studio over work; AutosaveRestore - Restore over work | Asks before loading | Asking pinned structurally (interactionWiring.test.ts) and by replaceWork.test.ts; hand-off end state record.spec.ts, restore continuity.spec.ts. Not driven with work present |
+| AutosaveRestore - offer and Later | Previous session only; Later holds for the session | E2E "the restore offer is for the last session only" |
+| Stream Graphics - Import image over 2 MB | Stored as a file; project saves small, reopens with the picture, canvas still exports | E2E "a project with a large imported picture"; assetStore.test.ts |
+| Home - Save project over the size limit; autosave over the limit | Refusal naming the cause; autosave tells once | project.test.ts, autosave.test.ts, autosaveSchedule.test.ts (a 50 MB project is not built in E2E) |
 ## Dispositions — round 58 (T-112 + T-98 + T-100: running jobs, batch Cancel, leftovers)
 
 E2E names are in `video-pipelines.spec.ts` "running jobs (T-112 / T-98 / T-100)" unless stated.

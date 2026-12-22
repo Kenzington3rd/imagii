@@ -11,6 +11,7 @@ import { AppToaster } from './components/AppToaster'
 import { ErrorBoundary } from './components/ErrorBoundary'
 import { HotkeyOverlay } from './components/HotkeyOverlay'
 import { Icon } from './components/Icon'
+import { ReplaceWorkDialog } from './components/ReplaceWorkDialog'
 import { useAutosave } from './hooks/useAutosave'
 
 type Status = { phase: 'loading' } | { phase: 'welcome' } | { phase: 'ready' }
@@ -110,6 +111,8 @@ export function App(): JSX.Element {
           it since round 15. Mounted outside <Routes> so one instance serves
           every route and reads the current one via useLocation. */}
       <HotkeyOverlay />
+      {/* T-115: the one "replace your current work?" question. */}
+      <ReplaceWorkDialog />
       {/* T-31: one toast surface for the whole app, mounted beside the
           overlay for the same reason — every route raises toasts, and the
           five studios that each mounted their own left Home (and any future

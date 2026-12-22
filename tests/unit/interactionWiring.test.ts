@@ -311,7 +311,7 @@ describe('T-57 — clearing an autosave has an error path', () => {
     expect(discard).toMatch(/toast\.error\(/)
     // Truthful state: the banner is only dismissed on the branch where the
     // file is actually gone.
-    const dismissIndex = discard.indexOf('setDismissed(true)')
+    const dismissIndex = discard.indexOf('answered()')
     const catchIndex = discard.indexOf('} catch (err) {')
     expect(dismissIndex).toBeGreaterThan(-1)
     expect(dismissIndex).toBeLessThan(catchIndex)
@@ -723,5 +723,18 @@ describe('T-91 — Stream Graphics saves through main and toasts after the save'
   it('the Layers panel tags what will not export, from the shared rule', () => {
     const panel = read('modules/image-studio/LayerPanel.tsx')
     expect(panel).toMatch(/hintTag\(layer\)/)
+  })
+})
+
+describe('T-115 — a load over work asks first', () => {
+  // E2E: tests/e2e/continuity.spec.ts drives the question from Open project and
+  // Clean audio. Restore and the recording hand-off are pinned here.
+  it.each([
+    ['routes/Home.tsx', "confirmReplaceWork(['video', 'audio', 'image'])"],
+    ['components/AutosaveRestore.tsx', "confirmReplaceWork(['video', 'audio', 'image'])"],
+    ['modules/record-studio/RecordStudio.tsx', "confirmReplaceWork(['video'])"],
+    ['modules/video-studio/VideoStudio.tsx', "confirmReplaceWork(['audio'])"]
+  ])('%s asks before loading', (file, call) => {
+    expect(read(file)).toContain(`if (!(await ${call})) return`)
   })
 })

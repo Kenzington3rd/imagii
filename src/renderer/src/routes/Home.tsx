@@ -10,7 +10,9 @@ import { AutosaveRestore } from '../components/AutosaveRestore'
 import { suppressAutosave } from '../hooks/useAutosave'
 import { useGlobalUndo } from '../hooks/useGlobalUndo'
 import { reportFailure } from '../lib/reportFailure'
+import { confirmReplaceWork } from '../lib/replaceWork'
 import { ERROR_TOAST_MS } from '@shared/userFacingError'
+import { PROJECT_TOO_BIG_PREFIX } from '@shared/projectValidation'
 
 /** The one line for a project file imagii could not read (T-84). The validator's
  *  own reason ("videoStudio.clips not array") goes to the console. */
@@ -28,16 +30,23 @@ async function handleSave(): Promise<void> {
 }
 
 async function handleLoad(): Promise<void> {
-  const release = suppressAutosave()
-  let opened = false
+  // Autosave is only suppressed once the project is actually being applied, so
+  // a question left open (and a quit while it is) still saves the current work.
+  let release: (() => void) | null = null
   try {
     const result = await window.api.project.load()
     if (!result) return // user canceled the dialog
     if (!result.ok) {
-      reportFailure(result.reason, { failed: PROJECT_OPEN_FAILED })
+      reportFailure(result.reason, {
+        failed: result.reason.startsWith(PROJECT_TOO_BIG_PREFIX)
+          ? "Couldn't open that project. It is over imagii's 50 MB limit, mostly images."
+          : PROJECT_OPEN_FAILED
+      })
       return
     }
-    opened = true
+    // T-115: a project replaces all three studios; ask if any holds work.
+    if (!(await confirmReplaceWork(['video', 'audio', 'image']))) return
+    release = suppressAutosave()
     // T-84: a project whose video was moved still opens everything else, and
     // the ONE message says which file is gone (instead of "Project loaded"
     // over a half-empty studio, or a probe error over a half-restored one).
@@ -53,11 +62,8 @@ async function handleLoad(): Promise<void> {
     // bridge, a store). The "damaged or newer" line above would be a guess.
     reportFailure(err, { failed: "Couldn't open that project." })
   } finally {
-    // On a successful load, hold suppression while stores settle. On any
-    // failure path (cancel, validation rejection, throw), release immediately
-    // so the user can keep autosaving without a 1.5s stall.
-    if (opened) setTimeout(release, 1500)
-    else release()
+    // Hold suppression while the stores settle.
+    if (release) setTimeout(release, 1500)
   }
 }
 

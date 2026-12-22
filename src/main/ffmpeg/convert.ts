@@ -1,6 +1,6 @@
 import { spawn, type ChildProcess } from 'node:child_process'
 import path from 'node:path'
-import { tmpdir } from 'node:os'
+import { workingDir } from '../workingFiles'
 import { mkdir, unlink } from 'node:fs/promises'
 import { nanoid } from 'nanoid'
 import { ffmpegPath } from './paths'
@@ -175,15 +175,15 @@ export function convertToMp4(
 
 /**
  * Produce a working-copy mp4 for an imported non-native container.
- * Output lands in the imagii-import tempdir (pruned by tempCleanup on
- * startup alongside the other imagii temp families).
+ * Output lands in userData/working/ (T-115): projects point at it, so it is
+ * only removed once nothing does — see workingFiles.ts.
  */
 export async function convertForImport(
   inputPath: string,
   onProgress: (p: ImportProgress) => void = () => {},
   jobId?: string
 ): Promise<string> {
-  const dir = path.join(tmpdir(), 'imagii-import')
+  const dir = workingDir()
   await mkdir(dir, { recursive: true })
   const base = path.basename(inputPath, path.extname(inputPath))
   const mp4Path = path.join(dir, `${base}-${nanoid(8)}.mp4`)

@@ -27,6 +27,7 @@ import { TutorialButton } from '../../components/TutorialButton'
 import { useTutorial } from '../../hooks/useTutorial'
 import { useUndoRedoHotkeys } from '../../hooks/useUndoRedoHotkeys'
 import { reportFailure } from '../../lib/reportFailure'
+import { confirmReplaceWork } from '../../lib/replaceWork'
 import { videoTutorial } from '../../tutorials/videoTutorial'
 
 export function VideoStudio(): JSX.Element {
@@ -72,6 +73,13 @@ export function VideoStudio(): JSX.Element {
 
   async function cleanAudioFlow(): Promise<void> {
     if (!source) return
+    // T-115: this video's audio already in Audio Studio — go back to that
+    // work rather than re-extracting over it. Anything else is asked about.
+    if (useAudioStore.getState().source?.fromVideo?.videoPath === source.filePath) {
+      navigate('/audio')
+      return
+    }
+    if (!(await confirmReplaceWork(['audio']))) return
     setExtractingAudio(true)
     toast.loading('Extracting audio…', { id: 'extract-audio' })
     try {

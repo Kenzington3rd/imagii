@@ -1,11 +1,11 @@
 import { spawn } from 'node:child_process'
 import path from 'node:path'
-import { tmpdir } from 'node:os'
 import { mkdir, unlink } from 'node:fs/promises'
 import { nanoid } from 'nanoid'
 import { ffmpegPath } from '../ffmpeg/paths'
 import { cancelledOr } from '../ffmpeg/cancelMark'
 import { trackAudioChild } from './process'
+import { workingDir } from '../workingFiles'
 
 export interface ExtractedAudio {
   wavPath: string
@@ -16,7 +16,8 @@ export async function extractAudioFromVideo(
   videoPath: string,
   jobId?: string
 ): Promise<ExtractedAudio> {
-  const dir = path.join(tmpdir(), 'imagii-audio')
+  // T-115: a project points at this file, so it is not a temp file.
+  const dir = workingDir()
   await mkdir(dir, { recursive: true })
   const wavPath = path.join(dir, `${nanoid(10)}.wav`)
 

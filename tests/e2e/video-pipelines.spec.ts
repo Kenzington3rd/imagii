@@ -3588,6 +3588,8 @@ test.describe('Open project with a moved file', () => {
       const before = (await readToastLog(window)).length
       await stubDialogs(app, { open: [writeProject('complete', clipSrc)] })
       await window.getByRole('button', { name: 'Open project' }).click()
+      // T-115: the first project is loaded now, so this one asks.
+      await window.getByRole('dialog').getByRole('button', { name: 'Replace' }).click()
       await expect
         .poll(async () => (await readToastLog(window)).slice(before), { timeout: 30_000 })
         .toContain('Project loaded')

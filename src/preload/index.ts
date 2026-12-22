@@ -126,7 +126,8 @@ const api: ImagiiApi = {
   },
   image: {
     save: (req: ImageSaveRequest) => ipcRenderer.invoke('image:save', req),
-    saveMany: (req: ImageSaveManyRequest) => ipcRenderer.invoke('image:saveMany', req)
+    saveMany: (req: ImageSaveManyRequest) => ipcRenderer.invoke('image:saveMany', req),
+    storeAsset: (req: { dataUrl: string }) => ipcRenderer.invoke('image:storeAsset', req)
   },
   search: {
     images: (query: string) => ipcRenderer.invoke('search:images', query)

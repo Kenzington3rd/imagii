@@ -7,6 +7,7 @@ import { Icon } from '../../components/Icon'
 import { isModalOpen } from '../../components/Modal'
 import { PanelHeader } from '../../components/PanelHeader'
 import { useRecentFiles } from '../../hooks/useRecentFiles'
+import { confirmReplaceWork } from '../../lib/replaceWork'
 import { useVideoStore } from '../video-studio/store/videoStore'
 import type { RecordingSource } from '@shared/workspace'
 import { isCancelledError } from '@shared/cancel'
@@ -451,7 +452,11 @@ export function RecordStudio(): JSX.Element {
   // load the path into the target studio's store first, then navigate.
   async function editInVideoStudio(outputPath: string): Promise<void> {
     try {
-      await loadVideoSource(outputPath)
+      // T-115: already open there means nothing to load; otherwise ask first.
+      if (useVideoStore.getState().source?.filePath !== outputPath) {
+        if (!(await confirmReplaceWork(['video']))) return
+        await loadVideoSource(outputPath)
+      }
       navigate('/video')
     } catch (err) {
       reportFailure(err, { failed: "Couldn't open the recording in Video Studio." })

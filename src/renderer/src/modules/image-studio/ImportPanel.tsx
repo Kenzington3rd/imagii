@@ -34,6 +34,24 @@ function readFileAsDataUrl(file: File): Promise<string> {
   })
 }
 
+/** Pictures over this are stored as files rather than inside the project. */
+const INLINE_IMAGE_MAX_BYTES = 2 * 1024 * 1024
+
+/**
+ * T-115: the layer's `src` — the data URL itself, or a reference to a stored
+ * copy when it is large. If storing fails the picture still imports inline.
+ */
+async function layerSource(dataUrl: string): Promise<string> {
+  const bytes = ((dataUrl.length - dataUrl.indexOf(',') - 1) * 3) / 4
+  if (bytes <= INLINE_IMAGE_MAX_BYTES) return dataUrl
+  try {
+    return window.api.video.fileUrl(await window.api.image.storeAsset({ dataUrl }))
+  } catch (err) {
+    console.warn('[import] could not store the picture as a file', err)
+    return dataUrl
+  }
+}
+
 function loadImageDimensions(dataUrl: string): Promise<{ width: number; height: number }> {
   return new Promise((resolve, reject) => {
     const img = new Image()
@@ -72,7 +90,8 @@ export function ImportPanel(): JSX.Element {
       const scale = Math.min(1, maxDim / Math.max(dims.width, dims.height))
       const w = dims.width * scale
       const h = dims.height * scale
-      addLayer({ ...makeImageLayer(dataUrl, w, h), name: file.name })
+      const src = await layerSource(dataUrl)
+      addLayer({ ...makeImageLayer(src, w, h), name: file.name })
       toast.success(`Added ${file.name}`)
     } catch (err) {
       reportFailure(err, { failed: "Couldn't import that image." })

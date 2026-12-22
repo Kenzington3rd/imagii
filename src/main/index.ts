@@ -19,6 +19,7 @@ import {
 import { smokeTestFfmpeg } from './ffmpeg/smoke'
 import { registerPrivilegedSchemes, registerFileProtocol } from './protocol'
 import { pruneStaleTempFiles } from './tempCleanup'
+import { sweepUnreferencedWorkingFiles } from './workingFiles'
 import { sweepOrphanThumbs } from './search/moodboard'
 import { cancelAllExportJobs } from './ffmpeg/export'
 import { cancelAllAudioJobs } from './audio/process'
@@ -228,6 +229,22 @@ app.whenReady().then(async () => {
       console.warn('[tempCleanup] failed', err)
     }
   )
+  // T-115: converted imports and extracted audio are removed only when no
+  // autosave, project or recent file points at them any more.
+  sweepUnreferencedWorkingFiles({
+    userData: app.getPath('userData'),
+    recentPaths: [
+      ...(getSetting<string[]>('recentFiles.video') ?? []),
+      ...(getSetting<string[]>('recentFiles.audio') ?? []),
+      ...(getSetting<string[]>('recentFiles.image') ?? [])
+    ]
+  })
+    .then((removed) => {
+      if (removed > 0) console.log(`[working] removed ${removed} unused working file(s)`)
+    })
+    .catch((err) => {
+      console.warn('[working] sweep failed', err)
+    })
   // T-58: a deleted board keeps its cached thumbnails so the session's undo
   // can put it back whole. Launch is the first moment those orphans are
   // certainly unreachable, so this is where they are reclaimed. Same

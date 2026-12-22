@@ -142,7 +142,10 @@ async function serveFile(filePath: string, rangeHeader: string | null): Promise<
   }
   const headers: Record<string, string> = {
     'Content-Type': mimeTypeFor(filePath),
-    'Accept-Ranges': 'bytes'
+    'Accept-Ranges': 'bytes',
+    // T-115: the canvas loads stored pictures with crossOrigin="anonymous" so
+    // it can still be exported; without this Chromium refuses them.
+    'Access-Control-Allow-Origin': '*'
   }
   const range = parseByteRange(rangeHeader, size)
   if (range === 'unsatisfiable') {

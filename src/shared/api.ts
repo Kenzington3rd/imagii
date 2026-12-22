@@ -201,6 +201,8 @@ export interface ImagiiApi {
     save(req: ImageSaveRequest): Promise<string | null>
     /** One folder picker, then every file in it. `null` when canceled. */
     saveMany(req: ImageSaveManyRequest): Promise<{ dir: string; count: number } | null>
+    /** Store a large imported picture as a file; resolves to its path. */
+    storeAsset(req: { dataUrl: string }): Promise<string>
   }
   search: {
     images(query: string): Promise<SearchResponse>

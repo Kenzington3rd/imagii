@@ -1,5 +1,6 @@
 import type { ImagiiProject, PlaceRecord, ReferencesTab } from './workspace'
 import { isSafeAbsolutePath } from './pathSafety'
+import { IMAGII_FILE_SCHEME, imagiiFileUrlToPath } from './fileUrl'
 
 /**
  * Tech-debt fix: schema version is now ranged. Validator accepts any
@@ -34,7 +35,24 @@ export type ValidationResult =
   | { ok: true; project: ImagiiProject }
   | { ok: false; reason: string }
 
-const MAX_BYTES = 50 * 1024 * 1024 // 50 MB sanity cap on a project file
+/**
+ * T-115: the ONE size cap — load, save and autosave all read it, so nothing
+ * can be written that could not be opened again. Measured on the bytes that
+ * reach disk, not on a different serialization of the same object.
+ */
+export const PROJECT_MAX_BYTES = 50 * 1024 * 1024
+
+/** The sentence for a project over the cap, or null when it fits. */
+export function projectSizeRefusal(serialized: string): string | null {
+  const bytes = new TextEncoder().encode(serialized).length
+  if (bytes <= PROJECT_MAX_BYTES) return null
+  return (
+    `${PROJECT_TOO_BIG_PREFIX} (${Math.ceil(bytes / (1024 * 1024))} MB, mostly images). ` +
+    'Export the canvas and start a new project, or remove large images.'
+  )
+}
+
+export const PROJECT_TOO_BIG_PREFIX = 'This project is too big to save'
 
 export function isPlainObject(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
@@ -240,6 +258,15 @@ export function validateProject(input: unknown): ValidationResult {
     const c = input.imageCanvas
     if (!isPlainObject(c)) return { ok: false, reason: 'imageCanvas not an object' }
     if (!isPlainObject(c.doc)) return { ok: false, reason: 'imageCanvas.doc missing' }
+    // T-115: a layer's picture is inline data, or a stored file named by an
+    // imagii-file: URL. The latter is a path, so it is held to the path rules.
+    const layers = Array.isArray(c.doc.layers) ? c.doc.layers : []
+    for (const layer of layers) {
+      const src = isPlainObject(layer) ? layer.src : undefined
+      if (typeof src !== 'string' || !src.startsWith(`${IMAGII_FILE_SCHEME}:`)) continue
+      if (!isSafeAbsolutePath(imagiiFileUrlToPath(src)))
+        return { ok: false, reason: 'imageCanvas layer src unsafe or malformed' }
+    }
   }
   // T-47: the place record is sanitized, never fatal — see sanitizePlace.
   if (input.place !== undefined) input.place = sanitizePlace(input.place)
@@ -248,9 +275,8 @@ export function validateProject(input: unknown): ValidationResult {
 
 export function validateProjectJsonString(raw: string): ValidationResult {
   if (raw.length === 0) return { ok: false, reason: 'empty file' }
-  if (raw.length > MAX_BYTES) {
-    return { ok: false, reason: `project too large (${raw.length} > ${MAX_BYTES} bytes)` }
-  }
+  const tooBig = projectSizeRefusal(raw)
+  if (tooBig) return { ok: false, reason: tooBig }
   let parsed: unknown
   try {
     parsed = JSON.parse(raw)
@@ -273,12 +299,8 @@ export function isSafeToAutosave(project: ImagiiProject): { ok: true } | { ok: f
       reason: `serialization failed: ${err instanceof Error ? err.message : 'unknown'}`
     }
   }
-  if (raw.length > MAX_BYTES) {
-    return {
-      ok: false,
-      reason: `project would be ${raw.length} bytes, exceeds ${MAX_BYTES}`
-    }
-  }
+  const tooBig = projectSizeRefusal(raw)
+  if (tooBig) return { ok: false, reason: tooBig }
   // Only autosave if there is actual user state. Empty project (default) shouldn't overwrite.
   if (!project.videoStudio && !project.audioStudio && !project.imageCanvas) {
     return { ok: false, reason: 'no studio state to save' }

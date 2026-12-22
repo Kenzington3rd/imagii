@@ -142,6 +142,46 @@ green string-shape tests.
   nothing half-written"; E2E as above plus the audio export and waveform rows.
 - **Lesson.** **Cleanup belongs to whoever created the file, and only for the file it actually touched.**
 
+## 2026-12-22 — T-115 (with T-99): projects that saved but would not reopen, and loads that replaced work without asking
+
+### Bug — "Project saved", then "Couldn't open that project"
+- **Root cause.** Loading refused anything over 50 MB; `project:save` had no check at all, and pictures were
+  stored inside the project as data URLs. Autosave hit the same limit and only wrote a console warning.
+- **Fix.** One `PROJECT_MAX_BYTES` / `projectSizeRefusal` for load, save and autosave, measured on the bytes
+  written. Save refuses before the dialog and says what to do; autosave says it once per session. Imported
+  pictures over 2 MB are stored in `userData/projects/assets/<hash>` and referenced by `imagii-file:` URL.
+  The protocol now sends `Access-Control-Allow-Origin`: the canvas loads layers with
+  `crossOrigin="anonymous"` and would not show a stored picture without it.
+- **Test.** `src/main/ipc/project.test.ts`, `src/main/autosave.test.ts`, `src/main/assetStore.test.ts`,
+  `src/main/protocol.test.ts`, E2E "a project with a large imported picture saves small and reopens".
+- **Lesson.** A limit on reading is a limit on writing. Put both on one constant and one measurement.
+
+### Bug — a project pointed at a file the next launch deleted (T-99)
+- **Root cause.** Extracted audio and converted imports were written to temp families that launch pruned by
+  age, while autosaves and projects referenced them by path.
+- **Fix.** They go to `userData/working/`, swept by REFERENCE (autosave, its backup, every project saved or
+  opened, recent files) plus a 7-day grace; unreadable autosave or project index means nothing is removed.
+  `userData/projects/index.json` remembers each project's files, so a moved project keeps them. Temp files
+  from older builds are no longer pruned, since saved projects still point at them.
+- **Test.** `src/main/workingFiles.test.ts`, `src/main/tempCleanup.test.ts`.
+- **Lesson.** User data must never point into a temp family; delete by reference (T-79), never by age alone.
+
+### Bug — a load replaced a studio's work, and opening a project kept the last one's
+- **Root cause.** Only Close asked. Open project, Restore, "Edit in Video Studio" and "Clean audio" wrote
+  straight over the stores, and `applyProject` skipped studios the file did not mention.
+- **Fix.** `confirmReplaceWork` asks when a studio holds work; "Keep my work" has focus. Reloading the file
+  already open just goes to it. Studios absent from a project reset to their defaults.
+- **Test.** `replaceWork.test.ts`, `ProjectIO.test.ts`, `interactionWiring.test.ts`, E2E "T-115 loads".
+- **Lesson.** `window.confirm` defaults to OK; a question about losing work needs its own default.
+
+### Bug — the restore banner offered the current session, and playback stopped autosave
+- **Root cause.** The banner re-read the autosave on every Home visit. The debounce had no maximum wait and
+  every playhead tick restarted it.
+- **Fix.** Offer only an autosave written before this launch, until answered. 30 s maximum wait; playheads
+  and view settings do not schedule a save.
+- **Test.** `autosaveSchedule.test.ts`, E2E "the restore offer is for the last session only".
+- **Lesson.** A debounce without a ceiling is a way to never run.
+
 ---
 
 ## 2026-10-10 — T-96 + T-97 (round 57): a crop that stopped at the export grid, and a grid that judged the file instead of the picture

@@ -647,3 +647,24 @@ describe('describeUnavailableSources: the ONE message for the files a project co
     )
   })
 })
+
+describe('a project opens as itself (T-115)', () => {
+  it('resets every studio the file does not mention', async () => {
+    useVideoStore.setState({ source: { filePath: VIDEO_PATH } as never, clips: [CLIP_A] })
+    useAudioStore.setState({ source: { filePath: AUDIO_PATH } as never })
+    useCanvasStore.getState().resetDocument({
+      width: 10,
+      height: 10,
+      background: '#000000',
+      layers: [{ id: 'old' } as never]
+    })
+
+    await applyProject({ schemaVersion: 3, savedAt: Date.now(), appVersion: '1.0.0' })
+
+    expect(useVideoStore.getState().source).toBeNull()
+    expect(useVideoStore.getState().clips).toEqual([])
+    expect(useAudioStore.getState().source).toBeNull()
+    expect(useCanvasStore.getState().doc.layers).toEqual([])
+    expect(useCanvasStore.getState().canUndo()).toBe(false)
+  })
+})

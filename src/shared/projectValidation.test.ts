@@ -1,3 +1,4 @@
+import { pathToImagiiFileUrl } from './fileUrl'
 import { describe, it, expect } from 'vitest'
 import {
   MAX_SCHEMA_VERSION,
@@ -445,7 +446,7 @@ describe('validateProjectJsonString', () => {
     const big = 'x'.repeat(60 * 1024 * 1024)
     const result = validateProjectJsonString(big)
     expect(result.ok).toBe(false)
-    if (!result.ok) expect(result.reason).toMatch(/too large/)
+    if (!result.ok) expect(result.reason).toMatch(/too big/)
   })
 })
 
@@ -552,5 +553,24 @@ describe('validateProject and the place record', () => {
       place: { route: '/video' }
     })
     expect(result.ok).toBe(false)
+  })
+})
+
+describe('image layer sources (T-115)', () => {
+  const withSrc = (src: string): unknown => ({
+    schemaVersion: 3,
+    savedAt: 1,
+    appVersion: '1.0.0',
+    imageCanvas: { doc: { layers: [{ type: 'image', src }] } }
+  })
+
+  it('accepts inline data and stored-picture references', () => {
+    expect(validateProject(withSrc('data:image/png;base64,AAAA')).ok).toBe(true)
+    expect(validateProject(withSrc(pathToImagiiFileUrl('/home/u/assets/ab.png'))).ok).toBe(true)
+  })
+
+  it('refuses a stored-picture reference that escapes its folder', () => {
+    expect(validateProject(withSrc(pathToImagiiFileUrl('/home/u/../../etc/x'))).ok).toBe(false)
+    expect(validateProject(withSrc('imagii-file://local/a/b')).ok).toBe(false)
   })
 })
