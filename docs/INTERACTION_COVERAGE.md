@@ -2015,8 +2015,8 @@ E2E names are in `video-pipelines.spec.ts` "running jobs (T-112 / T-98 / T-100)"
 - **Video 4n PipPanel - Composite / Cancel running state (T-100 follow-up):** the picks, the folder, the
   running bar (no number: a composite has no measured progress) and Cancel survive a studio switch, and
   Composite stays disabled while its job runs. E2E `video-pipelines.spec.ts` "picks both inputs, composites
-  them for real, and cancels a long one"; unit `videoJobs.test.ts`. Gap: a Cancel while the base video is
-  still being probed is not yet honoured (`runPipComposite` does not check the latch).
+  them for real, and cancels a long one"; unit `videoJobs.test.ts`. A Cancel while the base video is still
+  being probed starts no encode: unit `leftovers.test.ts`.
 
 ## Dispositions — T-108 (Record: the take is kept until you save or discard it)
 

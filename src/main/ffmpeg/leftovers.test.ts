@@ -43,6 +43,7 @@ const { runAudioExport, runAudioReattach, cancelAudioJob } = await import('../au
 const { DEFAULT_CHAIN_SPEC } = await import('../../shared/audio')
 const { runGifExport } = await import('./gif')
 const { runReframe } = await import('./reframe')
+const { runPipComposite } = await import('./concat')
 
 let dir = ''
 beforeEach(() => {
@@ -206,5 +207,29 @@ describe('audio export leftovers (T-100)', () => {
     for (const c of children) c.emit('close', 1) // without the latch a render starts: end it
     await failed
     expect(readFileSync(path.join(dir, 'v.cleaned.wav'), 'utf8')).toBe('kept from before')
+  })
+})
+
+describe('picture-in-picture Cancel during the probe (T-98)', () => {
+  it('spawns nothing and rejects with the sentinel', async () => {
+    let cancelled = false
+    const outcome = runPipComposite(
+      'p1',
+      '/base.mp4',
+      '/cam.mp4',
+      path.join(dir, 'pip.mp4'),
+      { overlayWidth: 360, position: 'top-left', margin: 8 },
+      () => cancelled
+    ).then(
+      () => 'finished',
+      (e: Error) => e.message
+    )
+    cancelled = true // the base video is still being read
+    const settled = await Promise.race([
+      outcome,
+      new Promise((r) => setTimeout(() => r(`spawned ${children.length}`), 300))
+    ])
+    expect(settled).toBe(CANCELLED_MESSAGE)
+    expect(children).toHaveLength(0)
   })
 })

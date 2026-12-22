@@ -262,7 +262,8 @@ export async function runPipComposite(
     overlayWidth: number
     position: 'top-left' | 'top-right' | 'bottom-left' | 'bottom-right'
     margin: number
-  }
+  },
+  isCancelled: () => boolean = () => false
 ): Promise<{ outputPath: string }> {
   const { position, margin, overlayWidth } = options
   const x = position.includes('left') ? margin : `main_w-overlay_w-${margin}`
@@ -273,9 +274,12 @@ export async function runPipComposite(
     `[base][ov]overlay=${x}:${y}[v]`
   // T-107: the base decides how long the result is. `-shortest` let a longer
   // overlay run on over a frozen last frame whenever the base had no audio.
+  if (isCancelled()) throw new CancelledError()
   const { duration: baseDuration } = await probeVideo(basePath)
 
   const discardPartial = await guardOutput(outputPath)
+  // T-98: a Cancel during the probe had no child to kill.
+  if (isCancelled()) throw new CancelledError()
 
   await new Promise<void>((resolve, reject) => {
     const child = spawn(

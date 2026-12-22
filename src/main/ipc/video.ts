@@ -459,11 +459,12 @@ export function registerVideoIpc(): void {
       const outputPath = path.join(params.outDir, `${base}_pip.mp4`)
       // Round 17 B5: PiP shares concat's activeJobs map, so a renderer-supplied
       // jobId lets cancelConcatJob target this pip job directly.
-      return runPipComposite(pickJobId(params.jobId), params.basePath, params.overlayPath, outputPath, {
+      const jobId = pickJobId(params.jobId)
+      return runPipComposite(jobId, params.basePath, params.overlayPath, outputPath, {
         overlayWidth: params.overlayWidth,
         position: params.position,
         margin: params.margin
-      })
+      }, isCancelledId(jobId))
     }
   )
 

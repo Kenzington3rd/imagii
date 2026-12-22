@@ -149,7 +149,9 @@ The re-attach also deleted its intermediate unconditionally, so a Cancel during 
 `.cleaned.wav` the run had never opened. Audio and burn-in Cancel are now latched for as long as the job
 runs, so a click during the probe or between passes spawns nothing. The latch is released when the job
 ends: the first version kept ids forever, and `cancelSentinel.test.ts` caught a reused id starting out
-cancelled. The PiP panel's running state moved into `useVideoJobs`. Tests: `leftovers.test.ts`,
+cancelled. The PiP panel's running state moved into `useVideoJobs`. The PiP runner also ignored the latch its IPC
+handler had set, so a Cancel during the base video's probe was lost (`expected 'spawned 1' to be
+'imagii:cancelled'`); it now takes `isCancelled` like the GIF runner. Tests: `leftovers.test.ts`,
 `captionsProgress.test.ts`, `videoJobs.test.ts`; Layer 5 "cancelled work leaves nothing half-written".
 
 ## 2026-12-22 — T-115 (with T-99): projects that saved but would not reopen, and loads that replaced work without asking
