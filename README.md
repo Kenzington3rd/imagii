@@ -176,7 +176,10 @@ The sidebar also has: Output preview, Smart highlight finder (audio peaks), Chat
 ## Privacy
 
 - **No telemetry, no analytics, no accounts.** The app makes zero network requests on startup.
-- **The only feature that touches the internet is reference image search**, which queries DuckDuckGo (no tracking, no API key).
+- **It goes online only when you ask it to:**
+  - Reference image search queries DuckDuckGo (no API key) and loads the result thumbnails. Saving one to a mood board keeps a copy of the thumbnail.
+  - "Download model" in the captions panel fetches the English model from Hugging Face, once.
+  - The two links in the captions panel (whisper.cpp on GitHub, the model page on Hugging Face) open in your own web browser.
 - **All your videos, audio, recordings, images, mood boards, and projects stay on your computer.**
 
 ---

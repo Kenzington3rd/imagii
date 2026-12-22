@@ -115,6 +115,30 @@ export function abandonAllRecordingStreams(): void {
 }
 
 /**
+ * T-109: the renderer that owned these takes has crashed. The reloaded one does
+ * not know their ids, so let go of them without deleting: each file is flushed
+ * and stays on disk, and quitting no longer offers to discard it. A save already
+ * running is left to finish. Returns the paths that hold footage.
+ */
+export function releaseRecordingStreams(): string[] {
+  const kept: string[] = []
+  for (const [id, session] of streamSessions) {
+    if (session.saving) continue
+    session.closed = true
+    streamSessions.delete(id)
+    if (session.bytesWritten > 0) {
+      kept.push(session.tempPath)
+      if (!session.ended) session.stream.end()
+      continue
+    }
+    const drop = (): void => void unlink(session.tempPath).catch(() => undefined)
+    if (session.ended) drop()
+    else session.stream.end(drop)
+  }
+  return kept
+}
+
+/**
  * T-108: the native confirm in front of the window's X and app quit. True
  * means go ahead (nothing to lose, or the user chose Quit, in which case the
  * take is discarded here so no later hook asks again). "Keep recording" is

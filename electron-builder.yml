@@ -9,6 +9,11 @@ files:
   - "package.json"
   - "resources/icon.png"
   - "!**/*.{md,map}"
+  # T-109: Windows x64 only. Everything else is unpacked on every launch of the
+  # portable exe and never run.
+  - "!node_modules/ffprobe-static/bin/{darwin,linux}/**"
+  - "!node_modules/ffprobe-static/bin/win32/ia32/**"
+  - "!node_modules/ffmpeg-static/ffmpeg"
 asar: true
 asarUnpack:
   - "node_modules/ffmpeg-static/**"

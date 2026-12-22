@@ -45,13 +45,21 @@ and round-trips through Save / Open and autosave.
 
 1. **$0 to the user, forever.** No paid services, no subscriptions, no
    cloud spend. If a feature would cost money to run, it doesn't ship.
-2. **Local-first.** Everything runs on the user's machine, except the two
-   online things named below. No accounts, no telemetry, no upload. FFmpeg and Whisper.cpp run as local
-   sidecars. The only network traffic is user-triggered: References
-   searches (DuckDuckGo), the search-result thumbnails those return
-   (loaded over https, no referrer), saving a result to a mood board
-   (caches its thumbnail locally; "Refresh thumbnails" fetches missing ones again), and the one-click Whisper model
-   download (SHA-256 verified).
+2. **Local-first.** Everything runs on the user's machine, except what is
+   named here. No accounts, no telemetry, no upload. FFmpeg and Whisper.cpp
+   run as local sidecars. The only network traffic is user-triggered:
+   - References searches (DuckDuckGo), and the search-result thumbnails those
+     return (loaded over https, no referrer, generic browser user agent).
+   - Saving a result to a mood board (caches its thumbnail locally;
+     "Refresh thumbnails" fetches missing ones again).
+   - The one-click Whisper model download from Hugging Face (SHA-256
+     verified).
+   - Two links in the captions panel that open in the user's own browser:
+     the whisper.cpp releases page on GitHub and the model page on Hugging
+     Face.
+
+   Nothing goes out on launch. The spellchecker is off with an empty language
+   list, because Electron otherwise downloads a dictionary from Google.
 3. **Streamer-shaped.** Features, presets, and defaults target the
    streaming workflow. Generic "image editor" features lose to
    "thumbnail maker" features.
@@ -75,7 +83,12 @@ and round-trips through Save / Open and autosave.
   Whisper.cpp for transcription (model auto-installed on first use).
 - **Canvas** — Konva (`react-konva`) for Stream Graphics.
 - **Build** — `electron-vite` + `electron-builder` → a portable Windows
-  `.exe`.
+  `.exe` carrying only the Windows x64 media binaries.
+- **Shell** — one instance (a second launch brings the window forward); a
+  crashed window reloads, says so, and keeps any recording on disk; the
+  window only ever shows the app and is granted camera, mic, screen capture
+  and clipboard writing. The packaged app has no menu (Ctrl +, - and 0 still
+  zoom).
 
 ---
 

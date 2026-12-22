@@ -37,6 +37,16 @@ export default defineConfig({
         input: { index: resolve('src/renderer/index.html') }
       }
     },
-    plugins: [react()]
+    plugins: [
+      react(),
+      // T-109: the shipped CSP allows no websocket. Hot reload needs one, so the
+      // dev server alone adds it back.
+      {
+        name: 'dev-csp-websocket',
+        apply: 'serve',
+        transformIndexHtml: (html: string) =>
+          html.replace("connect-src 'self'", "connect-src 'self' ws:")
+      }
+    ]
   }
 })

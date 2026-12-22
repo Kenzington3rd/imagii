@@ -50,6 +50,7 @@ const {
   abandonAllRecordingStreams,
   confirmDiscardForQuit,
   hasLiveRecording,
+  releaseRecordingStreams,
   registerRecordingIpc
 } = await import('./recording')
 registerRecordingIpc()
@@ -273,5 +274,18 @@ describe('hasLiveRecording and the quit confirm (T-108)', () => {
     expect(hasLiveRecording()).toBe(false)
     expect(confirmDiscardForQuit(null)).toBe(true)
     expect(messageBox).toHaveBeenCalledTimes(1)
+  })
+
+  // T-109: a crashed renderer forgets its session id. The take must neither be
+  // deleted by the reaper nor be offered for "discard" at quit.
+  it('a renderer crash releases the take and keeps it on disk', async () => {
+    const { id } = await invoke<{ id: string }>('recording:begin')
+    await invoke('recording:appendChunk', id, bytes('data'))
+    const empty = await invoke<{ id: string }>('recording:begin')
+    expect(releaseRecordingStreams()).toEqual([tempPathFor(id)])
+    expect(hasLiveRecording()).toBe(false)
+    abandonAllRecordingStreams()
+    await vi.waitFor(() => expect(readFileSync(tempPathFor(id), 'utf8')).toBe('data'))
+    await vi.waitFor(() => expect(existsSync(tempPathFor(empty.id))).toBe(false))
   })
 })

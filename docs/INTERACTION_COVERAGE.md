@@ -2152,3 +2152,18 @@ E2E names are "T-113: ..." in `video-core.spec.ts` unless stated.
   watermark field is remembered" and the T-49 relaunch test.
 - **Video 4g - Find chat spikes (merge changed):** `chatLog.test.ts`; the existing panel tests.
 
+
+## Dispositions — T-109 (the shell's guards)
+
+- **Renderer-crash dialog ("imagii had a problem and reloaded." / OK, Show recording):** shell.spec.ts "a
+  crashed renderer reloads, says so, and keeps the recording" crashes the real renderer with the native box
+  stubbed in main, then reads the reloaded page and the kept file. HL-dialog for the box itself. The
+  "keeps running into a problem" variant (Close imagii / Try again) and Show recording (OS shell) are not
+  driven; `shellHardening.test.ts` is the layer under them.
+- **Second launch:** shell.spec.ts "a second launch quits and leaves one window" (the raise-to-front itself
+  is window-manager behavior; the `focus()` call is asserted).
+- **Dropping or following a link away from the app (refused) and the Copy buttons under the permission
+  list:** shell.spec.ts "the window cannot be navigated away, and Copy still reaches the clipboard".
+- **Ctrl +, Ctrl -, Ctrl 0 (packaged app only, replacing the menu):** `shellGuards.test.ts`
+  (`zoomLevelForKey`). The packaged wiring is HL (E2E runs unpackaged); driven once by hand against an
+  `electron-builder --dir` build with native input events.

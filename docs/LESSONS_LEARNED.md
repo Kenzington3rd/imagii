@@ -41,6 +41,66 @@ Entries are grouped by date. Most recent first.
 - **Lesson.** A default value is input too: feed what the UI creates through the validator that will judge it.
   And a control the preview cannot show is a control the user sets blind.
 
+## 2026-12-22 — T-109: the shell phoned home on launch and left the window unguarded
+
+### Bug — every launch downloaded a spellcheck dictionary from Google
+
+- **Bug.** Opening imagii, with no click at all, requested
+  `https://redirector.gvt1.com/edgedl/chrome/dict/en-us-10-1.bdic`. It was first seen as two rejected
+  connections in a proxy log during an E2E run, then confirmed with Chromium's own net log
+  (`--log-net-log=net.json`) against the built app.
+- **Root cause.** Electron's spellchecker is on by default and fetches Hunspell dictionaries from
+  Google's CDN. **`spellcheck: false` plus `setSpellCheckerEnabled(false)` does not stop the download.**
+  Electron 31.7 still requested the file with both set, on first and second launch. So did adding
+  `disable-component-update` and `disable-features=OptimizationHints,MediaRouter`. Only
+  `session.defaultSession.setSpellCheckerLanguages([])` made the request disappear.
+- **Fix.** All three spellcheck settings, with the empty language list doing the work. The component
+  switches were not added: they changed nothing.
+- **Test.** `tests/unit/shellHardening.test.ts` pins all three calls. Re-check by running the built app
+  with `--log-net-log` and grepping the file for `"url":"http`: the list must be empty.
+- **Lesson.** **A setting named "disabled" is a claim about behaviour, so observe the behaviour.** For a
+  local-first app the check is the network log, not the API name.
+
+### Bug — a crashed, duplicated or misdirected window had no guard
+
+- **Bug.** A renderer crash left a blank window. A second double-click during the portable exe's ten
+  silent seconds ran two instances over one autosave. A file dropped outside a drop zone could replace
+  the studio. The packaged app honoured `ELECTRON_RENDERER_URL`, kept the DevTools menu, allowed
+  websockets and named itself and its Electron version in the user agent.
+- **Fix.** Single-instance lock that focuses the open window; crash reload with a plain-language dialog
+  (a second crash within a minute asks instead of looping); `will-navigate` allows only the page already
+  loaded; a permission allowlist; no menu when packaged; dev-only `ws:` added by a `serve`-only Vite
+  hook; `object-src`, `base-uri`, `form-action`, a no-referrer meta and a generic user agent.
+- **Found while doing it, all three from trying the change rather than reading it:**
+  - Allowing only `media` and `display-capture` broke every Copy button ("Write permission denied") while
+    the toast still said "Copied". `clipboard-sanitized-write` is on the list too.
+  - A crash mid-recording left the take's session open in the main process. The reloaded window did not
+    know it, so quitting offered to discard the only copy. `releaseRecordingStreams` now closes it, keeps
+    the file and the dialog says where it is.
+  - Removing the default menu also removes Ctrl +, - and 0. They are handled in `before-input-event`,
+    because losing text zoom is an accessibility regression.
+- **Test.** `tests/unit/shellHardening.test.ts`, `src/shared/shellGuards.test.ts`,
+  `recordingStream.test.ts` ("a renderer crash releases the take"), and `tests/e2e/shell.spec.ts`, which
+  crashes the real renderer, starts a real second copy and tries to navigate away. Each E2E test was
+  seen to fail with its guard removed.
+- **Lesson.** **A guard added to the shell is a change to every feature behind it.** List what the app
+  asks the platform for before refusing anything.
+
+### Bug — the portable exe unpacked media binaries for other computers
+
+- **Bug.** `asarUnpack` shipped `ffprobe-static`'s whole `bin/` (336 MB: macOS, Linux, 32-bit and 64-bit
+  Windows), unpacked on every launch. Four dependencies with no import in `src/` shipped too.
+- **Fix.** `files` negations keep `bin/win32/x64` only, and drop an extensionless `ffmpeg` left by a
+  non-Windows install. `fluent-ffmpeg`, `@types/fluent-ffmpeg`, `music-metadata`, `file-type` and
+  `pdf-lib` removed.
+- **Test.** `shellHardening.test.ts` pins the globs and the dependency list. Inspected once with
+  `electron-builder --win --x64 --dir` from Linux (a copy of `node_modules/electron/dist` with the binary
+  renamed `electron.exe` as `-c.electronDist`, and `-c.win.signAndEditExecutable=false`):
+  `app.asar.unpacked` is 61 MB and the only media executable in it is
+  `ffprobe-static/bin/win32/x64/ffprobe.exe`. `ffmpeg.exe` is absent there only because `ffmpeg-static`
+  downloads the binary of the installing machine; a Windows install has it. A `--linux` target is no use
+  for this check, since it strips `.exe` files itself.
+
 ---
 
 ## 2026-12-22 — T-108: the Record studio could lose the take
