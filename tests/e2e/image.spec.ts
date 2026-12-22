@@ -7,7 +7,7 @@ import {
   type Page
 } from '@playwright/test'
 import { spawn } from 'node:child_process'
-import { mkdirSync, existsSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, existsSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 import os from 'node:os'
 import { fileURLToPath } from 'node:url'
@@ -332,6 +332,22 @@ async function waitForDownloads(studio: Studio, n: number): Promise<Buffer[]> {
   await expect
     .poll(() => savedNames(studio).length, { timeout: 30_000, intervals: [200] })
     .toBe(n)
+  // A name shows up in the folder before its bytes are flushed; reading it
+  // then yields an empty buffer (seen once as a RangeError in pngSize).
+  // Wait until every file has stopped growing.
+  const sizes = (): number[] =>
+    savedNames(studio).map((name) => statSync(path.join(studio.downloadDir, name)).size)
+  await expect
+    .poll(
+      async () => {
+        const before = sizes()
+        await studio.window.waitForTimeout(100)
+        const after = sizes()
+        return before.every((b, i) => b > 0 && b === after[i])
+      },
+      { timeout: 30_000, intervals: [200] }
+    )
+    .toBe(true)
   return savedNames(studio).map((name) => readFileSync(path.join(studio.downloadDir, name)))
 }
 
