@@ -14,9 +14,12 @@ import { EMPTY_ANSWERS, fixPatch, fixSummary, type FixAnswers } from './fixWizar
 const NOISE: Array<FixAnswers['backgroundNoise']> = ['none', 'mild', 'loud']
 const ECHO: Array<FixAnswers['echoy']> = [false, true]
 const USE: Array<FixAnswers['primaryUse']> = ['voice', 'music', 'mixed']
+const HUM: Array<FixAnswers['hum']> = ['unknown', 50, 60]
 
 const ALL: FixAnswers[] = NOISE.flatMap((backgroundNoise) =>
-  ECHO.flatMap((echoy) => USE.map((primaryUse) => ({ backgroundNoise, echoy, primaryUse })))
+  HUM.flatMap((hum) =>
+    ECHO.flatMap((echoy) => USE.map((primaryUse) => ({ backgroundNoise, hum, echoy, primaryUse })))
+  )
 )
 
 /** The line for a setting, by its creator-words name. */
@@ -27,8 +30,8 @@ function line(lines: string[], name: string): string {
 }
 
 describe('fixSummary renders the patch it is given', () => {
-  it('covers all 18 answer combinations', () => {
-    expect(ALL).toHaveLength(18)
+  it('covers all 54 answer combinations', () => {
+    expect(ALL).toHaveLength(54)
   })
 
   it.each(ALL.map((a) => [JSON.stringify(a), a] as const))('%s', (_label, answers) => {
@@ -37,17 +40,31 @@ describe('fixSummary renders the patch it is given', () => {
     const on = (b: boolean): string => (b ? 'on' : 'off')
 
     expect(line(lines, 'Low rumble removal')).toBe(`Low rumble removal: ${on(patch.rumbleHighpass)}`)
-    expect(line(lines, 'Hum removal')).toBe(`Hum removal: ${on(patch.hum60)}`)
+    expect(line(lines, 'Hum removal')).toBe(
+      patch.hum60 ? `Hum removal: on (${patch.humHz} Hz)` : 'Hum removal: off'
+    )
     expect(line(lines, "Softer harsh 's' sounds")).toBe(`Softer harsh 's' sounds: ${on(patch.deEss)}`)
     expect(line(lines, 'Compressor')).toBe(`Compressor: ${patch.compressor}`)
     expect(line(lines, 'Quieter background')).toBe(
       patch.denoise === 'off' ? 'Quieter background: off' : `Quieter background: on (${patch.denoise})`
     )
-    expect(line(lines, 'Even volume')).toBe('Even volume: on (target −16)')
+    expect(line(lines, 'Even volume')).toBe(
+      `Even volume: on (target −${answers.primaryUse === 'music' ? 14 : 16})`
+    )
+
+    // T-111: what each answer means.
+    const noisy = answers.backgroundNoise !== 'none'
+    const strength =
+      !noisy ? 'off' : answers.primaryUse === 'music' || answers.backgroundNoise === 'mild' ? 'light' : 'aggressive'
+    expect(patch.denoise).toBe(strength)
+    expect(patch.hum60).toBe(answers.hum !== 'unknown')
+    // "I don't know" leaves the frequency the user already had alone.
+    expect(patch.humHz).toBe(answers.hum === 'unknown' ? undefined : answers.hum)
+    expect('humHz' in patch).toBe(answers.hum !== 'unknown')
   })
 
   it('says only what the patch says: change one field and exactly its line changes', () => {
-    const base = fixPatch({ backgroundNoise: 'none', echoy: false, primaryUse: 'music' })
+    const base = fixPatch({ backgroundNoise: 'none', hum: 'unknown', echoy: false, primaryUse: 'music' })
     const baseLines = fixSummary(base)
     const flipped = fixSummary({ ...base, rumbleHighpass: !base.rumbleHighpass })
     const changed = flipped.filter((l, i) => l !== baseLines[i])
@@ -57,7 +74,7 @@ describe('fixSummary renders the patch it is given', () => {
 
 describe('the case the old summary got wrong', () => {
   it('talking in a quiet room: the highpass is ON, and the list says so', () => {
-    const patch = fixPatch({ backgroundNoise: 'none', echoy: false, primaryUse: 'voice' })
+    const patch = fixPatch({ backgroundNoise: 'none', hum: 'unknown', echoy: false, primaryUse: 'voice' })
     // The apply step turned it on (voice keys the highpass)…
     expect(patch.rumbleHighpass).toBe(true)
     // …while hum removal stays off for a quiet room — two different answers,
@@ -70,7 +87,7 @@ describe('the case the old summary got wrong', () => {
   })
 
   it('music in a quiet room turns neither on', () => {
-    const lines = fixSummary(fixPatch({ backgroundNoise: 'none', echoy: false, primaryUse: 'music' }))
+    const lines = fixSummary(fixPatch({ backgroundNoise: 'none', hum: 'unknown', echoy: false, primaryUse: 'music' }))
     expect(lines).toContain('Low rumble removal: off')
     expect(lines).toContain('Hum removal: off')
     expect(lines).toContain("Softer harsh 's' sounds: off")
@@ -82,16 +99,20 @@ describe('the case the old summary got wrong', () => {
 describe('the patch itself', () => {
   it('maps the noise answer to a strength', () => {
     expect(fixPatch({ ...EMPTY_ANSWERS, backgroundNoise: 'loud' }).denoise).toBe('aggressive')
-    expect(fixPatch({ ...EMPTY_ANSWERS, backgroundNoise: 'mild' }).denoise).toBe('medium')
+    expect(fixPatch({ ...EMPTY_ANSWERS, backgroundNoise: 'mild' }).denoise).toBe('light')
     expect(fixPatch({ ...EMPTY_ANSWERS, backgroundNoise: 'none' }).denoise).toBe('off')
   })
 
-  it('always evens the volume to -16, the talking/podcast target', () => {
+  it('evens the volume to -16 for talking and -14 for music', () => {
     for (const a of ALL) {
       const p = fixPatch(a)
       expect(p.loudnorm).toBe(true)
-      expect(p.loudnormTargetLufs).toBe(-16)
+      expect(p.loudnormTargetLufs).toBe(a.primaryUse === 'music' ? -14 : -16)
     }
+  })
+
+  it('noise alone never switches the hum notch on', () => {
+    expect(fixPatch({ ...EMPTY_ANSWERS, backgroundNoise: 'loud' }).hum60).toBe(false)
   })
 
   it('an unanswered use falls back to the voice compressor, as before', () => {

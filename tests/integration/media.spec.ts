@@ -2357,11 +2357,9 @@ describe('audio cuts re-attached to video (real ffmpeg, T-82)', () => {
   }, 120_000)
 
   it('a music bed longer than the picture is trimmed to it, not shifted', async () => {
-    // amix runs to its LONGEST input, so the mix is max(voice, music) minus
-    // the cuts: a 26 s bed under a 20 s source cut by 3 s mixes to 23 s
-    // against a 17 s picture. The mux's -shortest bounds the tail; it must
-    // trim the END of the audio, not move anything, so the burst that lands
-    // at its shifted time in the equal-length case above lands there again.
+    // The mix is as long as the voice (T-111), so the 26 s bed ends with the
+    // 20 s source; it must not move anything, so the burst that lands at its
+    // shifted time in the equal-length case above lands there again.
     await expectSecondaryTrackCut('cut-secondary-long', SOURCE_LEN + 6)
   }, 120_000)
 
@@ -2406,6 +2404,219 @@ describe('audio cuts re-attached to video (real ffmpeg, T-82)', () => {
     } finally {
       await extracted.cleanup()
     }
+  }, 120_000)
+})
+
+describe('audio mix bus, levels and re-attach (real ffmpeg, T-111)', () => {
+  let dir = ''
+  let tone4 = '' // 4 s mono tone, the "voice"
+  let tone12 = ''
+  let loudTone = '' // 4 s tone at -3 dBFS
+  let silent4 = ''
+  let silentBed12 = ''
+  let music12 = ''
+  let music4 = ''
+
+  const wav = async (name: string, lavfi: string, extra: string[] = []): Promise<string> => {
+    const file = path.join(dir, name)
+    await ff(['-y', '-f', 'lavfi', '-i', lavfi, ...extra, file])
+    return file
+  }
+
+  beforeAll(async () => {
+    dir = path.join(workDir, 't111')
+    await mkdir(dir, { recursive: true })
+    tone4 = await wav('tone4.wav', 'sine=frequency=300:sample_rate=48000:duration=4')
+    tone12 = await wav('tone12.wav', 'sine=frequency=300:sample_rate=48000:duration=12')
+    loudTone = await wav('loud.wav', 'aevalsrc=0.7*sin(2*PI*300*t):s=48000:d=4')
+    silent4 = await wav('silent4.wav', 'anullsrc=r=48000:cl=mono', ['-t', '4'])
+    silentBed12 = await wav('silentbed.wav', 'anullsrc=r=48000:cl=stereo', ['-t', '12'])
+    music12 = await wav('music12.wav', 'sine=frequency=3000:sample_rate=48000:duration=12', ['-ac', '2'])
+    music4 = await wav('music4.wav', 'sine=frequency=3000:sample_rate=48000:duration=4', ['-ac', '2'])
+  })
+
+  const bed = (filePath: string, duck: boolean): ChainSpec['secondaryTrack'] => ({
+    filePath,
+    fileName: path.basename(filePath),
+    role: 'music',
+    gainDb: 0,
+    duckUnderPrimary: duck
+  })
+
+  let seq = 0
+  async function render(
+    sourcePath: string,
+    chain: Partial<ChainSpec>
+  ): Promise<{ outputPath: string; loudnessSkipped?: boolean }> {
+    const n = seq++
+    return runAudioExport(
+      {
+        jobId: `t111-${n}`,
+        sourcePath,
+        outputPath: path.join(dir, `out-${n}.wav`),
+        chain: { ...DEFAULT_CHAIN_SPEC, ...chain },
+        format: 'wav'
+      },
+      () => {}
+    )
+  }
+
+  async function volume(file: string, stat: 'mean_volume' | 'max_volume'): Promise<number> {
+    const { stderr } = await ff(['-hide_banner', '-i', file, '-af', 'volumedetect', '-f', 'null', '-'])
+    const m = stderr.match(new RegExp(`${stat}:\\s*(-?[\\d.]+)\\s*dB`))
+    if (!m) throw new Error('no volumedetect output')
+    return Number(m[1])
+  }
+
+  const seconds = async (file: string): Promise<number> => (await probeAudio(file)).duration
+
+  it.each([false, true])(
+    'a silent second track leaves the voice at its own level (duck: %s)',
+    async (duck) => {
+      const alone = await render(tone4, {})
+      const mixed = await render(tone4, { secondaryTrack: bed(silentBed12, duck) })
+      const a = await volume(alone.outputPath, 'mean_volume')
+      const m = await volume(mixed.outputPath, 'mean_volume')
+      expect(Math.abs(a - m), `voice alone ${a} dB, with a silent bed ${m} dB`).toBeLessThan(0.5)
+    }
+  )
+
+  it.each([false, true])('a 4 s voice over a 12 s bed exports 4 s (duck: %s)', async (duck) => {
+    const res = await render(tone4, { secondaryTrack: bed(music12, duck) })
+    const d = await seconds(res.outputPath)
+    expect(Math.abs(d - 4), `duration ${d}`).toBeLessThan(0.1)
+  })
+
+  it.each([false, true])(
+    'a 12 s voice over a 4 s bed keeps all 12 s of voice (duck: %s)',
+    async (duck) => {
+      const res = await render(tone12, { secondaryTrack: bed(music4, duck) })
+      const d = await seconds(res.outputPath)
+      expect(Math.abs(d - 12), `duration ${d}`).toBeLessThan(0.1)
+      const early = await bandMeanVolume(res.outputPath, 1, 2, 300)
+      const late = await bandMeanVolume(res.outputPath, 8, 2, 300)
+      expect(Math.abs(early - late), `voice ${early} dB then ${late} dB`).toBeLessThan(0.5)
+    }
+  )
+
+  it('a mix that would clip is held at the -1.5 dB ceiling', async () => {
+    const res = await render(loudTone, { secondaryTrack: bed(loudTone, false) })
+    expect(await volume(res.outputPath, 'max_volume')).toBeLessThanOrEqual(-1.3)
+  })
+
+  it('gain on a loud source is limited, not clipped', async () => {
+    const res = await render(loudTone, { gainDb: 12, compressor: 'voice' })
+    expect(await volume(res.outputPath, 'max_volume')).toBeLessThanOrEqual(-1.3)
+  })
+
+  it('a silent take with Even volume on still exports, and says levelling was skipped', async () => {
+    const res = await render(silent4, { loudnorm: true })
+    expect(res.loudnessSkipped).toBe(true)
+    expect(Math.abs((await seconds(res.outputPath)) - 4)).toBeLessThan(0.1)
+  })
+
+  it('a silent voice over music with Even volume on levels the music instead', async () => {
+    const res = await render(silent4, { loudnorm: true, secondaryTrack: bed(music12, false) })
+    expect(res.loudnessSkipped).toBeFalsy()
+    const lufs = await measureLufs(res.outputPath)
+    expect(Math.abs(lufs - -16), `LUFS ${lufs}`).toBeLessThan(2)
+  })
+
+  it.each([
+    ['voice alone', false],
+    ['with a second track', true]
+  ])('the Gain slider is audible with Even volume on (%s)', async (_name, withBed) => {
+    const chain = { loudnorm: true, secondaryTrack: withBed ? bed(silentBed12, false) : null }
+    const flat = await measureLufs((await render(tone4, chain)).outputPath)
+    const down = await measureLufs((await render(tone4, { ...chain, gainDb: -6 })).outputPath)
+    expect(flat - down, `gain 0 → ${flat} LUFS, gain -6 → ${down} LUFS`).toBeGreaterThan(5)
+    expect(flat - down).toBeLessThan(7)
+  })
+
+  it('a stronger noise setting removes more noise', async () => {
+    // Steady hiss with a tone over its second half: the first half is noise only.
+    const noisy = path.join(dir, 'noisy.wav')
+    await ff([
+      '-y',
+      '-f', 'lavfi', '-i', 'anoisesrc=color=white:sample_rate=48000:amplitude=0.02:duration=8:seed=7',
+      '-f', 'lavfi', '-i', 'sine=frequency=300:sample_rate=48000:duration=8,volume=0:enable=lt(t\\,4)',
+      '-filter_complex', 'amix=inputs=2:normalize=0', noisy
+    ])
+    const floor: number[] = []
+    for (const denoise of ['off', 'light', 'medium', 'aggressive'] as const) {
+      const res = await render(noisy, { denoise })
+      floor.push(await bandMeanVolume(res.outputPath, 1, 2.5, 3000))
+    }
+    const [off, light, medium, aggressive] = floor as [number, number, number, number]
+    const label = `off ${off}, light ${light}, medium ${medium}, aggressive ${aggressive}`
+    expect(off - light, label).toBeGreaterThan(3)
+    expect(light - medium, label).toBeGreaterThan(2)
+    expect(medium - aggressive, label).toBeGreaterThan(2)
+  })
+
+  async function reattachCut(video: string, name: string): Promise<string> {
+    const extracted = await extractAudioFromVideo(video)
+    try {
+      const outputPath = path.join(dir, `${name}.mp4`)
+      await runAudioReattach(
+        {
+          jobId: `t111-${name}`,
+          videoPath: video,
+          sourcePath: extracted.wavPath,
+          outputPath,
+          chain: { ...DEFAULT_CHAIN_SPEC, cutRegions: [{ startSec: 2, endSec: 3 }] }
+        },
+        () => {}
+      )
+      return outputPath
+    } finally {
+      await extracted.cleanup()
+    }
+  }
+
+  it('re-attach with a cut keeps a variable-frame-rate recording at source minus cut', async () => {
+    // 30 fps for 5 s, then 10 fps for 5 s: what a screen recorder writes.
+    const vfr = path.join(dir, 'vfr.mp4')
+    await ff([
+      '-y',
+      '-f', 'lavfi', '-i', 'testsrc2=size=640x360:rate=30:duration=10',
+      '-f', 'lavfi', '-i', 'sine=frequency=440:sample_rate=48000:duration=10',
+      '-vf', "select='lt(t\\,5)+not(mod(n\\,3))'",
+      '-fps_mode', 'vfr',
+      '-c:v', 'libx264', '-preset', 'ultrafast', '-pix_fmt', 'yuv420p',
+      '-c:a', 'aac', vfr
+    ])
+    const info = await probeVideo(vfr)
+    expect(Math.abs(info.fps - 20), `fixture must be VFR, avg ${info.fps}`).toBeLessThan(1)
+
+    // The picture's own length: its last frame ends a little short of 10 s.
+    const stream = (j: Awaited<ReturnType<typeof ffprobeJson>>, type: string): number =>
+      Number(j.streams.find((s) => s.codec_type === type)?.duration)
+    const source = stream(await ffprobeJson(vfr), 'video')
+    expect(source).toBeGreaterThan(9.8)
+
+    const out = await ffprobeJson(await reattachCut(vfr, 'vfr-cut'))
+    const v = stream(out, 'video')
+    const a = stream(out, 'audio')
+    expect(Math.abs(v - (source - 1)), `video ${v} s from a ${source} s source`).toBeLessThanOrEqual(0.1)
+    expect(Math.abs(a - (source - 1)), `audio ${a} s`).toBeLessThanOrEqual(0.1)
+  }, 120_000)
+
+  it('re-attach with a cut accepts an odd-sized recording', async () => {
+    const odd = path.join(dir, 'odd.mp4')
+    await ff([
+      '-y',
+      '-f', 'lavfi', '-i', 'testsrc2=size=642x360:rate=30:duration=5',
+      '-f', 'lavfi', '-i', 'sine=frequency=440:sample_rate=48000:duration=5',
+      // testsrc2 rounds an odd size down on its own, so crop to it instead.
+      '-vf', 'format=yuv444p,crop=641:359',
+      '-c:v', 'libx264', '-preset', 'ultrafast', '-pix_fmt', 'yuv444p',
+      '-c:a', 'aac', '-shortest', odd
+    ])
+    expect((await probeVideo(odd)).width, 'fixture must be odd').toBe(641)
+    const out = await ffprobeJson(await reattachCut(odd, 'odd-cut'))
+    const v = out.streams.find((s) => s.codec_type === 'video')
+    expect([v?.width, v?.height]).toEqual([640, 358])
   }, 120_000)
 })
 

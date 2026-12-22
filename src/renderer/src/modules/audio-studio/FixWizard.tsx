@@ -15,6 +15,15 @@ const QUESTIONS = [
     ]
   },
   {
+    id: 'hum',
+    question: 'Is there a low, steady electrical hum?',
+    options: [
+      { value: 'unknown', label: "I don't know, or no hum" },
+      { value: 60, label: 'Yes: 60 Hz power (US, Canada)' },
+      { value: 50, label: 'Yes: 50 Hz power (most other regions)' }
+    ]
+  },
+  {
     id: 'echoy',
     question: 'Does the room sound echoy or hollow?',
     options: [
@@ -148,6 +157,7 @@ export function FixWizard({ open, onClose }: FixWizardProps): JSX.Element | null
             key={String(opt.value)}
             onClick={() => {
               if (q.id === 'noise') answer('backgroundNoise', opt.value as FixAnswers['backgroundNoise'])
+              else if (q.id === 'hum') answer('hum', opt.value as FixAnswers['hum'])
               else if (q.id === 'echoy') answer('echoy', opt.value as FixAnswers['echoy'])
               else if (q.id === 'use') answer('primaryUse', opt.value as FixAnswers['primaryUse'])
             }}

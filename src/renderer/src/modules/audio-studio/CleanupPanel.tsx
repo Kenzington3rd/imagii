@@ -75,7 +75,7 @@ export function CleanupPanel(): JSX.Element {
             step={1}
             value={Math.min(-20, params.noiseFloorDb)}
             onChange={(noiseFloorDb) => updateParam({ noiseFloorDb })}
-            hint="Set the level below which signal is treated as noise. -25 ≈ medium preset."
+            hint="Set the level below which signal is treated as noise. -25 ≈ Light preset."
           />
           <ParamSlider
             label="Reduction"

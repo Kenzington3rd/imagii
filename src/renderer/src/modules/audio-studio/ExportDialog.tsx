@@ -60,8 +60,9 @@ export function ExportDialog(): JSX.Element | null {
     setJob({ jobId, pass: chain.loudnorm ? 'measure' : 'render', percent: 0 })
     setRunning(true)
     try {
+      let result
       if (source.fromVideo && muxBack) {
-        await window.api.audio.mux({
+        result = await window.api.audio.mux({
           jobId,
           videoPath: source.fromVideo.videoPath,
           sourcePath: source.filePath,
@@ -70,7 +71,7 @@ export function ExportDialog(): JSX.Element | null {
         })
         toast.success('Cleaned audio attached to the video')
       } else {
-        await window.api.audio.export({
+        result = await window.api.audio.export({
           jobId,
           sourcePath: source.filePath,
           outputPath,
@@ -79,6 +80,9 @@ export function ExportDialog(): JSX.Element | null {
           bitrate: format === 'mp3' || format === 'aac' ? bitrate : undefined
         })
         toast.success('Cleaned audio exported')
+      }
+      if (result.loudnessSkipped) {
+        toast('This audio is silent, so volume levelling was skipped', { duration: 8000 })
       }
       setJob((prev) => (prev ? { ...prev, percent: 100, outputPath } : prev))
     } catch (err) {

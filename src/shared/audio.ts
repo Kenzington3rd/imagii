@@ -114,6 +114,23 @@ export const DEFAULT_CHAIN_SPEC: ChainSpec = {
   secondaryTrack: null
 }
 
+/** The loudness targets ffmpeg's levelling accepts, -70 to -5 (T-111). */
+export function clampLufs(target: number): number {
+  return Math.min(-5, Math.max(-70, target))
+}
+
+/**
+ * What the loudness box means by what was typed in it. A target is always
+ * below zero, so "18" is read as -18 (not clamped to "as loud as allowed");
+ * an empty box or a non-number keeps `fallback`.
+ */
+export function clampLufsTarget(text: string, fallback: number): number {
+  const cleaned = text.replace(/\u2212/g, '-').replace(/lufs/i, '').trim()
+  const n = Number(cleaned)
+  if (cleaned === '' || !Number.isFinite(n)) return fallback
+  return clampLufs(-Math.abs(n))
+}
+
 export type AudioOutputFormat = 'mp3' | 'wav' | 'flac' | 'aac'
 
 /**
@@ -187,4 +204,6 @@ export interface AudioJobResult {
   jobId: string
   outputPath: string
   durationMs: number
+  /** Even volume was on but the audio is silent, so it was left unlevelled. */
+  loudnessSkipped?: boolean
 }

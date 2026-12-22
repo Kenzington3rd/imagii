@@ -4,6 +4,8 @@ import {
   AUDIO_PASS_LABELS,
   AUDIO_SAVE_FORMATS,
   audioFileExtension,
+  clampLufs,
+  clampLufsTarget,
   type AudioOutputFormat
 } from './audio'
 
@@ -38,5 +40,29 @@ describe('the Export panel\'s names', () => {
       render: 'Rendering…',
       mux: 'Attaching to video…'
     })
+  })
+})
+
+describe('the loudness target field (T-111)', () => {
+  it('holds a number to what the levelling accepts, -70 to -5', () => {
+    expect(clampLufs(0)).toBe(-5)
+    expect(clampLufs(-200)).toBe(-70)
+    expect(clampLufs(-18.5)).toBe(-18.5)
+  })
+
+  it('takes what someone actually types', () => {
+    expect(clampLufsTarget('-18', -16)).toBe(-18)
+    expect(clampLufsTarget(' \u221218 ', -16)).toBe(-18)
+    expect(clampLufsTarget('-14 LUFS', -16)).toBe(-14)
+    // A target is always below zero, so a bare "18" means -18, not "as loud as allowed".
+    expect(clampLufsTarget('18', -16)).toBe(-18)
+    expect(clampLufsTarget('-2', -16)).toBe(-5)
+    expect(clampLufsTarget('-99', -16)).toBe(-70)
+  })
+
+  it('keeps the previous number when the box is empty or not a number', () => {
+    for (const text of ['', '  ', '-', 'loud', 'Infinity']) {
+      expect(clampLufsTarget(text, -14)).toBe(-14)
+    }
   })
 })

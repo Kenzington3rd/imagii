@@ -1959,3 +1959,24 @@ filter graphs** (Compile's per-segment graph and the GIF's), so Layer 5 is part 
 - **A cancel in the first moments of a Compile or a cropped GIF finds nothing to kill.** Both now probe the source
   before they spawn, and the job id is registered only at the spawn (a platform export and Reframe already
   behave this way); the window is the length of an ffprobe call.
+
+## Dispositions — T-111 (the audio mix bus, levels and the Fix Wizard)
+
+- **Audio - Fix Wizard - questions and answer buttons (changed: four questions):** hum is its own question
+  ("I don't know, or no hum" / 60 Hz / 50 Hz), off unless a frequency is picked. "A little" noise applies Light;
+  music gets Light (never Aggressive) and a -14 target. audio.spec.ts "Fix Wizard reconfigures Cleanup and
+  Levels…" drives every run through the hum question and reads the panels; `fixWizard.test.ts` runs all 54
+  combinations. home-chrome.spec.ts "Modal contract (FixWizard)".
+- **Audio - Levels - loudness target box (changed: a draft, settled on blur or Enter):** audio.spec.ts "every
+  Levels control writes through to the chain" types it key by key, sees -2 settle at -5, and junk keep the
+  previous number. Unit: `audio.test.ts` (`clampLufsTarget`), `audioLufsClamp.test.ts` (the IPC clamp).
+- **Audio - Levels - Manual gain slider (behavior changed):** applied to the finished audio. Layer 5 measures
+  -6 dB as 5-7 LU quieter with Even volume on, with and without a second track.
+- **Audio - Export with a silent take (new toast):** audio.spec.ts "a silent take with Even volume on still
+  exports, and says why it was not levelled". Layer 5 covers the bytes.
+- **Audio - Second track - Duck under your voice:** the "dips whenever you talk" line shows only while it is on
+  (audio.spec.ts). Layer 5 covers voice level and export length, ducked and unducked.
+- **Audio - Re-attach to video with cuts (behavior changed):** Layer 5 on a variable-frame-rate and an
+  odd-sized recording.
+- **Audio - Cleanup - strength buttons / Custom noise-floor hint:** filter values and hint text changed; end
+  states unchanged (audio.spec.ts). Layer 5 "a stronger noise setting removes more noise".

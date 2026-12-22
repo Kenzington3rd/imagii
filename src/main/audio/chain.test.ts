@@ -56,7 +56,7 @@ describe('buildChain — match-loudness double-pass guard (Phase 2.9)', () => {
       })
     )
     expect(result.filterPass2).toMatch(/highpass=f=80/)
-    expect(result.filterPass2).toMatch(/afftdn=nf=-30:nr=18/)
+    expect(result.filterPass2).toMatch(/afftdn=nf=-30:nr=14/)
     expect(result.filterPass2).toMatch(/acompressor=/)
     expect(chainEndsWithLoudnorm(result.filterPass2)).toBe(true)
   })
@@ -83,9 +83,10 @@ describe('denoiseFilter — Phase 3.3 parametric mode', () => {
     // INIT-A (round 15): presets now spec an explicit nr (reduction) value
     // so light/medium/aggressive actually differ.
     expect(denoiseFilter('off')).toBeNull()
-    expect(denoiseFilter('light')).toBe('afftdn=nf=-25:nr=12')
-    expect(denoiseFilter('medium')).toBe('afftdn=nf=-30:nr=18')
-    expect(denoiseFilter('aggressive')).toBe('afftdn=nf=-35:nr=24')
+    // T-111: one noise floor for all three; only the reduction grows.
+    expect(denoiseFilter('light')).toBe('afftdn=nf=-30:nr=8')
+    expect(denoiseFilter('medium')).toBe('afftdn=nf=-30:nr=14')
+    expect(denoiseFilter('aggressive')).toBe('afftdn=nf=-30:nr=22')
   })
 
   // Round 18: afftdn has never had an `ns` option — the old strings that
@@ -255,5 +256,71 @@ describe('cut regions — one expression for sound and picture (T-82)', () => {
   it('skips an empty region but keeps the real one beside it', () => {
     const mixed = [{ startSec: 5, endSec: 5 }, ...one]
     expect(keepOf(vselectForCuts(mixed) ?? '')).toBe(keepOf(vselectForCuts(one) ?? ''))
+  })
+})
+
+describe('level order and the limiter (T-111)', () => {
+  const LIMIT = 'alimiter=limit=0.84:level=false'
+
+  it('applies manual gain after loudness levelling, then the limiter', () => {
+    const r = buildChain(spec({ loudnorm: true, gainDb: 6 }))
+    expect(r.filterPass2).toBe(`loudnorm=I=-16:TP=-1.5:LRA=11:print_format=json,volume=6dB,${LIMIT}`)
+    // The measure pass hears the audio before the gain, or the gain is undone.
+    expect(r.filterPass1).toBe('loudnorm=I=-16:TP=-1.5:LRA=11:print_format=json')
+  })
+
+  it('turning the volume down needs no limiter', () => {
+    expect(buildChain(spec({ loudnorm: true, gainDb: -6 })).filterPass2).toBe(
+      'loudnorm=I=-16:TP=-1.5:LRA=11:print_format=json,volume=-6dB'
+    )
+  })
+
+  it('limits a chain that can push past full scale without levelling', () => {
+    expect(buildChain(spec({ gainDb: 12 })).filterPass2).toBe(`volume=12dB,${LIMIT}`)
+    expect(buildChain(spec({ compressor: 'voice' })).filterPass2.endsWith(`,${LIMIT}`)).toBe(true)
+  })
+
+  it('leaves an untouched chain untouched', () => {
+    expect(buildChain(spec()).filterPass2).toBe('anull')
+  })
+})
+
+describe('parseLoudnormJson on silence (T-111)', () => {
+  const block = (over: Record<string, string>): string =>
+    JSON.stringify({
+      input_i: '-23.5',
+      input_tp: '-3.2',
+      input_lra: '5.1',
+      input_thresh: '-33.5',
+      target_offset: '0.2',
+      ...over
+    })
+
+  it.each(['input_i', 'input_tp', 'input_lra', 'input_thresh', 'target_offset'])(
+    'returns null when %s is not a finite number',
+    (key) => {
+      for (const bad of ['-inf', 'inf', 'nan']) {
+        expect(parseLoudnormJson(block({ [key]: bad }))).toBeNull()
+      }
+    }
+  )
+
+  it('keeps a finite zero', () => {
+    expect(parseLoudnormJson(block({ target_offset: '0.00' }))?.target_offset).toBe('0.00')
+  })
+})
+
+describe('re-attach picture cut on a variable-frame-rate video (T-111)', () => {
+  const cuts = [{ startSec: 2, endSec: 3 }]
+
+  it('makes the frame rate constant before selecting', () => {
+    expect(vselectForCuts(cuts, 20)).toBe(
+      "fps=20,select='not(between(t\\,2.000\\,3.000))',setpts=N/FRAME_RATE/TB"
+    )
+  })
+
+  it('adds no fps stage when the rate is unknown, and nothing with no cuts', () => {
+    expect(vselectForCuts(cuts, 0)).toBe(vselectForCuts(cuts))
+    expect(vselectForCuts([], 30)).toBeNull()
   })
 })

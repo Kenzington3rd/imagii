@@ -184,10 +184,12 @@ export function SecondaryTrackPanel(): JSX.Element {
               />
             </div>
           ) : null}
-          <p className="text-xs text-ink-dim">
-            This track dips whenever you talk, so your voice cuts through on its own.
-            Common for music beds.
-          </p>
+          {secondary.duckUnderPrimary ? (
+            <p className="text-xs text-ink-dim">
+              This track dips whenever you talk, so your voice cuts through on its own.
+              Common for music beds.
+            </p>
+          ) : null}
         </div>
       )}
     </div>

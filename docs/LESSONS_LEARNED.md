@@ -14,6 +14,28 @@ Entries are grouped by date. Most recent first.
 
 ---
 
+## 2026-12-22 — T-111: the mix bus dropped the voice, ran to the music's length, and failed on a muted mic
+
+- **Bug.** Adding a second track made the voice 6 dB quieter and it jumped back when the music ended; a 4 s
+  voice over a 12 s bed exported 12 s (4 s if ducking was ticked); a muted-mic take with Even volume failed
+  with an ffmpeg error; the gain slider did nothing with Even volume on; compressor plus gain clipped; a
+  re-attached screen recording with a 1 s cut came out 5.6 s from 10 s; Light noise reduction assumed the
+  loudest noise; the loudness box could not take "-18".
+- **Root cause.** `amix` defaults (`normalize=1`, and `duration=longest` asked for by name); loudnorm's
+  "-inf"/"inf" passed through as measurements; `volume` sat before `loudnorm`; no limiter outside loudnorm;
+  `setpts=N/FRAME_RATE/TB` on variable-frame-rate video; `afftdn`'s `nf` (where the noise is) used as a
+  strength; a controlled number input coercing every keystroke. A mono mic was also panned to the centre of a
+  stereo mix, 3 dB down per speaker.
+- **Fix.** `normalize=0:duration=first` then `alimiter=limit=0.84:level=false`; a mono voice is copied to both
+  sides before it is measured; non-finite measurements skip levelling and the panel says so; gain runs after
+  levelling (after the mix too), then the limiter; `fps=` before `select` and an even-size stage; one noise
+  floor (-30) with `nr` 8/14/22; the loudness box keeps text until it is left; targets are clamped to -70..-5.
+- **Test.** `tests/integration/media.spec.ts` "audio mix bus, levels and re-attach (real ffmpeg, T-111)";
+  `chain.test.ts`, `audio.test.ts`, `audioLufsClamp.test.ts`, `fixWizard.test.ts` (54 combinations); audio.spec.ts.
+- **Lesson.** **A mixer's defaults are decisions.** Every level, length and channel choice a filter makes when
+  nothing is said has to be said, and then measured on the output: the earlier mix tests read the music and the
+  total loudness, never the voice beside silence.
+
 ## 2026-10-10 — T-96 + T-97 (round 57): a crop that stopped at the export grid, and a grid that judged the file instead of the picture
 
 Both tickets are the stragglers of round 50. T-83 made a manual crop "the frame an export starts from" and

@@ -630,7 +630,7 @@ describe('T-88 — Record: Refresh sources re-checks what its hints send people 
 
 describe('T-90 — the Fix Wizard shows what it applies, and Start over starts over', () => {
   // E2E: audio.spec.ts "Fix Wizard reconfigures Cleanup and Levels…". Unit:
-  // fixWizard.test.ts runs all 18 answer combinations through the pure halves.
+  // fixWizard.test.ts runs all 54 answer combinations through the pure halves.
   const wizard = read('modules/audio-studio/FixWizard.tsx')
 
   it('builds the patch ONCE and renders the list from it', () => {

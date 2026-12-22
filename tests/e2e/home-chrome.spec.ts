@@ -1832,7 +1832,7 @@ test.describe('T-21 Home, Welcome, and shared chrome', () => {
       await opener.click()
       const dialog = window.getByRole('dialog')
       await expect(dialog).toBeVisible({ timeout: 10_000 })
-      await expect(dialog.getByText('Quick fix · 1 of 3')).toBeVisible()
+      await expect(dialog.getByText('Quick fix · 1 of 4')).toBeVisible()
       await expect(
         dialog.getByText('Is there background noise (HVAC, fan, traffic)?').first()
       ).toBeVisible()
