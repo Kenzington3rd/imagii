@@ -2456,7 +2456,7 @@ IMG-PREC.
         (clip start + pre-roll) when the clip came from the scanner;
         unit.
   - [ ] Ledger; verify + test:media green; LESSONS.
-- **Status:** open
+- **Status:** done (d3eaeec)
 
 ## T-120 — one recipe: Compile, GIF and Reframe run the clip the user built
 
