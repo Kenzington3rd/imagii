@@ -3845,15 +3845,15 @@ test.describe('running jobs (T-112 / T-98 / T-100)', () => {
       const kit = kitButton(window)
       await kit.click()
       await window.getByRole('dialog').getByRole('button', { name: 'Export anyway' }).click()
-      await expect(kit).toHaveText('Exporting 5 platform versions…', { timeout: 30_000 })
+      await expect(kit).toHaveText('Exporting 6 platform versions…', { timeout: 30_000 })
 
       await visitAudioAndReturn(window)
-      await expect(kit).toHaveText('Exporting 5 platform versions…')
+      await expect(kit).toHaveText('Exporting 6 platform versions…')
       await expect(kit).toBeDisabled()
 
       // With another clip selected, the button says whose kit is running.
       await clipListCard(window).getByRole('button', { name: '+ Add clip' }).click()
-      await expect(kit).toHaveText(/^.+: Exporting 5 platform versions…$/)
+      await expect(kit).toHaveText(/^.+: Exporting 6 platform versions…$/)
       await expect(kit).toBeDisabled()
 
       await clipListCard(window).getByRole('button', { name: 'Cancel', exact: true }).click()
@@ -3862,7 +3862,7 @@ test.describe('running jobs (T-112 / T-98 / T-100)', () => {
         window,
         'Clip Kit canceled. Files already finished are in your folder.'
       )
-      await expect(kit).toHaveText('Clip Kit (5 + thumbs)', { timeout: 60_000 })
+      await expect(kit).toHaveText('Clip Kit (6 + thumbs)', { timeout: 60_000 })
 
       // The Export panel's batch was not the kit's business: still running,
       // still moving, no row touched.
@@ -4054,6 +4054,8 @@ test.describe('running jobs (T-112 / T-98 / T-100)', () => {
       // ── a kit whose captions file has gone ──
       await window.getByRole('link', { name: 'Home' }).click()
       await window.getByRole('button', { name: 'Open project' }).click()
+      // T-115: a second load over the first project's work asks first.
+      await window.getByRole('dialog').getByRole('button', { name: 'Replace' }).click()
       await gotoVideoStudio(window)
       await kitButton(window).click()
       await expectToast(

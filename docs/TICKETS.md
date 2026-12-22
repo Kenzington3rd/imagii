@@ -2284,7 +2284,7 @@ IMG-PREC.
         reachable.
   - [ ] Transformer border/anchor use `ACCENT` from tokens.
   - [ ] Ledger rows; verify green; LESSONS.
-- **Status:** open
+- **Status:** done (564362f)
 
 ## T-115 — projects that save but cannot reopen, and loads that replace work without asking
 
