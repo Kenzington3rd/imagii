@@ -29,6 +29,11 @@ interface ClipKitButtonProps {
 
 /** Why the captions file was left out of a kit, in plain words (T-100). */
 export function srtNotBundledMessage(reason: string): string {
+  // Nothing went wrong and there is nothing to retry, so it is not phrased
+  // as a failure (T-122).
+  if (reason === 'no cue in range') {
+    return 'No captions fall inside this clip, so no captions file was added to your Clip Kit.'
+  }
   const failed = "The captions file wasn't added to your Clip Kit."
   if (reason === 'source SRT not found') {
     return `${failed} It has been moved or deleted. Transcribe again, then make the kit again.`
@@ -42,9 +47,7 @@ export function srtNotBundledMessage(reason: string): string {
 /**
  * Phase 4D: one-click "Clip Kit" export. Bundles every platform export
  * + 3 thumbnail JPGs into a single named subfolder, ready to drag into a
- * posting tool. SRT bundling is deferred to a future round (would require
- * promoting srtPath out of CaptionsPanel local state into the persisted
- * project schema).
+ * posting tool, plus the clip's own .srt when the video has a transcript.
  *
  * Orchestration is renderer-side (multiple IPC calls), not a single
  * monolithic main-process call — this lets the UI report progress per
@@ -197,7 +200,15 @@ export function ClipKitButton({ clip }: ClipKitButtonProps): JSX.Element | null 
         const srtDest = path.join(kitDir, `${safeName}.srt`)
         const result = await window.api.captions.copySrtTo({
           srcPath: srtPath,
-          destPath: srtDest
+          destPath: srtDest,
+          // T-122: the transcript is timed against the whole video; the
+          // uploaded clip starts at zero. T-120 is extracting this speed rule
+          // into a shared helper.
+          range: {
+            startSec: clip.startSec,
+            endSec: clip.endSec,
+            speed: clip.speedMultiplier && clip.speedMultiplier > 0 ? clip.speedMultiplier : 1
+          }
         })
         if (!result.ok) {
           toast(srtNotBundledMessage(result.reason), {

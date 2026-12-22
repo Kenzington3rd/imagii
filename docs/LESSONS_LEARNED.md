@@ -14,6 +14,23 @@ Entries are grouped by date. Most recent first.
 
 ---
 
+## 2026-12-22 — T-122: the Clip Kit's captions file was timed for the whole video
+
+### Bug (T-122) — a 20-second upload whose first caption was due at 2:10
+
+- **Bug.** The `.srt` bundled with a kit was a byte copy of the transcript, so its cue times belonged to the
+  source video. Uploaded with a clip, captions showed late or never.
+- **Root cause.** T-118 put burned-in cues on the clip's clock but the kit's copied file went through a second
+  path (`captions:copySrtTo`) that knew nothing about the clip.
+- **Fix.** The kit sends the clip's range and speed; main writes the cues through the same
+  `shiftSrtToRange`. A clip with nothing said gets no file, and a toast saying so.
+- **Test.** `captionsCopySrt.test.ts`; `video-pipelines.spec.ts` "the kit's .srt is timed for the clip...";
+  `srtNotBundledMessage` in `videoJobs.test.ts`.
+- **Lesson.** **A file that travels with a clip is on the clip's clock.** When a time conversion is added to one
+  output, find every other output that carries the same times.
+
+---
+
 ## 2026-12-22 — T-117: names that repeated, outputs that overwrote, and checks that could be switched off
 
 **Symptoms.** Exporting, making a GIF, compiling, reframing or compositing

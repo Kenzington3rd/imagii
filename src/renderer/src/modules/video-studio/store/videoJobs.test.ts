@@ -96,6 +96,12 @@ describe('plain words in place of raw fragments (T-100)', () => {
     )
   })
 
+  it('says a clip with nothing said in it got no captions file (T-122)', () => {
+    expect(srtNotBundledMessage('no cue in range')).toBe(
+      'No captions fall inside this clip, so no captions file was added to your Clip Kit.'
+    )
+  })
+
   it('names the reframe phases', () => {
     expect(['starting', 'analyzing', 'rendering', 'done'].map(reframePhaseLabel)).toEqual([
       'Starting…',

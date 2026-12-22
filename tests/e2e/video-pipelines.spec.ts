@@ -2675,6 +2675,80 @@ function kitStamp(): string {
 }
 
 test.describe('ClipKit', () => {
+  test("the kit's .srt is timed for the clip, not the source, and a clip with nothing said gets none (T-122)", async () => {
+    test.setTimeout(600_000)
+    const studio = await launchHome('t122kitsrt')
+    const { app, window, userDataDir, outDir } = studio
+    try {
+      const srtPath = path.join(userDataDir, 'captions', 'kit.srt')
+      mkdirSync(path.dirname(srtPath), { recursive: true })
+      writeFileSync(srtPath, '1\n00:00:01,000 --> 00:00:01,500\nHELLO CHAT\n', 'utf8')
+      const clip = (id: string, name: string, startSec: number, endSec: number): object => ({
+        id,
+        name,
+        startSec,
+        endSec,
+        cropRect: null,
+        textOverlays: [],
+        selectedPresets: ['tiktok'],
+        speedMultiplier: 2
+      })
+      const projectPath = path.join(root, `t122-${Date.now().toString(36)}.imagii.json`)
+      writeFileSync(
+        projectPath,
+        JSON.stringify({
+          schemaVersion: 2,
+          savedAt: Date.now(),
+          appVersion: '1.0.0',
+          videoStudio: {
+            sourcePath: clipSrc,
+            clips: [clip('c1', 'Talk', 0.5, 2), clip('c2', 'Quiet', 0, 0.5)],
+            selectedClipId: 'c1',
+            watermark: null,
+            srtPath
+          }
+        }),
+        'utf8'
+      )
+      await stubDialogs(app, { open: [projectPath, outDir, outDir] })
+      await window.getByRole('button', { name: 'Open project' }).click()
+      await gotoVideoStudio(window)
+      await installToastLog(window)
+      const kit = kitButton(window)
+
+      // Said at 1.0 s of the source, from an In of 0.5 s, played at 2x.
+      await kit.click()
+      await expectToast(window, 'Saved your Clip Kit')
+      const talk = path.join(outDir, `Talk-kit-${kitStamp()}`)
+      expect(readFileSync(path.join(talk, 'Talk.srt'), 'utf8')).toBe(
+        '1\n00:00:00,250 --> 00:00:00,500\nHELLO CHAT\n'
+      )
+
+      // ── nothing is said in the second clip: no file, and the kit says so ──
+      await clipListCard(window)
+        .getByRole('button', { name: /^Select clip/ })
+        .nth(1)
+        .click()
+      await expect(kit).toHaveText('Clip Kit (6 + thumbs)', { timeout: 30_000 })
+      await kit.click()
+      await expectToast(
+        window,
+        'No captions fall inside this clip, so no captions file was added to your Clip Kit.'
+      )
+      const quiet = path.join(outDir, `Quiet-kit-${kitStamp()}`)
+      await expect
+        .poll(
+          () => (existsSync(quiet) ? readdirSync(quiet).filter((f) => /jpg$/.test(f)).length : 0),
+          { timeout: 120_000 }
+        )
+        .toBe(3)
+      await expect(kit).toHaveText('Clip Kit (6 + thumbs)', { timeout: 120_000 })
+      expect(readdirSync(quiet).filter((f) => f.endsWith('.srt'))).toEqual([])
+    } finally {
+      await app.close()
+    }
+  })
+
   test('one click produces the whole kit — six platform MP4s and three thumbnails in one folder', async () => {
     test.setTimeout(600_000)
     const studio = await launchWithVideo('kit')

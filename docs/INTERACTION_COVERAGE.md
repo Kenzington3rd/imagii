@@ -2090,7 +2090,10 @@ state of a failed convert.
 - **Video 4p ClipKit - button:** "Clip Kit (6 + thumbs)", or 5 on a vertical clip. The queue
   (Short from any clip; vertical keeps X / Facebook's shape, skips YouTube 1080p) is pinned in
   `clipKit.test.ts`; the full six-file run and 1280x720 thumbnails in `video-pipelines.spec.ts`;
-  cropped thumbnail pixels in Layer 5. DISPOSITION: the vertical-clip success toast and label
+  cropped thumbnail pixels in Layer 5. The bundled captions file (T-122): video-pipelines.spec.ts "the kit's .srt
+  is timed for the clip..." asserts its first cue time on a clip with a non-zero In at 2x, then selects a clip with
+  nothing said and asserts the toast "No captions fall inside this clip, so no captions file was added to your Clip
+  Kit." and that no `.srt` is in that folder; the handler's refusals are in `captionsCopySrt.test.ts`. DISPOSITION: the vertical-clip success toast and label
   have no E2E; the deepest layer covered is the queue unit test.
 - **Video 4t ExportPanel Presets / OutputPreview platform selects:** gain the Shorts option
   from the same `ALL_PLATFORM_IDS` list (pinned by `presetTablesInSync.test.ts`).

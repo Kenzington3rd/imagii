@@ -219,6 +219,8 @@ export interface ImagiiApi {
     copySrtTo(params: {
       srcPath: string
       destPath: string
+      /** T-122: re-time the copy to this clip of the source, at its speed. */
+      range?: { startSec: number; endSec: number; speed?: number }
     }): Promise<{ ok: true } | { ok: false; reason: string }>
     pickBurnInOutput(defaultName: string): Promise<string | null>
     openBinFolder(): Promise<void>
