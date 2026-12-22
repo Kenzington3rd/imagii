@@ -1,4 +1,4 @@
-import { PLATFORM_IDS, type Clip, type PlatformId } from '@shared/clip'
+import { clipSpeed, PLATFORM_IDS, type Clip, type PlatformId } from '@shared/clip'
 import type { CustomPreset } from '@shared/customPresets'
 import { cropFrameSize } from '@shared/safeZone'
 
@@ -179,18 +179,13 @@ export type JudgedClip = Pick<Clip, 'startSec' | 'endSec' | 'speedMultiplier' | 
  * its speed. A 6-minute range at 2x is a 3-minute video, and 3 minutes is what
  * a platform's limit is a limit ON. The grid's verdict and Clip Kit's long-clip
  * question both read the clip's length through this, so neither can warn "too
- * long" at half of what the file will really be. The same speed rule
- * `buildVideoFilter` and `runExportJob` apply: a missing, zero, negative or
- * non-finite multiplier is 1x.
+ * long" at half of what the file will really be. The speed is `clipSpeed`, the
+ * one the encoder reads.
  */
 export function outputDurationSec(
   clip: Pick<Clip, 'startSec' | 'endSec' | 'speedMultiplier'>
 ): number {
-  const speed =
-    typeof clip.speedMultiplier === 'number' && Number.isFinite(clip.speedMultiplier) && clip.speedMultiplier > 0
-      ? clip.speedMultiplier
-      : 1
-  return Math.max(0, clip.endSec - clip.startSec) / speed
+  return Math.max(0, clip.endSec - clip.startSec) / clipSpeed(clip)
 }
 
 /**
@@ -204,12 +199,16 @@ export function outputDurationSec(
  * Platform lengths are "typical" limits, never facts: an account's real cap
  * depends on the account, so a clip over one is told it is over the TYPICAL
  * limit, and the wording never claims the upload will be refused.
+ *
+ * `judgeLength: false` judges the picture alone, for a clip that is one part of
+ * a compilation and has no platform length of its own (T-120).
  */
 export function evaluateSuccess(
   platform: PlatformInfo,
   clip: JudgedClip,
   sourceWidth: number,
-  sourceHeight: number
+  sourceHeight: number,
+  judgeLength = true
 ): SuccessReason {
   const reasons: string[] = []
   const redLabels: string[] = []
@@ -224,7 +223,9 @@ export function evaluateSuccess(
       : { w: sourceWidth, h: sourceHeight }
   const effectiveAspect = frame.w > 0 && frame.h > 0 ? frame.w / frame.h : 1
 
-  if (clipDuration > platform.durationHardLimit) {
+  if (!judgeLength) {
+    // Only the picture is judged.
+  } else if (clipDuration > platform.durationHardLimit) {
     reasons.push(`Longer than the typical ${spanAdjective(platform.durationHardLimit)} limit`)
     redLabels.push('Too long')
     level = 'red'

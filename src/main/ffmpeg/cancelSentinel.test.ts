@@ -246,10 +246,9 @@ const CASES: Case[] = [
         {
           jobId,
           sourcePath: '/tmp/in.mp4',
-          outputPath: path.join(scratch, 'rf.mp4'),
+          outDir: scratch,
           position: 'center',
-          startSec: 0,
-          endSec: 4,
+          clip: { ...CLIP, endSec: 4 },
           outputWidth: 1080,
           outputHeight: 1920
         },

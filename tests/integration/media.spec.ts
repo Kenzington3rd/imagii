@@ -3145,22 +3145,20 @@ describe('vertical reframe (real ffmpeg)', () => {
   // accepts or rejects. These drive runReframe exactly as ipc/video.ts does.
 
   it('crops a landscape source to a 1080x1920 vertical clip', async () => {
-    const outputPath = path.join(workDir, 'reframe-center.mp4')
     const res = await runReframe(
       {
         jobId: 'reframe-center',
         sourcePath: landscapeSrc,
-        outputPath,
+        outDir: workDir,
         position: 'center',
-        startSec: 1,
-        endSec: 3,
+        clip: makeClip({ name: 'vertical', startSec: 1, endSec: 3 }),
         outputWidth: 1080,
         outputHeight: 1920
       },
       () => {}
     )
-    expect(res.outputPath).toBe(outputPath)
-    const info = await ffprobeJson(outputPath)
+    expect(res.outputPath).toBe(path.join(workDir, 'land_vertical_vertical_center.mp4'))
+    const info = await ffprobeJson(res.outputPath)
     const v = info.streams.find((s) => s.codec_type === 'video')
     const a = info.streams.find((s) => s.codec_type === 'audio')
     expect(v?.codec_name).toBe('h264')
@@ -3178,22 +3176,20 @@ describe('vertical reframe (real ffmpeg)', () => {
     const dur = Number(info.format.duration)
     expect(dur).toBeGreaterThan(1.7)
     expect(dur).toBeLessThan(2.3)
-    await assertFaststart(outputPath)
+    await assertFaststart(res.outputPath)
   })
 
   it('snaps an odd requested output size down to even (1081x1921 -> 1080x1920)', async () => {
     // Round 18 forced the scale target even. The UI only ever sends
     // 1080x1920 today, so a regression here is invisible until some future
     // caller passes an odd size and libx264 refuses the whole encode.
-    const outputPath = path.join(workDir, 'reframe-odd.mp4')
-    await runReframe(
+    const { outputPath } = await runReframe(
       {
         jobId: 'reframe-odd',
         sourcePath: landscapeSrc,
-        outputPath,
+        outDir: workDir,
         position: 'center',
-        startSec: 1,
-        endSec: 2,
+        clip: makeClip({ name: 'odd', startSec: 1, endSec: 2 }),
         outputWidth: 1081,
         outputHeight: 1921
       },
@@ -3214,26 +3210,23 @@ describe('vertical reframe (real ffmpeg)', () => {
     // always returns 0 — both produce a 1080x1920 file. Compare the pixels:
     // on a 1920-wide source the two crops are ~920 px apart, so the same
     // output coordinate must land on visibly different source content.
-    const leftPath = path.join(workDir, 'reframe-left.mp4')
-    const rightPath = path.join(workDir, 'reframe-right.mp4')
-    for (const [position, outputPath] of [
-      ['left', leftPath],
-      ['right', rightPath]
-    ] as const) {
-      await runReframe(
+    const made: string[] = []
+    for (const position of ['left', 'right'] as const) {
+      const res = await runReframe(
         {
           jobId: `reframe-${position}`,
           sourcePath: landscapeSrc,
-          outputPath,
+          outDir: workDir,
           position,
-          startSec: 1,
-          endSec: 1.6,
+          clip: makeClip({ name: 'sides', startSec: 1, endSec: 1.6 }),
           outputWidth: 1080,
           outputHeight: 1920
         },
         () => {}
       )
+      made.push(res.outputPath)
     }
+    const [leftPath, rightPath] = made as [string, string]
     const left = await meanRgb(leftPath, 0.2, 540, 960)
     const right = await meanRgb(rightPath, 0.2, 540, 960)
     expect(
@@ -3248,17 +3241,16 @@ describe('vertical reframe (real ffmpeg)', () => {
         {
           jobId: 'reframe-ghost',
           sourcePath: path.join(workDir, 'does-not-exist.mp4'),
-          outputPath: path.join(workDir, 'reframe-ghost.mp4'),
+          outDir: workDir,
           position: 'center',
-          startSec: 0,
-          endSec: 1,
+          clip: makeClip({ name: 'ghost', startSec: 0, endSec: 1 }),
           outputWidth: 1080,
           outputHeight: 1920
         },
         () => {}
       )
     ).rejects.toThrow(/^ffprobe exit 1: .*No such file or directory/s)
-    expect(existsSync(path.join(workDir, 'reframe-ghost.mp4'))).toBe(false)
+    expect(existsSync(path.join(workDir, 'does-not-exist_ghost_vertical_center.mp4'))).toBe(false)
   })
 })
 
@@ -3410,7 +3402,8 @@ describe('multi-clip concat (real ffmpeg)', () => {
     expect(v?.codec_name).toBe('h264')
     expect(v?.width).toBe(1280)
     expect(v?.height).toBe(720)
-    expect(v?.avg_frame_rate).toBe('30/1')
+    // T-120: the source's rate, as a platform export keeps it (T-119).
+    expect(v?.avg_frame_rate).toBe('24/1')
     expect(a?.codec_name).toBe('aac')
 
     // Duration is the sum of the two ranges (2s + 2s), within half a second.
@@ -4521,10 +4514,9 @@ describe('a second job never overwrites the first (real ffmpeg, T-117)', () => {
         {
           jobId: `t117-r${n}`,
           sourcePath: landscapeSrc,
-          outputPath: path.join(outDir, 'vertical.mp4'),
+          outDir,
           position: 'center',
-          startSec: 0,
-          endSec: 1,
+          clip: makeClip({ name: 'twice', startSec: 0, endSec: 1 }),
           outputWidth: 360,
           outputHeight: 640
         },
@@ -4546,5 +4538,137 @@ describe('a second job never overwrites the first (real ffmpeg, T-117)', () => {
       )
       return res.outputPath
     }, 'h264')
+  })
+})
+
+// T-120 (with T-105): Compile and Reframe built their own graphs, so a clip's
+// speed, grade, crop, text and watermark reached a platform export and nothing
+// else, and two reframes of one source shared a name.
+describe('Compile and Reframe run the clip the user built (real ffmpeg, T-120)', () => {
+  const freshDir = (): Promise<string> => mkdtemp(path.join(workDir, 't120-'))
+  const streamDurations = async (file: string): Promise<[number, number]> => {
+    const info = await ffprobeJson(file)
+    const of = (type: string): number =>
+      Number(info.streams.find((s) => s.codec_type === type)?.duration)
+    return [of('video'), of('audio')]
+  }
+  const compile = (sourcePath: string, outDir: string, clip: Clip) =>
+    runConcat({
+      jobId: `t120-compile-${clip.id}`,
+      sourcePath,
+      outDir,
+      segments: [clip],
+      fadeMs: 0,
+      width: 640,
+      height: 360
+    })
+  const reframe = (sourcePath: string, outDir: string, clip: Clip, jobId: string) => {
+    const spec = {
+      jobId,
+      sourcePath,
+      outDir,
+      clip,
+      position: 'center' as const,
+      outputWidth: 360,
+      outputHeight: 640
+    }
+    return runReframe(spec, () => {})
+  }
+
+  it('compile: a 2x clip of 4 s is a 2 s file, picture and sound', async () => {
+    const clip = makeClip({ id: 'fast', startSec: 0, endSec: 4, speedMultiplier: 2 })
+    const { outputPath } = await compile(landscapeSrc, await freshDir(), clip)
+    const [video, audio] = await streamDurations(outputPath)
+    expect(Math.abs(video - 2), `video ran ${video} s`).toBeLessThan(0.3)
+    expect(Math.abs(audio - 2), `audio ran ${audio} s`).toBeLessThan(0.3)
+  })
+
+  it('reframe: a 2x clip of 4 s is a 2 s file, picture and sound', async () => {
+    const clip = makeClip({ id: 'fast', startSec: 0, endSec: 4, speedMultiplier: 2 })
+    const { outputPath } = await reframe(landscapeSrc, await freshDir(), clip, 't120-rf')
+    const [video, audio] = await streamDurations(outputPath)
+    expect(Math.abs(video - 2), `video ran ${video} s`).toBeLessThan(0.3)
+    expect(Math.abs(audio - 2), `audio ran ${audio} s`).toBeLessThan(0.3)
+  })
+
+  it('compile: a clip graded to no saturation comes out grey; the control stays green', async () => {
+    const spread = async (file: string): Promise<number> => {
+      const rgb = await meanRgb(file, 0.5, 320, 180)
+      return Math.max(...rgb) - Math.min(...rgb)
+    }
+    const plain = makeClip({ id: 'plain', startSec: 0, endSec: 1 })
+    const grey = makeClip({
+      id: 'grey',
+      startSec: 0,
+      endSec: 1,
+      colorGrade: { brightness: 0, contrast: 1, saturation: 0, temperature: 0 }
+    })
+    const control = await compile(pipOverlaySrc, await freshDir(), plain)
+    const graded = await compile(pipOverlaySrc, await freshDir(), grey)
+    expect(await spread(control.outputPath)).toBeGreaterThan(100)
+    expect(await spread(graded.outputPath)).toBeLessThan(12)
+  })
+
+  it('compile: a sped-up, zoomed, shaken, cross-faded segment joins a plain one at the right length', async () => {
+    const busy = makeClip({
+      id: 'busy',
+      startSec: 0,
+      endSec: 4,
+      speedMultiplier: 2,
+      autoZoom: true,
+      hypeShake: true
+    })
+    const plain = makeClip({ id: 'calm', startSec: 4, endSec: 6 })
+    const { outputPath } = await runConcat({
+      jobId: 't120-mixed',
+      sourcePath: landscapeSrc,
+      outDir: await freshDir(),
+      segments: [busy, plain],
+      fadeMs: 300,
+      width: 640,
+      height: 360
+    })
+    const [video, audio] = await streamDurations(outputPath)
+    expect(Math.abs(video - 4), `video ran ${video} s`).toBeLessThan(0.3)
+    expect(Math.abs(audio - 4), `audio ran ${audio} s`).toBeLessThan(0.3)
+    // The fade-out sits at the end of the 2 s the fast segment really lasts.
+    expect(await meanLuma(outputPath, 1.97)).toBeLessThan((await meanLuma(outputPath, 1)) / 2)
+  })
+
+  it('reframe: two clips into one folder are two files named after their clips', async () => {
+    const outDir = await freshDir()
+    const one = makeClip({ id: 'a', name: 'Clip 1', startSec: 0, endSec: 1 })
+    const two = makeClip({ id: 'b', name: 'Clip 2', startSec: 1, endSec: 2 })
+    const first = await reframe(landscapeSrc, outDir, one, 't120-n1')
+    const second = await reframe(landscapeSrc, outDir, two, 't120-n2')
+    expect((await readdir(outDir)).sort()).toEqual([
+      'land_Clip 1_vertical_center.mp4',
+      'land_Clip 2_vertical_center.mp4'
+    ])
+    expect(path.basename(first.outputPath)).toBe('land_Clip 1_vertical_center.mp4')
+    expect(path.basename(second.outputPath)).toBe('land_Clip 2_vertical_center.mp4')
+  })
+
+  it('reframe: the strip is cut from the crop the user drew, not the whole picture', async () => {
+    // Left half red, right half blue; the crop keeps only the blue half.
+    const src = path.join(await freshDir(), 'halves.mp4')
+    await ff([
+      '-y',
+      '-f', 'lavfi',
+      '-i', 'color=c=blue:s=1280x720:r=30:d=1,drawbox=x=0:y=0:w=640:h=720:color=red:t=fill',
+      '-c:v', 'libx264', '-preset', 'ultrafast', '-pix_fmt', 'yuv420p', src
+    ])
+    const clip = makeClip({
+      id: 'crop',
+      startSec: 0,
+      endSec: 1,
+      cropRect: { x: 0.5, y: 0, w: 0.5, h: 1 }
+    })
+    const { outputPath } = await reframe(src, await freshDir(), clip, 't120-crop')
+    for (const x of [10, 180, 348]) {
+      const [r, , b] = await meanRgb(outputPath, 0.5, x, 320)
+      expect(b, `blue at x=${x}`).toBeGreaterThan(200)
+      expect(r, `no red at x=${x}`).toBeLessThan(60)
+    }
   })
 })

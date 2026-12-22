@@ -5,6 +5,8 @@ import { OutputDirLabel } from '../../components/OutputDirLabel'
 import { PanelHeader } from '../../components/PanelHeader'
 import { reportFailure } from '../../lib/reportFailure'
 import { toastSaved } from '../../lib/savedToast'
+import { buildWatermark } from '@shared/watermark'
+import { cropFrameSize } from '@shared/safeZone'
 
 type ReframePosition = 'left' | 'center' | 'right'
 
@@ -49,6 +51,17 @@ export function ReframePanel(): JSX.Element | null {
   const isHorizontal = source.probe.width > source.probe.height
   if (!isHorizontal) return null
 
+  // T-120: the strip is cut from the clip's crop. A crop already 9:16 or
+  // narrower leaves the three positions nothing to choose between.
+  const frame = clip.cropRect
+    ? cropFrameSize(source.probe.width, source.probe.height, clip.cropRect)
+    : null
+  const cropNote = !frame
+    ? null
+    : frame.w / frame.h - 9 / 16 >= 0.01
+      ? 'The strip is cut from the crop you drew for this clip.'
+      : 'Your crop is already 9:16 or narrower, so Left, Center and Right give the same result.'
+
   async function pickDir(): Promise<void> {
     const picked = await window.api.video.pickOutputDir()
     if (picked) setOutDir(picked)
@@ -79,8 +92,12 @@ export function ReframePanel(): JSX.Element | null {
         sourcePath: source.filePath,
         outDir: resolvedOutDir,
         position,
-        startSec: clip.startSec,
-        endSec: clip.endSec,
+        clip,
+        // The one Export saved, as Clip Kit reads it (T-85).
+        watermark: buildWatermark(
+          await window.api.settings.get<string>('streamerHandle'),
+          await window.api.settings.get<string>('watermarkPosition')
+        ),
         targetWidth: 1080,
         targetHeight: 1920
       })
@@ -111,8 +128,10 @@ export function ReframePanel(): JSX.Element | null {
       </PanelHeader>
       <p className="text-xs text-ink-dim">
         Cuts the trimmed range into a vertical 9:16 version for TikTok, Reels, and Shorts.
-        It takes a fixed strip — it does not track faces or action.
+        It takes a fixed strip — it does not track faces or action. It keeps the clip's speed,
+        crop, color, text and effects, plus your watermark.
       </p>
+      {cropNote ? <p className="text-xs text-ink-muted">{cropNote}</p> : null}
       <div className="grid grid-cols-3 gap-1.5">
         {POSITIONS.map((p) => (
           <button

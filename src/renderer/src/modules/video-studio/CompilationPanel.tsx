@@ -1,11 +1,14 @@
 import { useState } from 'react'
 import { nanoid } from 'nanoid'
 import { countOf } from '@shared/plural'
+import { buildWatermark } from '@shared/watermark'
 import { useVideoJobs, useVideoStore } from './store/videoStore'
 import { OutputDirLabel } from '../../components/OutputDirLabel'
 import { PanelHeader } from '../../components/PanelHeader'
 import { reportFailure } from '../../lib/reportFailure'
 import { toastSaved } from '../../lib/savedToast'
+import { evaluateSuccess, PLATFORM_INFO } from './presets'
+import { SuccessIndicator } from './SuccessIndicator'
 
 export function CompilationPanel(): JSX.Element | null {
   const source = useVideoStore((s) => s.source)
@@ -20,6 +23,14 @@ export function CompilationPanel(): JSX.Element | null {
   // clip never learned that compiling existed. It is always here now; with one
   // clip it says what it is waiting for instead of vanishing.
   const needsSecondClip = clips.length < 2
+
+  // T-120: the montage is a 1920x1080 picture, so each clip gets the export
+  // grid's verdict for that shape, said before the compile starts.
+  const target = PLATFORM_INFO.youtube
+  const { width: sourceW, height: sourceH } = source.probe
+  const losing = clips.filter(
+    (c) => evaluateSuccess(target, c, sourceW, sourceH, false).level !== 'green'
+  )
 
   async function pickDir(): Promise<void> {
     const picked = await window.api.video.pickOutputDir()
@@ -45,13 +56,13 @@ export function CompilationPanel(): JSX.Element | null {
         jobId,
         sourcePath: source.filePath,
         outDir: dir,
-        // T-96: each clip keeps the crop the user drew for it.
-        segments: clips.map((c) => ({
-          startSec: c.startSec,
-          endSec: c.endSec,
-          name: c.name,
-          cropRect: c.cropRect
-        })),
+        // T-120: the clips as they are, so each keeps its whole recipe.
+        segments: clips,
+        // The one Export saved, as Clip Kit reads it (T-85).
+        watermark: buildWatermark(
+          await window.api.settings.get<string>('streamerHandle'),
+          await window.api.settings.get<string>('watermarkPosition')
+        ),
         fadeMs,
         width: targetW,
         height: targetH
@@ -74,8 +85,33 @@ export function CompilationPanel(): JSX.Element | null {
       <PanelHeader icon="film">Compile clips ({clips.length})</PanelHeader>
       <p className="text-xs text-ink-dim">
         Stitch all clips into one 1920×1080 montage MP4 with optional crossfades. Order = clip
-        list order.
+        list order. Each clip keeps its speed, crop, color, text and effects, plus your watermark.
       </p>
+      {losing.length === 0 && clips[0] ? (
+        <SuccessIndicator
+          platform={target}
+          clip={clips[0]}
+          sourceWidth={sourceW}
+          sourceHeight={sourceH}
+          judgeLength={false}
+        />
+      ) : null}
+      {losing.length > 0 ? (
+        <ul className="flex flex-col gap-1 max-h-32 overflow-y-auto" aria-label="Clips that lose picture">
+          {losing.map((c) => (
+            <li key={c.id} className="flex flex-col gap-0.5 text-xs">
+              <span className="text-ink truncate">{c.name}</span>
+              <SuccessIndicator
+                platform={target}
+                clip={c}
+                sourceWidth={sourceW}
+                sourceHeight={sourceH}
+                judgeLength={false}
+              />
+            </li>
+          ))}
+        </ul>
+      ) : null}
       {needsSecondClip ? (
         <p className="text-xs text-warn">Add a second clip to compile.</p>
       ) : null}

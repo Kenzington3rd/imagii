@@ -1,4 +1,12 @@
-import type { CropRect, ExportJobSpec, ExportProgress, ExportResult } from './clip'
+import type {
+  Clip,
+  CompileSegment,
+  CropRect,
+  ExportJobSpec,
+  ExportProgress,
+  ExportResult,
+  WatermarkSpec
+} from './clip'
 import type {
   AudioProbe,
   AudioExportSpec,
@@ -103,8 +111,9 @@ export interface ImagiiApi {
       sourcePath: string
       outDir: string
       position: 'left' | 'center' | 'right'
-      startSec: number
-      endSec: number
+      /** The clip itself (T-120): its recipe and its name go into the file. */
+      clip: Clip
+      watermark?: WatermarkSpec | null
       targetWidth: number
       targetHeight: number
     }): Promise<{ outputPath: string }>
@@ -157,13 +166,9 @@ export interface ImagiiApi {
       jobId?: string
       sourcePath: string
       outDir: string
-      segments: Array<{
-        startSec: number
-        endSec: number
-        name: string
-        /** The clip's manual crop (T-96): the segment is made from that rectangle. */
-        cropRect?: CropRect | null
-      }>
+      /** The clips as they are (T-120): crop, speed, grade, text, effects. */
+      segments: CompileSegment[]
+      watermark?: WatermarkSpec | null
       fadeMs: number
       width: number
       height: number

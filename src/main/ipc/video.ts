@@ -20,7 +20,15 @@ import {
   deleteCustomPreset
 } from '../customPresets'
 import { nanoid } from 'nanoid'
-import type { CropRect, ExportJobSpec, ExportResult } from '../../shared/clip'
+import type {
+  Clip,
+  CompileSegment,
+  CropRect,
+  ExportJobSpec,
+  ExportResult,
+  WatermarkSpec
+} from '../../shared/clip'
+import { buildWatermark } from '../../shared/watermark'
 import type { CustomPreset } from '../../shared/customPresets'
 import { isValidBitrate } from '../../shared/customPresets'
 import {
@@ -82,16 +90,7 @@ function validateExportJob(job: unknown, idx: number): asserts job is ExportJobS
   // textOverlays reach FFmpeg's drawtext filter string raw — a malformed
   // colorHex / sizePx is a filter-graph injection vector. Reject here so a
   // bad overlay cannot pass through the video:exportBatch IPC boundary.
-  const overlays = clip.textOverlays
-  if (overlays !== undefined) {
-    assertArray(overlays, `jobs[${idx}].clip.textOverlays`, 1000)
-    for (let i = 0; i < overlays.length; i++) {
-      assert(
-        isValidTextOverlay(overlays[i]),
-        `jobs[${idx}].clip.textOverlays[${i}] malformed`
-      )
-    }
-  }
+  assertTextOverlays(clip.textOverlays, `jobs[${idx}].clip.textOverlays`)
   assertEnum(job.preset, ALL_PRESET_IDS, `jobs[${idx}].preset`)
   // T-50: a custom preset overrides the encoder's geometry and bitrates, so
   // every field of it reaches ffmpeg's argv. The preset comes off disk in a
@@ -108,6 +107,35 @@ function validateExportJob(job: unknown, idx: number): asserts job is ExportJobS
     assert(/\.srt$/i.test(String(srtPath)), `jobs[${idx}].captions.srtPath must be an .srt file`)
     assert(isValidCaptionStyle(style), `jobs[${idx}].captions.style malformed`)
   }
+}
+
+function assertTextOverlays(overlays: unknown, name: string): void {
+  if (overlays === undefined) return
+  assertArray(overlays, name, 1000)
+  for (let i = 0; i < overlays.length; i++) {
+    assert(isValidTextOverlay(overlays[i]), `${name}[${i}] malformed`)
+  }
+}
+
+/** T-120: the parts of a clip that Compile and Reframe turn into filter args. */
+function assertClipRecipe(clip: Record<string, unknown>, name: string): void {
+  assertFiniteNonNeg(clip.startSec, `${name}.startSec`)
+  assertFiniteNonNeg(clip.endSec, `${name}.endSec`)
+  assert((clip.endSec as number) > (clip.startSec as number), `${name} range invalid (endSec must exceed startSec)`)
+  assertOptionalCropRect(clip.cropRect, `${name}.cropRect`)
+  assertTextOverlays(clip.textOverlays, `${name}.textOverlays`)
+  const grade = clip.colorGrade
+  if (grade !== undefined) {
+    assertPlainObject(grade, `${name}.colorGrade`)
+    for (const key of ['brightness', 'contrast', 'saturation', 'temperature']) {
+      assert(Number.isFinite(grade[key]), `${name}.colorGrade.${key} must be a number`)
+    }
+  }
+}
+
+/** Only the handle and the corner cross the boundary; the look is main's. */
+function pickWatermark(spec: WatermarkSpec | null | undefined): WatermarkSpec | null {
+  return buildWatermark(spec?.text, spec?.position)
 }
 
 // T-117: these two refusals are read by the user, so they are thrown as whole
@@ -286,8 +314,8 @@ export function registerVideoIpc(): void {
         sourcePath: string
         outDir: string
         position: 'left' | 'center' | 'right'
-        startSec: number
-        endSec: number
+        clip: Clip
+        watermark?: WatermarkSpec | null
         targetWidth: number
         targetHeight: number
       }
@@ -299,14 +327,11 @@ export function registerVideoIpc(): void {
       assertSafeAbsolutePath(params.sourcePath, 'sourcePath')
       assertSafeAbsolutePath(params.outDir, 'outDir')
       assertEnum(params.position, REFRAME_POSITIONS, 'position')
-      assertFiniteNonNeg(params.startSec, 'startSec')
-      assertFiniteNonNeg(params.endSec, 'endSec')
-      assert(params.endSec > params.startSec, 'reframe endSec must exceed startSec')
+      assertPlainObject(params.clip, 'clip')
+      assertClipRecipe(params.clip, 'clip')
+      assert(typeof params.clip.name === 'string', 'clip.name must be a string')
       assertRange(params.targetWidth, 16, 16384, 'targetWidth')
       assertRange(params.targetHeight, 16, 16384, 'targetHeight')
-      const base = path.parse(params.sourcePath).name
-      const outputName = `${base}_reframe-${params.targetWidth}x${params.targetHeight}-${params.position}.mp4`
-      const outputPath = path.join(params.outDir, outputName)
       // Round 17 B1: accept a renderer-supplied jobId so the panel's Cancel
       // button has something to identify the in-flight job. Round 18: route
       // it through pickJobId like every sibling per-job endpoint, so this
@@ -315,10 +340,10 @@ export function registerVideoIpc(): void {
       const spec: ReframeJobSpec = {
         jobId,
         sourcePath: params.sourcePath,
-        outputPath,
+        outDir: params.outDir,
         position: params.position,
-        startSec: params.startSec,
-        endSec: params.endSec,
+        clip: { ...params.clip, textOverlays: params.clip.textOverlays ?? [] },
+        watermark: pickWatermark(params.watermark),
         outputWidth: params.targetWidth,
         outputHeight: params.targetHeight
       }
@@ -451,12 +476,8 @@ export function registerVideoIpc(): void {
         jobId?: string
         sourcePath: string
         outDir: string
-        segments: Array<{
-          startSec: number
-          endSec: number
-          name: string
-          cropRect?: CropRect | null
-        }>
+        segments: CompileSegment[]
+        watermark?: WatermarkSpec | null
         fadeMs: number
         width: number
         height: number
@@ -475,11 +496,8 @@ export function registerVideoIpc(): void {
       for (let i = 0; i < segLen; i++) {
         const seg = segs[i]
         assertPlainObject(seg, `segments[${i}]`)
-        assertFiniteNonNeg(seg.startSec, `segments[${i}].startSec`)
-        assertFiniteNonNeg(seg.endSec, `segments[${i}].endSec`)
-        assert(seg.endSec > seg.startSec, `segments[${i}] range invalid (endSec must exceed startSec)`)
-        // T-96: the clip's crop becomes `crop=` arguments in the filter graph.
-        assertOptionalCropRect(seg.cropRect, `segments[${i}].cropRect`)
+        // T-96 / T-120: the clip becomes `crop=`, `eq=`, `drawtext=` arguments.
+        assertClipRecipe(seg, `segments[${i}]`)
       }
       assertFiniteNonNeg(params.fadeMs, 'fadeMs')
       assertRange(params.width, 16, 16384, 'width')
@@ -492,6 +510,7 @@ export function registerVideoIpc(): void {
         sourcePath: params.sourcePath,
         outDir: params.outDir,
         segments: params.segments,
+        watermark: pickWatermark(params.watermark),
         fadeMs: params.fadeMs,
         width: params.width,
         height: params.height

@@ -17,13 +17,13 @@ import {
   rechunkSrt,
   shiftSrtToRange
 } from '../../shared/captions'
-import type { ExportJobSpec, ExportProgress, ExportResult } from '../../shared/clip'
+import { clipSpeed, type ExportJobSpec, type ExportProgress, type ExportResult } from '../../shared/clip'
 
 export type ProgressListener = (p: ExportProgress) => void
 
 const activeJobs = new Map<string, ChildProcess>()
 
-function safeFileBase(name: string): string {
+export function safeFileBase(name: string): string {
   return name.replace(/[\\/:*?"<>|]/g, '_').trim() || 'clip'
 }
 
@@ -69,7 +69,8 @@ export async function runExportJob(
   // spawn and removed when the child is gone.
   const textDir = path.join(tmpdir(), 'imagii-export')
   const textFiles = new Map<string, string>()
-  const cues = await clipCaptions(job, job.clip.speedMultiplier || 1)
+  const speed = clipSpeed(job.clip)
+  const cues = await clipCaptions(job, speed)
   let captions: { srtPath: string; forceStyle: string } | undefined
   if (job.captions && cues) {
     // Same folder as the text files: removed with them, swept after a crash.
@@ -88,14 +89,13 @@ export async function runExportJob(
       textFiles.set(file, text)
       return file
     },
+    'center',
     captions
   )
-  const speedForDuration =
-    job.clip.speedMultiplier && job.clip.speedMultiplier > 0 ? job.clip.speedMultiplier : 1
   // Progress is measured against OUTPUT time (ffmpeg's out_time), and a
   // 2x-speed clip produces half as much output — divide by the speed or
   // the bar stalls at 50% until the job completes (round 18).
-  const clipDuration = Math.max(0.1, (job.clip.endSec - job.clip.startSec) / speedForDuration)
+  const clipDuration = Math.max(0.1, (job.clip.endSec - job.clip.startSec) / speed)
 
   const sourceBase = path.parse(job.sourcePath).name
   // The fallback name has to distinguish two custom presets sharing a base
@@ -108,8 +108,6 @@ export async function runExportJob(
   // T-117: never over a file that is already there.
   const outputPath = await uniqueOutputPath(job.outDir, outputName)
 
-  const speed =
-    job.clip.speedMultiplier && job.clip.speedMultiplier > 0 ? job.clip.speedMultiplier : 1
   const audioSpeed = buildAudioSpeedFilter(speed)
 
   const args: string[] = [

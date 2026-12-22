@@ -3235,7 +3235,7 @@ test.describe('single-output panels', () => {
       await card.getByRole('button', { name: 'Choose folder…' }).click()
       await card.getByRole('button', { name: 'Reframe to 9:16' }).click()
 
-      const output = path.join(outDir, 'pipeline_reframe-1080x1920-left.mp4')
+      const output = path.join(outDir, 'pipeline_Clip 1_vertical_left.mp4')
       await expect
         .poll(() => existsSync(output), { timeout: 540_000, intervals: [500] })
         .toBe(true)
@@ -3460,6 +3460,48 @@ test.describe('single-output panels', () => {
       // Clip 2 (2-4 s): no crop, so the red block is there — the control that
       // makes the absence above mean something.
       expect(await redPixelCount(output, 3), 'Clip 2 is not cropped: red block present').toBeGreaterThan(5000)
+    } finally {
+      await app.close()
+    }
+  })
+
+  test('gif: a 20 s clip at 2x is a 10 s GIF and is not warned about; compile says what a crop loses (T-120)', async () => {
+    test.setTimeout(300_000)
+    const twenty = path.join(root, 'source', 'twenty.mp4')
+    await ffmpeg([
+      '-y',
+      '-f', 'lavfi', '-i', 'color=c=gray:s=640x360:r=10:d=20',
+      '-c:v', 'libx264', '-preset', 'ultrafast', '-pix_fmt', 'yuv420p', twenty
+    ])
+    const { app, window } = await launchWithVideo('t120warn', twenty)
+    try {
+      const card = gifCard(window)
+      const warning = card.getByText('GIF exports over about 10 s get huge. Trim the clip first.')
+      const speed = card.locator('select').nth(2)
+      await expect(warning).toBeVisible()
+      // The clip's own speed is where the GIF starts.
+      await window.getByRole('slider', { name: 'Clip playback speed' }).fill('2')
+      await expect(speed).toHaveValue('2')
+      await expect(warning).toHaveCount(0)
+      // The GIF's own choice is what is measured.
+      await speed.selectOption('1')
+      await expect(warning).toBeVisible()
+
+      // ── Compile's verdict: the grid's words, before anything starts ──
+      const compile = compileCard(window)
+      await expect(compile.getByText('is trimmed to fit this shape', { exact: false })).toHaveCount(0)
+      await window.getByRole('checkbox', { name: 'Crop', exact: true }).check()
+      await window
+        .locator('[data-tutorial="video-crop"]')
+        .getByRole('button', { name: '1:1', exact: true })
+        .click()
+      await expect(
+        compile.getByRole('list', { name: 'Clips that lose picture' })
+      ).toContainText("44% of the picture's height is trimmed to fit this shape")
+      // Reframe says the strip comes out of that crop.
+      await expect(
+        reframeCard(window).getByText('The strip is cut from the crop you drew for this clip.')
+      ).toBeVisible()
     } finally {
       await app.close()
     }

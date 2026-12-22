@@ -521,6 +521,7 @@ describe('the captions stage (T-118)', () => {
       { width: 1920, height: 1080 },
       { text: 'x', position: 'bottom-right', opacity: 1, fontSizePct: 4 },
       () => '/tmp/t.txt',
+      'center',
       { srtPath: "/tmp/sam's.srt", forceStyle: 'FontSize=10' }
     )
     const stage = `,subtitles=${escapeSubtitlesPath("/tmp/sam's.srt")}:force_style='FontSize=10'`
@@ -529,3 +530,24 @@ describe('the captions stage (T-118)', () => {
     expect(chain.indexOf('drawtext=')).toBeLessThan(chain.indexOf('subtitles='))
   })
 })
+
+describe('cropToFrame strip position (T-120, Reframe)', () => {
+  const source = { width: 1920, height: 1080 }
+  const at = (strip?: 'left' | 'center' | 'right'): string[] => cropToFrame(null, source, 9 / 16, strip)
+
+  it('cuts the 9:16 strip nearer the chosen side, centered by default', () => {
+    expect(at()).toEqual(at('center'))
+    expect(at('left')).toEqual(['crop=606:1080:196:0'])
+    expect(at('center')).toEqual(['crop=606:1080:656:0'])
+    expect(at('right')).toEqual(['crop=606:1080:1116:0'])
+  })
+
+  it('cuts the strip out of the manual crop, not the whole picture', () => {
+    const half = { x: 0.5, y: 0, w: 0.5, h: 1 }
+    expect(cropToFrame(half, source, 9 / 16, 'left')).toEqual([
+      'crop=960:1080:960:0',
+      'crop=606:1080:52:0'
+    ])
+  })
+})
+

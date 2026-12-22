@@ -2205,3 +2205,20 @@ E2E names are "T-113: ..." in `video-core.spec.ts` unless stated.
   box captions the exports; truthInCopy.test.ts and the not-ready E2E.
 - **Toast "No captions fall inside the clip's time range...":** `captionsSkippedMessage` unit test and the
   `captionsSkipped` flag in Layer 5; the toast itself is not driven.
+
+## Dispositions — T-120 (Compile, GIF and Reframe run the clip the user built)
+
+- **Video 4m Compile card - per-clip verdict line (new, read-only):** video-pipelines.spec.ts "gif: a 20 s clip at
+  2x…" draws a 1:1 crop and reads the trimmed-height sentence in the list "Clips that lose picture"; the wording is
+  the export grid's (`presets.test.ts` "evaluateSuccess picture only").
+- **Video 4m CompilationPanel - Compile N clips (end state changed):** speed (picture and sound), colour, text,
+  zoom, shake, crop and watermark now reach the file. media.spec.ts "Compile and Reframe run the clip the user
+  built"; `videoCropPayload.test.ts` for the IPC gate. Text and watermark pixels need `drawtext` (win32), so here
+  they are covered by the shared builder's own tests.
+- **Video 4k ReframePanel - Reframe to 9:16 (end state changed):** same recipe; the file is
+  `<source>_<clip>_vertical_<position>.mp4`. media.spec.ts, and the existing E2E reads the new name.
+- **Video 4k ReframePanel - crop note (new, read-only):** says the strip comes out of the clip's crop, or that a
+  crop already 9:16 or narrower makes the three positions alike. Same E2E; the narrow-crop sentence is not driven.
+- **Video 4l GifPanel - Speed select and long-GIF warning (changed):** starts at the clip's speed (a clip speed not
+  in the list is added to it); the warning measures the GIF. Same E2E; `presets.test.ts` "gifRunsLong".
+

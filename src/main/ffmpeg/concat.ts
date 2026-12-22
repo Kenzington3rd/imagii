@@ -3,47 +3,60 @@ import { writeFile, unlink } from 'node:fs/promises'
 import path from 'node:path'
 import { tmpdir } from 'node:os'
 import { ffmpegPath, uniqueOutputPath } from './paths'
-import { cropToFrame, even, EVEN_DIMENSIONS_FILTER, type SourceDimensions } from './filters'
+import {
+  buildAudioSpeedFilter,
+  buildVideoFilter,
+  even,
+  EVEN_DIMENSIONS_FILTER,
+  type SourceDimensions,
+  type TextFileFor
+} from './filters'
+import { encodeRate, PLATFORM_PRESETS, type PlatformPreset } from './presets'
+import { createTextFiles } from './textFiles'
 import { probeVideo } from './probe'
 import { cancelledOr, killAsCancelled } from './cancelMark'
 import { guardOutput } from './partialOutput'
 import { CancelledError } from '../../shared/cancel'
 import { assertDefined } from '../../shared/assert'
-import type { CropRect } from '../../shared/clip'
+import { clipSpeed, type CompileSegment, type WatermarkSpec } from '../../shared/clip'
 
 export interface ConcatJobSpec {
   jobId: string
   sourcePath: string
   outDir: string
-  /** `cropRect` is the clip's manual crop (T-96): each segment is cut from it
-   *  exactly as a platform export is, then scaled to the compilation's size. */
-  segments: Array<{ startSec: number; endSec: number; name: string; cropRect?: CropRect | null }>
+  /** The clips themselves (T-120): crop, speed, grade, text, zoom, shake. */
+  segments: CompileSegment[]
+  watermark?: WatermarkSpec | null
   fadeMs: number
   width: number
   height: number
 }
 
 /**
- * The video filter that makes ONE compilation segment (T-96): the clip's crop
- * and a centered cut of it to the compilation's shape (`cropToFrame`, the
- * chain a platform export uses — the crop is the new frame, T-83), then the
- * scale that normalizes every segment to the same size so the stream-copy join
- * below sees identical streams. Without the cut, `scale` forces the
- * compilation's exact WxH on whatever shape the segment has: a 9:16 crop would
- * come out three times too wide, and so did any source that was not 16:9
- * before this (a 4:3 recording was stretched 1.33x).
+ * The one shape every segment of a compilation is encoded at, so the
+ * stream-copy join sees identical streams. Even W/H for libx264; the frame
+ * rate follows the source as a platform export does.
  */
-export function buildSegmentFilter(
-  cropRect: CropRect | null | undefined,
-  source: SourceDimensions,
-  width: number,
-  height: number
-): string {
-  // M4 fix (round 15): even W/H so libx264 doesn't reject the encode.
-  // The IPC validator already enforces 16..16384 but doesn't snap to even.
+export function segmentPreset(width: number, height: number, sourceFps: number): PlatformPreset {
   const w = even(width)
   const h = even(height)
-  return [...cropToFrame(cropRect, source, w / h), `scale=${w}:${h}:flags=lanczos,setsar=1`].join(',')
+  const base = PLATFORM_PRESETS.youtube
+  return { ...base, width: w, height: h, aspectRatio: w / h, fps: encodeRate(base, sourceFps).fps }
+}
+
+/**
+ * The video filter that makes ONE compilation segment: the same builder, and
+ * so the same recipe, as a platform export (T-96, T-120).
+ */
+export function buildSegmentFilter(
+  segment: CompileSegment,
+  preset: PlatformPreset,
+  source: SourceDimensions,
+  watermark?: WatermarkSpec | null,
+  textFile?: TextFileFor
+): string {
+  const clip = { ...segment, cropRect: segment.cropRect ?? null, textOverlays: segment.textOverlays ?? [] }
+  return buildVideoFilter(clip, preset, source, watermark, textFile)
 }
 
 // M3 fix (round 15): register every spawn so a renderer-initiated cancel or
@@ -88,6 +101,7 @@ export async function runConcat(
   // until the OS reaped them.
   const segmentPaths: string[] = []
   let listFile: string | null = null
+  const texts = createTextFiles()
   const fade = Math.max(0, Math.min(2, spec.fadeMs / 1000))
 
   try {
@@ -95,6 +109,7 @@ export async function runConcat(
   // for every segment (main reads them, as a platform export does).
   const probe = await probeVideo(spec.sourcePath)
   const source = { width: probe.width, height: probe.height }
+  const preset = segmentPreset(spec.width, spec.height, probe.fps)
   const segCount = spec.segments.length
   for (let i = 0; i < segCount; i++) {
     const seg = assertDefined(spec.segments[i], `segments[${i}]`)
@@ -105,17 +120,21 @@ export async function runConcat(
       throw new Error(`segments[${i}] range invalid (endSec must exceed startSec)`)
     }
     const segPath = path.join(tempDir, `seg-${spec.jobId}-${i}.mp4`)
-    const dur = Math.max(0.1, seg.endSec - seg.startSec)
+    // Output seconds: a 2x clip is half as long, and the fade-out sits there.
+    const speed = clipSpeed(seg)
+    const dur = Math.max(0.1, (seg.endSec - seg.startSec) / speed)
     const fadeIn = i === 0 ? 0 : fade
     const fadeOut = i === segCount - 1 ? 0 : fade
     const filters: string[] = [
-      buildSegmentFilter(seg.cropRect, source, spec.width, spec.height)
+      buildSegmentFilter(seg, preset, source, spec.watermark, texts.textFile)
     ]
     if (fadeIn > 0) filters.push(`fade=t=in:st=0:d=${fadeIn}`)
     if (fadeOut > 0)
       filters.push(`fade=t=out:st=${(dur - fadeOut).toFixed(3)}:d=${fadeOut}`)
 
     const audioFilters: string[] = []
+    const audioSpeed = buildAudioSpeedFilter(speed)
+    if (audioSpeed) audioFilters.push(audioSpeed)
     if (fadeIn > 0) audioFilters.push(`afade=t=in:st=0:d=${fadeIn}`)
     if (fadeOut > 0)
       audioFilters.push(`afade=t=out:st=${(dur - fadeOut).toFixed(3)}:d=${fadeOut}`)
@@ -144,7 +163,7 @@ export async function runConcat(
       '-b:a',
       '192k',
       '-r',
-      '30',
+      String(preset.fps),
       segPath
     )
 
@@ -153,6 +172,7 @@ export async function runConcat(
     segmentPaths.push(segPath)
     // T-98: between segments (and during the probe) there is no child to kill.
     if (isCancelled()) throw new CancelledError()
+    texts.write()
     await new Promise<void>((resolve, reject) => {
       const child = spawn(ffmpegPath, args, { windowsHide: true })
       const childKey = `${spec.jobId}:seg-${i}`
@@ -236,6 +256,7 @@ export async function runConcat(
     // Cleanup runs on every exit path: success, failure mid-loop, or a
     // throw before listFile was created. Each unlink ignores ENOENT so
     // partial state is fine.
+    texts.remove()
     for (const p of segmentPaths) {
       try {
         await unlink(p)

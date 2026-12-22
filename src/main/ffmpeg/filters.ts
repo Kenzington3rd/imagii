@@ -1,5 +1,13 @@
 import { fontFileFor } from '../../shared/fonts'
-import type { Clip, CropRect, TextOverlay, WatermarkSpec, ColorGrade } from '../../shared/clip'
+import {
+  clipSpeed,
+  type Clip,
+  type ClipRecipe,
+  type CropRect,
+  type TextOverlay,
+  type WatermarkSpec,
+  type ColorGrade
+} from '../../shared/clip'
 import type { PlatformPreset } from './presets'
 import { escapeSubtitlesPath } from '../../shared/captions'
 
@@ -69,14 +77,19 @@ function manualCropRegion(
   }
 }
 
+/** Where a side-to-side cut sits (Reframe's three positions). */
+export type CropStrip = 'left' | 'center' | 'right'
+const STRIP_OFFSET: Record<CropStrip, number> = { left: 0.15, center: 0.5, right: 0.85 }
+
 /**
- * The centered crop that brings `source` (the frame in front of this stage:
+ * The crop (centered unless `strip` says otherwise) that brings `source` (the frame in front of this stage:
  * the whole video, or the user's manual crop of it — T-83) to `targetAspect`,
  * or '' when it is already there.
  */
 function autoCropForAspect(
   source: SourceDimensions,
-  targetAspect: number
+  targetAspect: number,
+  strip: CropStrip
 ): string {
   const sourceAspect = source.width / source.height
   if (Math.abs(sourceAspect - targetAspect) < 0.01) return ''
@@ -86,7 +99,7 @@ function autoCropForAspect(
   const evenSourceH = even(source.height)
   if (sourceAspect > targetAspect) {
     const cropW = even(source.height * targetAspect)
-    const cropX = Math.max(0, even((source.width - cropW) / 2))
+    const cropX = Math.max(0, even((source.width - cropW) * STRIP_OFFSET[strip]))
     return `crop=${cropW}:${evenSourceH}:${cropX}:0`
   }
   const cropH = even(source.width / targetAspect)
@@ -96,10 +109,9 @@ function autoCropForAspect(
 
 /**
  * The crop-is-the-new-frame stages (T-83, T-96): the filters that take
- * `source` to the frame an output is made from. ONE implementation, three
- * callers — a platform export (`buildVideoFilter`, below), a compilation
- * segment (`buildSegmentFilter`, concat.ts) and a GIF (`buildGifFilter`,
- * gif.ts) — so "what a manual crop means" cannot be decided three ways, which
+ * `source` to the frame an output is made from. ONE implementation, two
+ * callers — `buildVideoFilter` below (platform export, Compile, Reframe) and
+ * a GIF (`buildGifFilter`, gif.ts) — so "what a manual crop means" cannot be decided three ways, which
  * is how Compile and GIF came to ignore it (the same family as T-82's
  * `keepExpression`).
  *
@@ -118,7 +130,8 @@ function autoCropForAspect(
 export function cropToFrame(
   cropRect: CropRect | null | undefined,
   source: SourceDimensions,
-  targetAspect: number | null
+  targetAspect: number | null,
+  strip: CropStrip = 'center'
 ): string[] {
   const stages: string[] = []
   let frame = source
@@ -128,7 +141,7 @@ export function cropToFrame(
     frame = { width: region.w, height: region.h }
   }
   if (targetAspect !== null) {
-    const cut = autoCropForAspect(frame, targetAspect)
+    const cut = autoCropForAspect(frame, targetAspect, strip)
     if (cut) stages.push(cut)
   }
   return stages
@@ -332,22 +345,23 @@ function watermarkFilter(
 }
 
 export function buildVideoFilter(
-  clip: Clip,
+  clip: ClipRecipe & Partial<Clip>,
   preset: PlatformPreset,
   source: SourceDimensions,
   watermark?: WatermarkSpec | null,
   textFile: TextFileFor = noTextFile,
+  strip: CropStrip = 'center',
   captions?: { srtPath: string; forceStyle: string }
 ): string {
   const parts: string[] = []
-  const speed = clip.speedMultiplier && clip.speedMultiplier > 0 ? clip.speedMultiplier : 1
+  const speed = clipSpeed(clip)
   if (speed !== 1) parts.push(`setpts=PTS/${speed.toFixed(4)}`)
   // T-83 — the manual crop is the new SOURCE FRAME, not the final picture
   // (see `cropToFrame` for the chain and why). Before this, a manual crop
   // skipped the aspect step and `scale` forced the preset's exact WxH on
   // whatever shape the user had drawn: a 4:3 crop exported to Reels came out
   // 2.4x too tall, on every ticked platform at once.
-  parts.push(...cropToFrame(clip.cropRect, source, preset.aspectRatio))
+  parts.push(...cropToFrame(clip.cropRect, source, preset.aspectRatio, strip))
   if (clip.hypeShake) parts.push(hypeShakeFilter())
   parts.push(scaleFilter(preset))
   if (clip.colorGrade) {

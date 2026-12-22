@@ -1,3 +1,4 @@
+import { gifRunsLong } from './GifPanel'
 import { describe, it, expect } from 'vitest'
 import { computeCropBox } from '@shared/safeZone'
 import {
@@ -339,3 +340,34 @@ describe('evaluateSuccess — the length is judged at the clip\'s speed (T-97)',
     ])
   })
 })
+
+describe('gifRunsLong (T-120): the warning reads the GIF\'s own length', () => {
+  const twenty = { startSec: 0, endSec: 20 }
+
+  it('a 20 s clip at 2x is a 10 s GIF: no warning', () => {
+    expect(gifRunsLong(twenty, 2)).toBe(false)
+    expect(gifRunsLong(twenty, 1)).toBe(true)
+  })
+
+  it('a 6 s clip at 0.5x is a 12 s GIF: warning', () => {
+    expect(gifRunsLong({ startSec: 0, endSec: 6 }, 0.5)).toBe(true)
+  })
+})
+
+describe('evaluateSuccess picture only (T-120, Compile)', () => {
+  const clip = { startSec: 0, endSec: 2, cropRect: null }
+
+  it('says nothing about length', () => {
+    expect(evaluateSuccess(PLATFORM_INFO.youtube, clip, 1920, 1080, false).level).toBe('green')
+    expect(evaluateSuccess(PLATFORM_INFO.youtube, clip, 1920, 1080).level).toBe('yellow')
+  })
+
+  it('still says what a tall crop loses, in the grid\'s words', () => {
+    const tall = { ...clip, cropRect: { x: 0, y: 0, w: 0.31640625, h: 1 } }
+    const verdict = evaluateSuccess(PLATFORM_INFO.youtube, tall, 1920, 1080, false)
+    const full = evaluateSuccess(PLATFORM_INFO.youtube, tall, 1920, 1080)
+    expect(verdict.level).toBe('red')
+    expect(full.reasons).toEqual(expect.arrayContaining(verdict.reasons))
+  })
+})
+

@@ -72,6 +72,29 @@ export interface Clip {
   peakSec?: number
 }
 
+/** The parts of a clip that change what its output looks and sounds like. */
+export type ClipRecipe = Pick<
+  Clip,
+  | 'startSec'
+  | 'endSec'
+  | 'cropRect'
+  | 'textOverlays'
+  | 'speedMultiplier'
+  | 'colorGrade'
+  | 'autoZoom'
+  | 'hypeShake'
+>
+
+/** One clip as Compile receives it (T-120). The optional parts default to
+ *  "none", so a bare range is still a segment. */
+export type CompileSegment = Pick<Clip, 'startSec' | 'endSec' | 'name'> & Partial<ClipRecipe>
+
+/** The one reading of a clip's speed: missing, zero, negative or non-finite is 1x. */
+export function clipSpeed(clip: Pick<Clip, 'speedMultiplier'>): number {
+  const speed = clip.speedMultiplier
+  return typeof speed === 'number' && Number.isFinite(speed) && speed > 0 ? speed : 1
+}
+
 export interface WatermarkSpec {
   text: string
   position: 'top-left' | 'top-right' | 'bottom-left' | 'bottom-right'

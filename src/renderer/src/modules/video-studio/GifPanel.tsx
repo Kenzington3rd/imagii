@@ -1,10 +1,20 @@
 import { useState } from 'react'
 import { nanoid } from 'nanoid'
+import { clipSpeed, type Clip } from '@shared/clip'
 import { useVideoJobs, useVideoStore } from './store/videoStore'
 import { OutputDirLabel } from '../../components/OutputDirLabel'
 import { PanelHeader } from '../../components/PanelHeader'
 import { reportFailure } from '../../lib/reportFailure'
 import { toastSaved } from '../../lib/savedToast'
+import { outputDurationSec } from './presets'
+
+const SPEEDS = [0.5, 1, 1.5, 2, 3]
+
+/** Will the GIF itself run over about 10 s? The range divided by the speed the
+ *  GIF is made at (T-120), not the source seconds. */
+export function gifRunsLong(clip: Pick<Clip, 'startSec' | 'endSec'>, speed: number): boolean {
+  return outputDurationSec({ ...clip, speedMultiplier: speed }) > 10
+}
 
 export function GifPanel(): JSX.Element | null {
   const source = useVideoStore((s) => s.source)
@@ -12,7 +22,8 @@ export function GifPanel(): JSX.Element | null {
   const selectedClipId = useVideoStore((s) => s.selectedClipId)
   const [width, setWidth] = useState(480)
   const [fps, setFps] = useState(15)
-  const [speed, setSpeed] = useState(1)
+  // T-120: the clip's own speed until the user picks one for this clip's GIF.
+  const [picked, setPicked] = useState<{ clipId: string; speed: number } | null>(null)
   const [outDir, setOutDir] = useState<string | null>(null)
   // T-112: the running job (and the id its Cancel targets) outlives the panel.
   const { running: busy, jobId: runningId } = useVideoJobs((s) => s.gif)
@@ -21,8 +32,9 @@ export function GifPanel(): JSX.Element | null {
   const clip = clips.find((c) => c.id === selectedClipId)
   if (!clip) return null
 
-  const duration = clip.endSec - clip.startSec
-  const tooLong = duration > 10
+  const speed = picked?.clipId === clip.id ? picked.speed : clipSpeed(clip)
+  const speeds = SPEEDS.includes(speed) ? SPEEDS : [...SPEEDS, speed].sort((a, b) => a - b)
+  const tooLong = gifRunsLong(clip, speed)
 
   async function pickDir(): Promise<void> {
     const picked = await window.api.video.pickOutputDir()
@@ -110,13 +122,13 @@ export function GifPanel(): JSX.Element | null {
           <select
             className="bg-bg-base rounded px-1 py-0.5"
             value={speed}
-            onChange={(e) => setSpeed(Number(e.target.value))}
+            onChange={(e) => setPicked({ clipId: clip.id, speed: Number(e.target.value) })}
           >
-            <option value="0.5">0.5×</option>
-            <option value="1">1×</option>
-            <option value="1.5">1.5×</option>
-            <option value="2">2×</option>
-            <option value="3">3×</option>
+            {speeds.map((s) => (
+              <option key={s} value={String(s)}>
+                {Number(s.toFixed(2))}×
+              </option>
+            ))}
           </select>
         </label>
       </div>

@@ -132,6 +132,58 @@ describe('video:concat segment crops (T-96)', () => {
   })
 })
 
+describe('video:concat and video:reframe take the whole clip (T-120)', () => {
+  const grade = { brightness: 0, contrast: 1, saturation: 0, temperature: 0 }
+  const reframe = (clip: Record<string, unknown>, extra = {}): Promise<unknown> =>
+    call('video:reframe', {
+      jobId: 'job-1',
+      sourcePath: source,
+      outDir,
+      position: 'left',
+      clip: { name: 'Clip 1', startSec: 0, endSec: 2, ...clip },
+      targetWidth: 1080,
+      targetHeight: 1920,
+      ...extra
+    })
+
+  it('hands the recipe and a sanitized watermark to the compile runner', async () => {
+    await call('video:concat', {
+      sourcePath: source,
+      outDir,
+      segments: [{ startSec: 0, endSec: 2, name: 'a', speedMultiplier: 2, colorGrade: grade }],
+      watermark: { text: ' @me ', position: 'nowhere', opacity: 'x', fontSizePct: 900 },
+      fadeMs: 0,
+      width: 1920,
+      height: 1080
+    })
+    const spec = (runConcat.mock.calls[0] as unknown[])[0] as Record<string, any>
+    expect(spec.segments[0]).toMatchObject({ speedMultiplier: 2, colorGrade: grade })
+    expect(spec.watermark).toEqual({
+      text: '@me',
+      position: 'bottom-right',
+      opacity: 0.85,
+      fontSizePct: 3.5
+    })
+  })
+
+  const BAD: Array<[string, Record<string, unknown>, RegExp]> = [
+    ['a crop outside the frame', { cropRect: { x: 0, y: 0, w: 5, h: 1 } }, /cropRect/],
+    ['a grade that is not numbers', { colorGrade: { ...grade, saturation: '0' } }, /saturation/],
+    ['a malformed overlay', { textOverlays: [{ text: 'a', colorHex: 'red,movie=x' }] }, /textOverlays\[0\]/],
+    ['a reversed range', { startSec: 3, endSec: 1 }, /range invalid/]
+  ]
+
+  it.each(BAD)('both refuse %s before any work', async (_l, clip, message) => {
+    await expect(concat(clip)).rejects.toThrow(message)
+    await expect(reframe(clip)).rejects.toThrow(message)
+    expect(runConcat).not.toHaveBeenCalled()
+  })
+
+  it('reframe refuses a clip with no name', async () => {
+    await expect(reframe({ name: 5 })).rejects.toThrow(/clip\.name/)
+  })
+})
+
 describe('video:exportGif crop (T-96)', () => {
   it('hands a good crop, no crop and an absent crop to the runner untouched', async () => {
     await expect(gif({ cropRect: GOOD_CROP })).resolves.toEqual({ outputPath: '/out/clip.gif' })

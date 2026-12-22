@@ -49,6 +49,27 @@ Entries are grouped by date. Most recent first.
 
 ---
 
+## 2026-12-22 — T-120 (+ T-105): Compile and Reframe made a different video from the clip the user built
+
+**Symptoms.** A 2x clip compiled and reframed at 1x, sound included. Colour grade, text, auto zoom, hype shake and
+the watermark were dropped; Reframe also ignored the manual crop. Two reframes of one source shared a file name.
+The GIF panel's "over about 10 s" warning read source seconds, so a 20 s clip at 2x was warned about.
+
+**Cause.** Each runner took a few fields of the clip (`startSec`, `endSec`, `cropRect`) and wrote its own graph. A
+field added to a clip reached the platform export and nothing else. The speed rule had four copies.
+
+**Fix.** Compile and Reframe receive the clip and call `buildVideoFilter`, the export's builder; speed goes to the
+audio through `buildAudioSpeedFilter`; Reframe's position is the builder's `strip` argument, applied inside the
+user's crop. Both follow the source's frame rate as an export does (Compile was fixed at 30). Reframe names its
+file after the clip. `clipSpeed` (`shared/clip.ts`) is the one speed read. The GIF starts at the clip's speed
+and the warning measures the GIF. The Compile card says what each clip loses, in the export grid's words.
+
+**Test.** `media.spec.ts` "Compile and Reframe run the clip the user built", all five red before the fix
+(`video ran 4.02 s`, `expected 193 to be less than 12` for the grade, `old-name (2).mp4` for the names,
+`blue at x=10: expected 0 to be greater than 200` for the crop).
+
+**Lesson.** Hand a runner the clip, not fields picked off it, and let one builder turn a clip into a graph.
+
 ## 2026-12-22 — T-117: names that repeated, outputs that overwrote, and checks that could be switched off
 
 **Symptoms.** Exporting, making a GIF, compiling, reframing or compositing

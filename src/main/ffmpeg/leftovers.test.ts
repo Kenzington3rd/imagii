@@ -123,10 +123,9 @@ describe('half-written outputs', () => {
         {
           jobId: 'r',
           sourcePath: '/in.mp4',
-          outputPath: path.join(dir, 'r.mp4'),
+          outDir: dir,
           position: 'center',
-          startSec: 0,
-          endSec: 1,
+          clip: { name: 'c', startSec: 0, endSec: 1, cropRect: null, textOverlays: [] },
           outputWidth: 1080,
           outputHeight: 1920
         },
