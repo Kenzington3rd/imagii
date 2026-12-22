@@ -1950,7 +1950,7 @@ IMG-PREC.
   overlays as the builders allow); the Compile card shows a verdict
   line consistent with the grid's; existing coverage green; LESSONS
   entry.
-- **Status:** open
+- **Status:** done (944d1eb (folded into T-120))
 
 ## T-106 — export outputs can silently overwrite each other, and one boundary is unvalidated
 
@@ -2470,7 +2470,7 @@ IMG-PREC.
   grade/overlays/zoom/shake -> watermark) with `clipSpeed`, and its
   output name carries the clip name through `uniqueOutputPath`; Layer 5
   red-first for speed on Reframe as well; LESSONS.
-- **Status:** open
+- **Status:** done (944d1eb; folds T-105)
 
 ## T-121 — streamer features the review recommends (owner decision)
 
@@ -2530,6 +2530,20 @@ IMG-PREC.
   selection red first; the Clip Kit E2E covers both settings; ledger
   row; LESSONS.
 - **Status:** done (42ba8cb)
+
+## T-124 — the GIF still ignores the clip's colour grade and text
+
+- **Spec:** 2026-12-22 T-120 worker finding. After T-120, Compile and
+  Reframe run the clip's full recipe through `buildVideoFilter`, but
+  `buildGifFilter` (src/main/ffmpeg/gif.ts) still builds its own chain:
+  crop, speed and scale only. A graded or captioned clip exports as a
+  plain GIF.
+- **Acceptance criteria:** the GIF's chain is `buildVideoFilter` with a
+  GIF-shaped preset (the chosen width, height from the crop's aspect,
+  the panel's fps) followed by the palette stages; speed is the
+  panel's; Layer 5 red first on a saturation-0 grade (grey GIF frame vs
+  coloured control); existing GIF tests green; LESSONS.
+- **Status:** open
 
 ---
 

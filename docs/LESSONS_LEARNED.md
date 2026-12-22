@@ -96,6 +96,16 @@ A guard must not read the user's environment to decide whether to guard. A
 colour scanner needs its own positive cases: `\brgba(` misses the Tailwind
 `shadow-[0_0_4px_rgba(…)]` form, because `_` is a word character.
 
+### Follow-up — the preview test's "blank canvas" was still black
+- **Root cause.** T-117 changed OutputPreview's letterbox from `#000` to `BG_BASE`, but the E2E
+  helper that paints the "nothing drawn yet" reference kept `#000`. The "has a frame landed?" poll
+  then passed on an empty canvas, the Reels snapshot was taken too early, and the TikTok comparison
+  failed on every run (`Expected … Received …`, two different PNGs).
+- **Fix.** The helper paints `BG_BASE` from tokens.ts, the same constant the component reads.
+- **Lesson.** A test that encodes a colour must import the token, never a literal: the scanner
+  that keeps literals out of `src/renderer` does not read the tests, so this is the one place a
+  stale copy survives.
+
 ## 2026-12-22 — T-118: caption sizes were ten times what they read, and no export carried captions
 
 ### Bug (T-118) — giant captions, sentence-long cues, and no captioned vertical clip

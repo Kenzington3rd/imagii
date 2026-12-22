@@ -12,6 +12,7 @@ import path from 'node:path'
 import os from 'node:os'
 import { fileURLToPath } from 'node:url'
 import { ffmpegPath } from '../../src/main/ffmpeg/paths'
+import { BG_BASE } from '../../src/renderer/src/styles/tokens'
 import { dragThrough, dragTo } from './drag'
 import { installToastLog, readToastLog } from './toastLog'
 
@@ -435,19 +436,24 @@ function canvasSnapshot(window: Page): Promise<{ w: number; h: number; url: stri
  * backdrop. Same size, same fill, same encoder — so a preview that still
  * matches this has drawn no video frame at all.
  */
+/**
+ * The undrawn preview: OutputPreview lays down BG_BASE before the frame (pure
+ * black until T-117). The reference must use the same colour or the "has a
+ * frame yet?" poll passes on an empty canvas and the next snapshot differs.
+ */
 function blackCanvasUrl(window: Page, w: number, h: number): Promise<string> {
   return window.evaluate(
-    ({ w, h }) => {
+    ({ w, h, fill }) => {
       const c = document.createElement('canvas')
       c.width = w
       c.height = h
       const ctx = c.getContext('2d')
       if (!ctx) throw new Error('no 2d context')
-      ctx.fillStyle = '#000'
+      ctx.fillStyle = fill
       ctx.fillRect(0, 0, w, h)
       return c.toDataURL()
     },
-    { w, h }
+    { w, h, fill: BG_BASE }
   )
 }
 
