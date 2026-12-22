@@ -105,9 +105,10 @@ Repeated UI is a component, not copy-paste:
   queue) keep saying "Failed" or "Canceled" after the toast fades.
 - **A progress number is a measurement, or it is absent (T-89).** A progress
   event carries `percent` only when main KNOWS how far along the work is — a
-  download's byte count, `done` = 100. (The burn-in and MP4-convert percentages
-  are still estimates from encode time — a known gap, listed in the round-54
-  section of `INTERACTION_COVERAGE.md`.) A phase of unknown
+  download's byte count, `done` = 100, a burn-in's output time over the probed
+  duration (T-107). (The MP4-convert percentage is still an estimate from
+  encode time — a known gap, listed in the round-54 section of
+  `INTERACTION_COVERAGE.md`.) A phase of unknown
   length (extracting audio, running the speech engine, writing the SRT) sends
   the phase with NO `percent`, and the renderer draws an indeterminate bar:
   `role="progressbar"` with no `aria-valuenow`, and the `.progress-indeterminate`

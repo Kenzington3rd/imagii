@@ -3895,6 +3895,8 @@ describe('kept-WebM save (T-108)', () => {
     // Copied, not re-encoded.
     expect(probed.videoCodec).toBe('vp8')
     expect(probed.audioCodec).toBe('opus')
+  })
+})
 
 // ---------------------------------------------------------------------------
 // T-107 — filter graphs that change the clip's length, drop its text, or
