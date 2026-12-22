@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import toast from 'react-hot-toast'
 import { useNavigate } from 'react-router-dom'
+import { create } from 'zustand'
 import { HomeLink } from '../../components/HomeLink'
 import { Icon } from '../../components/Icon'
 import { isModalOpen } from '../../components/Modal'
@@ -9,15 +10,34 @@ import { useRecentFiles } from '../../hooks/useRecentFiles'
 import { useVideoStore } from '../video-studio/store/videoStore'
 import type { RecordingSource } from '@shared/workspace'
 import { isCancelledError } from '@shared/cancel'
+import { recordingBitrate } from '@shared/recordingBitrate'
 import { ipcErrorMessage } from '@shared/ipcError'
 import { ERROR_TOAST_MS, userFacingError } from '@shared/userFacingError'
 import { reportFailure } from '../../lib/reportFailure'
 import { toastSaved } from '../../lib/savedToast'
 import { startCompositor, type CompositorHandle, type WebcamCorner } from './compositor'
 import { noDeviceHint, reconcileDeviceId, scanDevices, type DeviceOption } from './devices'
-import { saveCard } from './saveCard'
+import { keptCard, saveCard } from './saveCard'
 
 type Phase = 'idle' | 'recording' | 'saving'
+
+/**
+ * T-108: a take that is recorded but not yet saved or discarded. It lives
+ * outside the component so leaving /record (or a save finishing after you
+ * left) never strands it: the card is there when you come back.
+ */
+interface PendingTake {
+  sessionId: string
+  /** Where main is holding it. */
+  path: string
+  durationMs: number
+  saving: boolean
+  /** Why the last save failed, or null. */
+  error: string | null
+}
+
+const useTakeStore = create<{ take: PendingTake | null }>(() => ({ take: null }))
+const setTake = (take: PendingTake | null): void => useTakeStore.setState({ take })
 
 /**
  * T-41: what the source list knows about itself. There used to be a
@@ -51,6 +71,10 @@ export function RecordStudio(): JSX.Element {
   const [showCam, setShowCam] = useState(false)
   const [webcamCorner, setWebcamCorner] = useState<WebcamCorner>('bottom-right')
   const [elapsed, setElapsed] = useState(0)
+  // T-108: the screen/mic/camera setup is in flight — a second click on Start
+  // would open a second recorder.
+  const [starting, setStarting] = useState(false)
+  const take = useTakeStore((s) => s.take)
 
   // M6 fix (round 15): surface webm→mp4 progress + give the user an abort button.
   const [savePercent, setSavePercent] = useState(0)
@@ -73,6 +97,9 @@ export function RecordStudio(): JSX.Element {
   // `streamErrorRef` latches the first append failure so we stop early
   // and abandon instead of recording minutes of data going nowhere.
   const sessionIdRef = useRef<string | null>(null)
+  const keptPathRef = useRef('')
+  /** True once a chunk has reached main: there is something worth keeping. */
+  const capturedRef = useRef(false)
   const appendQueueRef = useRef<Promise<void>>(Promise.resolve())
   const streamErrorRef = useRef<Error | null>(null)
   const streamRef = useRef<MediaStream | null>(null)
@@ -233,6 +260,7 @@ export function RecordStudio(): JSX.Element {
       toast.error('Pick a screen / window first')
       return
     }
+    setStarting(true)
     try {
       const screenConstraints = {
         audio: false,
@@ -320,7 +348,18 @@ export function RecordStudio(): JSX.Element {
 
       const mimePref = ['video/webm;codecs=vp9,opus', 'video/webm;codecs=vp8,opus', 'video/webm']
       const mime = mimePref.find((m) => MediaRecorder.isTypeSupported(m)) ?? ''
-      const recorder = new MediaRecorder(combined, mime ? { mimeType: mime } : undefined)
+      // T-108: ask for a gameplay bitrate; the default is 2.5 Mbps. The size
+      // is the screen's (the compositor's canvas matches it).
+      const screenTrack = screenStream.getVideoTracks()[0]
+      const size = screenTrack?.getSettings()
+      const recorder = new MediaRecorder(combined, {
+        ...(mime ? { mimeType: mime } : {}),
+        videoBitsPerSecond: recordingBitrate(
+          size?.width,
+          size?.height,
+          compositorRef.current ? 30 : size?.frameRate
+        )
+      })
 
       // Round 18 A: open the main-process streaming session BEFORE the
       // recorder starts so the first chunk always has somewhere to go.
@@ -328,8 +367,10 @@ export function RecordStudio(): JSX.Element {
       // the IPC bridge as one recording-sized ArrayBuffer at stop time —
       // an OOM/freeze risk on long recordings. Now each ~1 s timeslice
       // chunk is appended to a temp .webm as it arrives.
-      const { id: sessionId } = await window.api.recording.begin()
+      const { id: sessionId, path: keptPath } = await window.api.recording.begin()
       sessionIdRef.current = sessionId
+      keptPathRef.current = keptPath
+      capturedRef.current = false
       appendQueueRef.current = Promise.resolve()
       streamErrorRef.current = null
 
@@ -344,6 +385,7 @@ export function RecordStudio(): JSX.Element {
             if (streamErrorRef.current) return
             const buf = await e.data.arrayBuffer()
             await window.api.recording.appendChunk(sessionId, buf)
+            capturedRef.current = true
           })
           .catch((err) => {
             if (streamErrorRef.current) return
@@ -351,7 +393,7 @@ export function RecordStudio(): JSX.Element {
               err instanceof Error ? err : new Error(String(err))
             // Stop immediately rather than let the user record minutes of
             // data going nowhere. onstop → finalizeRecording sees the
-            // latched error, abandons the session, and shows the toast.
+            // latched error and keeps what was captured (T-108).
             stopRecording()
           })
       }
@@ -365,6 +407,18 @@ export function RecordStudio(): JSX.Element {
         setElapsed(Date.now() - startTimeRef.current)
       }, 200)
       setPhase('recording')
+      // T-108: the captured window closing ends its track. Without this the
+      // take rolls on over a frozen frame.
+      if (screenTrack) {
+        const onEnded = (): void => {
+          toast('The window you were recording closed — recording stopped', {
+            duration: ERROR_TOAST_MS
+          })
+          stopRecording()
+        }
+        screenTrack.onended = onEnded
+        if (screenTrack.readyState === 'ended') onEnded()
+      }
     } catch (err) {
       // By the time MediaRecorder construction / start() runs, the screen,
       // cam, compositor, and combined streams may all be assigned. If this
@@ -380,6 +434,8 @@ export function RecordStudio(): JSX.Element {
         void window.api.recording.abandon(sid).catch(() => undefined)
       }
       reportFailure(err, { failed: "Couldn't start recording." })
+    } finally {
+      setStarting(false)
     }
   }
 
@@ -403,26 +459,68 @@ export function RecordStudio(): JSX.Element {
   }
 
   async function finalizeRecording(): Promise<void> {
-    setSavePercent(0)
     const sessionId = sessionIdRef.current
+    sessionIdRef.current = null
     const durationMs = Date.now() - startTimeRef.current
     stopAllStreams()
+    setElapsed(0)
+    if (!sessionId) {
+      setPhase('idle')
+      return
+    }
+    const next: PendingTake = {
+      sessionId,
+      path: keptPathRef.current,
+      durationMs,
+      saving: true,
+      error: null
+    }
+    setTake(next)
+    setPhase('idle')
+    // All chunks were queued by ondataavailable before onstop fired, so
+    // awaiting the queue's tail awaits every pending appendChunk. Each link
+    // routes its own failure into streamErrorRef (never rethrows), so this
+    // await cannot itself reject.
+    await appendQueueRef.current
+    const streamError = streamErrorRef.current
+    if (streamError && capturedRef.current) {
+      // T-108: the disk filled (or similar) mid-take. What got through is
+      // still a recording; say so and leave the user holding it.
+      const { message } = userFacingError(streamError, 'Recording stopped early.')
+      const error = `${message} What was captured is safe at ${next.path}.`
+      toast.error(error, { duration: ERROR_TOAST_MS })
+      setTake({ ...next, saving: false, error })
+      return
+    }
+    if (!capturedRef.current) {
+      setTake(null)
+      void window.api.recording.abandon(sessionId).catch(() => undefined)
+      if (streamError) reportFailure(streamError, { failed: "Couldn't record." })
+      else toast.error('Nothing was recorded, so there is nothing to save.')
+      return
+    }
+    await saveTake(next)
+  }
+
+  /** Ask where the take goes and write it. Also the card's Save and Retry. */
+  async function saveTake(pending: PendingTake): Promise<void> {
+    setSavePercent(0)
+    setDiscarding(false)
+    setTake({ ...pending, saving: true })
     try {
-      // All chunks were queued by ondataavailable before onstop fired, so
-      // awaiting the queue's tail awaits every pending appendChunk. Each
-      // link routes its own failure into streamErrorRef (never rethrows),
-      // so this await cannot itself reject.
-      await appendQueueRef.current
-      if (streamErrorRef.current) throw streamErrorRef.current
-      if (!sessionId) throw new Error('Recording session was never started')
-      const result = await window.api.recording.finalize(sessionId, {
+      const result = await window.api.recording.finalize(pending.sessionId, {
         filename: `recording-${new Date().toISOString().replace(/[:.]/g, '-')}.${convertToMp4 ? 'mp4' : 'webm'}`,
-        durationMs,
+        durationMs: pending.durationMs,
         convertToMp4
       })
-      // finalize reaped the session (success or not) — never abandon it too.
-      sessionIdRef.current = null
-      if (result) {
+      if (result === null) {
+        setTake(null)
+        announceDiscarded()
+      } else if ('canceled' in result) {
+        // Closing the dialog is "not now": back to Save / Discard.
+        setTake({ ...pending, saving: false, error: null })
+      } else {
+        setTake(null)
         // Round 18 D: recordings join the same recent-videos bucket the
         // Video Studio Importer reads, closing the record → clip loop.
         void pushRecentVideo(result.outputPath)
@@ -434,8 +532,6 @@ export function RecordStudio(): JSX.Element {
             void editInVideoStudio(result.outputPath)
           }
         })
-      } else {
-        announceDiscarded()
       }
     } catch (err) {
       if (isCancelledError(err)) {
@@ -443,25 +539,33 @@ export function RecordStudio(): JSX.Element {
         // a discard with null (above); the shared sentinel is the same fact in
         // rejection form, so it gets the same calm line instead of a red toast
         // reading "imagii:cancelled".
+        setTake(null)
         announceDiscarded()
+        void window.api.recording.abandon(pending.sessionId).catch(() => undefined)
       } else {
         // T-59: main names the failure in the studio's own words; this side
         // strips the "Error invoking remote method 'recording:finalize':"
-        // envelope Electron staples on, which used to reach the toast in full.
-        toast.error(ipcErrorMessage(err, 'Save failed'))
+        // envelope Electron staples on. T-108: and keeps the card up.
+        const error = ipcErrorMessage(err, 'Save failed')
+        setTake({ ...pending, saving: false, error })
+        toast.error(error, { duration: ERROR_TOAST_MS })
       }
-      // Failure path: reap the partial temp file. Reached when an append
-      // failed mid-recording or finalize itself threw; in the latter case
-      // main already deleted the session and abandon is a false no-op.
-      if (sessionId) {
-        sessionIdRef.current = null
-        void window.api.recording.abandon(sessionId).catch(() => undefined)
-      }
-    } finally {
-      setElapsed(0)
-      setSavePercent(0)
-      setDiscarding(false)
-      setPhase('idle')
+    }
+  }
+
+  /** T-108: the only way a take is thrown away is through this question. */
+  function confirmDiscard(): boolean {
+    return window.confirm('Discard this recording?')
+  }
+
+  async function discardKeptTake(pending: PendingTake): Promise<void> {
+    if (!confirmDiscard()) return
+    try {
+      await window.api.recording.abandon(pending.sessionId)
+      setTake(null)
+      announceDiscarded()
+    } catch (err) {
+      reportFailure(err, { failed: "Couldn't discard the recording." })
     }
   }
 
@@ -477,6 +581,7 @@ export function RecordStudio(): JSX.Element {
    * the button comes back instead of sitting on "Discarding…" forever.
    */
   function discardRecording(): void {
+    if (!confirmDiscard()) return
     setDiscarding(true)
     window.api.recording
       .cancelSave()
@@ -497,6 +602,23 @@ export function RecordStudio(): JSX.Element {
   }
 
   const save = saveCard(convertToMp4, discarding)
+  const kept = keptCard(take?.error ?? null)
+  const view = take ? (take.saving ? 'saving' : 'kept') : phase
+
+  const mp4Checkbox = (
+    <label className="flex items-center gap-2">
+      <input
+        type="checkbox"
+        checked={convertToMp4}
+        onChange={(e) => {
+          const on = e.target.checked
+          setConvertToMp4(on)
+          void window.api.settings.set('record.convertToMp4', on)
+        }}
+      />
+      <span>Convert to MP4 after recording (slower; better compatibility)</span>
+    </label>
+  )
 
   return (
     <div className="h-full overflow-auto px-8 py-6 flex flex-col gap-5">
@@ -541,7 +663,7 @@ export function RecordStudio(): JSX.Element {
         ) : null}
       </header>
 
-      {phase === 'idle' ? (
+      {view === 'idle' ? (
         <div className="grid grid-cols-1 lg:grid-cols-[1fr_clamp(320px,20%,520px)] gap-5">
           <div className="card p-4 flex flex-col gap-3">
             <PanelHeader
@@ -697,27 +819,14 @@ export function RecordStudio(): JSX.Element {
             </div>
             <div className="card p-4 flex flex-col gap-3 text-sm">
               <PanelHeader icon="folder">Output</PanelHeader>
-              <label className="flex items-center gap-2">
-                <input
-                  type="checkbox"
-                  checked={convertToMp4}
-                  onChange={(e) => {
-                    const on = e.target.checked
-                    setConvertToMp4(on)
-                    void window.api.settings.set('record.convertToMp4', on)
-                  }}
-                />
-                <span>
-                  Convert to MP4 after recording (slower; better compatibility)
-                </span>
-              </label>
+              {mp4Checkbox}
               <p className="text-xs text-ink-dim">
                 Off = save as WebM (instant, but some apps don't accept WebM).
               </p>
             </div>
             <button
               className="btn-primary px-4 py-3 text-base disabled:opacity-50 inline-flex items-center justify-center gap-2"
-              disabled={!selectedSourceId}
+              disabled={!selectedSourceId || starting}
               onClick={startRecording}
             >
               <Icon name="record" size={18} /> Start recording
@@ -749,7 +858,41 @@ export function RecordStudio(): JSX.Element {
         </div>
       ) : null}
 
-      {phase === 'saving' ? (
+      {view === 'kept' && take ? (
+        <div className="card p-6 text-center flex flex-col items-center gap-3">
+          <div className="text-accent">
+            <Icon name="save" size={28} />
+          </div>
+          <p className="text-sm">{kept.status}</p>
+          <p className="text-xs text-ink-muted max-w-xl break-words">{kept.note}</p>
+          <div className="text-sm">{mp4Checkbox}</div>
+          <div className="flex flex-wrap justify-center gap-2">
+            <button className="btn-primary px-4 py-2" onClick={() => void saveTake(take)}>
+              {kept.saveLabel}
+            </button>
+            {kept.showReveal ? (
+              <button
+                className="btn-ghost px-3 py-1.5 text-sm"
+                onClick={() => {
+                  window.api.video
+                    .revealInFolder(take.path)
+                    .catch((err) => reportFailure(err, { failed: "Couldn't open that folder." }))
+                }}
+              >
+                Show in folder
+              </button>
+            ) : null}
+            <button
+              className="btn-ghost px-3 py-1.5 text-sm"
+              onClick={() => void discardKeptTake(take)}
+            >
+              Discard recording
+            </button>
+          </div>
+        </div>
+      ) : null}
+
+      {view === 'saving' ? (
         <div className="card p-6 text-center flex flex-col items-center gap-3">
           <div className="text-accent">
             <Icon name="save" size={28} />

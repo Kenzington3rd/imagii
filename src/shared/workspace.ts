@@ -78,24 +78,20 @@ export interface RecordingSource {
   type: 'screen' | 'window'
 }
 
-export interface RecordingSpec {
-  webmBytes: ArrayBuffer
-  filename: string
-  sourceLabel?: string
-  durationMs?: number
-  convertToMp4: boolean
-}
-
 /**
  * Round 18 H1: options for `recording:finalize` in the streaming save
- * protocol (begin → appendChunk* → finalize). Same fields the legacy
- * one-shot RecordingSpec carries, minus the giant webmBytes payload —
- * bytes travel per-chunk via `recording:appendChunk` instead.
+ * protocol (begin → appendChunk* → finalize). Bytes travel per-chunk via
+ * `recording:appendChunk`.
  */
 export interface RecordingFinalizeSpec {
   filename: string
   durationMs?: number
   convertToMp4: boolean
+}
+
+/** T-108: the save dialog was closed; the take is still held, unsaved. */
+export interface RecordingSaveCancelled {
+  canceled: true
 }
 
 export interface RecordingResult {

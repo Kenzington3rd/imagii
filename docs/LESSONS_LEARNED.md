@@ -14,6 +14,35 @@ Entries are grouped by date. Most recent first.
 
 ---
 
+## 2026-12-22 — T-108: the Record studio could lose the take
+
+### Bug (T-108) — a failed save deleted the recording, and so did the X, Quit and a second Esc
+
+- **Bug.** A convert or copy that failed (disk full, a missing folder, an odd capture size) deleted the only
+  copy of the take while the toast said "try again". Closing or quitting during a recording threw it away
+  without asking. Esc stopped the recording and opened Save, and a second Esc closed that dialog and deleted
+  the file. A kept WebM would not open in Video Studio. A webcam recording froze when imagii was minimised.
+  A double-click on Start opened two recorders, and a closed game window recorded a frozen frame.
+- **Root cause.** The temp file's lifetime was tied to the save *attempt* (`finally { unlink(tempPath) }`)
+  rather than to the user's decision, and "Cancel" in an OS dialog was read as "discard". Separately:
+  MediaRecorder streams its WebM, so it has no duration header or cues, and `copyFile` kept it that way; the
+  compositor draws on `requestAnimationFrame`, which Electron throttles in a minimised window; Start had no
+  in-flight state and the capture track had no `ended` handler; MediaRecorder's default is 2.5 Mbps.
+- **Fix.** A session lives until the take is saved or discarded: `finalize` can be called again after a
+  failed or closed save, and only a result, a mid-convert discard, `abandon` or an agreed quit unlinks the
+  file. The post-Stop card stays up with Save/Retry, Show in folder and Discard (which asks), and survives
+  leaving the page. Close and quit ask first, defaulting to "Keep recording". A kept WebM is remuxed with
+  `-c copy` (`ffmpeg/remux.ts`). `backgroundThrottling: false`; a `starting` state; track `ended` stops the
+  take; `videoBitsPerSecond` scales with capture size (`shared/recordingBitrate.ts`).
+- **Test.** `recordingCancel.test.ts` / `recordingStream.test.ts` (temp survives a throwing convert, a
+  failed remux and a closed dialog; `hasLiveRecording`; the quit confirm), Layer 5 "the remux gives a
+  headerless recording a duration Video Studio accepts", and `record.spec.ts` (the card, Retry, the confirms,
+  the closed window, close/quit).
+- **Lesson.** **A temp file that is the only copy of the user's work is not a temp file.** Delete it on a
+  decision the user made (saved, or said discard), never in a `finally`. And closing a dialog means "not
+  now", not "destroy".
+
+---
 ## 2026-12-22 — T-111: the mix bus dropped the voice, ran to the music's length, and failed on a muted mic
 
 - **Bug.** Adding a second track made the voice 6 dB quieter and it jumped back when the music ended; a 4 s

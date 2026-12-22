@@ -252,7 +252,8 @@ describe('T-59 — a success toast reports what happened, not what was attempted
   it('RecordStudio unwraps the IPC envelope instead of toasting err.message', () => {
     const studio = read('modules/record-studio/RecordStudio.tsx')
     expect(studio).toMatch(/import \{ ipcErrorMessage \} from '@shared\/ipcError'/)
-    expect(studio).toMatch(/toast\.error\(ipcErrorMessage\(err, 'Save failed'\)\)/)
+    expect(studio).toMatch(/const error = ipcErrorMessage\(err, 'Save failed'\)/)
+    expect(studio).toMatch(/toast\.error\(error, /)
     // The old line: Electron's "Error invoking remote method
     // 'recording:finalize': …" reached the toast in full.
     expect(studio).not.toMatch(/toast\.error\(err instanceof Error \? err\.message : 'Save failed'\)/)

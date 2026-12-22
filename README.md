@@ -102,7 +102,7 @@ If imagii previously crashed or was force-quit mid-edit, you'll see a banner: *"
 2. Check "Record microphone" and pick your input device. Optionally enable webcam preview.
 3. Choose whether to convert to MP4 on save (slower; better compatibility) or keep WebM.
 4. Click ● Start. Stop button appears in the header.
-5. On stop, save the recording somewhere. Cancel in the save dialog discards the take.
+5. On stop, save the recording somewhere. Canceling the dialog keeps the take until you save or discard it.
 
 ### 🎬 Video Studio
 1. **Import.** Drop a video onto the window or click "Choose file…". Recent files dropdown remembers the last 10. Supports MP4, MOV, AVI, MKV, WEBM, M4V.

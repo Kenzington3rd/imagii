@@ -107,11 +107,13 @@ and webcam if you want them. Game and desktop sound are not captured.
 4. Under **Output**, leave **Convert to MP4 after recording** checked (slower,
    better compatibility), or uncheck it for an instant WebM, which some apps do
    not accept.
-5. Click **Start recording**. Click **Stop** when you are done, then pick where
-   to save. **Cancel** in the save dialog discards the take — the dialog's title
-   says so. With **Convert to MP4** on, **Discard recording** stops the
-   conversion; with it off, saving a WebM is a plain copy and there is nothing
-   to stop.
+5. Click **Start recording**. Click **Stop** when you are done (closing the
+   window you are recording stops it too), then pick where to save. **Cancel** in
+   the save dialog keeps the take: the page offers **Save recording** or
+   **Discard recording**. If a save fails, the take is kept and the page offers
+   **Retry** and **Show in folder**. Only **Discard recording** (which asks
+   first) or choosing to quit throws a take away. With **Convert to MP4** on,
+   **Discard recording** also stops a running conversion.
 
 Your webcam corner and your MP4 choice are remembered for next time. If no
 screens or windows turn up, the panel says so — grant screen recording

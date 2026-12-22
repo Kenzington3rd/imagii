@@ -16,6 +16,17 @@ const handlers = new Map<string, (...args: unknown[]) => unknown>()
 // Mutable dialog/window state so each test controls the finalize branch.
 const fakeWin = { webContents: { send: vi.fn() } }
 let saveDialogResult: { canceled: boolean; filePath?: string } = { canceled: true }
+/** T-108: which button the quit confirm "clicks" (0 Quit, 1 Keep recording). */
+let messageBoxChoice = 1
+const messageBox = vi.fn((..._args: unknown[]) => messageBoxChoice)
+
+vi.mock('../ffmpeg/remux', async () => {
+  const fs = await import('node:fs/promises')
+  return {
+    cancelRemuxes: () => false,
+    remuxWebm: (input: string, output: string) => fs.copyFile(input, output)
+  }
+})
 
 vi.mock('electron', () => ({
   ipcMain: {
@@ -24,7 +35,10 @@ vi.mock('electron', () => ({
     }
   },
   desktopCapturer: { getSources: vi.fn() },
-  dialog: { showSaveDialog: async () => saveDialogResult },
+  dialog: {
+    showSaveDialog: async () => saveDialogResult,
+    showMessageBoxSync: (...args: unknown[]) => messageBox(...args)
+  },
   BrowserWindow: {
     getFocusedWindow: () => fakeWin,
     getAllWindows: () => [fakeWin]
@@ -32,7 +46,12 @@ vi.mock('electron', () => ({
   app: { getPath: () => TMP }
 }))
 
-const { registerRecordingIpc } = await import('./recording')
+const {
+  abandonAllRecordingStreams,
+  confirmDiscardForQuit,
+  hasLiveRecording,
+  registerRecordingIpc
+} = await import('./recording')
 registerRecordingIpc()
 
 function invoke<T>(channel: string, ...args: unknown[]): Promise<T> {
@@ -52,9 +71,12 @@ function tempPathFor(id: string): string {
 beforeEach(() => {
   TMP = mkdtempSync(path.join(tmpdir(), 'imagii-rec-stream-'))
   saveDialogResult = { canceled: true }
+  messageBoxChoice = 1
+  messageBox.mockClear()
   fakeWin.webContents.send.mockClear()
 })
 afterEach(() => {
+  abandonAllRecordingStreams()
   if (TMP) rmSync(TMP, { recursive: true, force: true })
 })
 
@@ -136,7 +158,7 @@ describe('recording streaming protocol', () => {
     await invoke('recording:abandon', id)
   })
 
-  it('append after finalize rejects and the temp file is reaped', async () => {
+  it('append after finalize rejects, and a cancelled dialog keeps the take (T-108)', async () => {
     const { id } = await invoke<{ id: string }>('recording:begin')
     await invoke('recording:appendChunk', id, bytes('data'))
     // Canceled dialog: finalize resolves null but the session is closed.
@@ -145,17 +167,17 @@ describe('recording streaming protocol', () => {
       filename: 'take.webm',
       convertToMp4: false
     })
-    expect(result).toBeNull()
-    expect(existsSync(tempPathFor(id))).toBe(false)
+    expect(result).toEqual({ canceled: true })
+    expect(existsSync(tempPathFor(id))).toBe(true)
     await expect(
       invoke('recording:appendChunk', id, bytes('straggler'))
-    ).rejects.toThrow(/unknown session/)
+    ).rejects.toThrow(/after finalize/)
   })
 
-  it('finalize twice rejects the second call', async () => {
+  it('finalize after a successful save rejects: the session is gone', async () => {
     const { id } = await invoke<{ id: string }>('recording:begin')
     await invoke('recording:appendChunk', id, bytes('data'))
-    saveDialogResult = { canceled: true }
+    saveDialogResult = { canceled: false, filePath: path.join(TMP, 'once.webm') }
     await invoke('recording:finalize', id, { filename: 'a.webm', convertToMp4: false })
     await expect(
       invoke('recording:finalize', id, { filename: 'a.webm', convertToMp4: false })
@@ -207,5 +229,49 @@ describe('recording streaming protocol', () => {
     await expect(invoke('recording:abandon', '../etc/passwd')).rejects.toThrow(
       /malformed/
     )
+  })
+})
+
+describe('hasLiveRecording and the quit confirm (T-108)', () => {
+  it('is true from begin until the take is saved or discarded', async () => {
+    expect(hasLiveRecording()).toBe(false)
+    const { id } = await invoke<{ id: string }>('recording:begin')
+    expect(hasLiveRecording()).toBe(true)
+    await invoke('recording:appendChunk', id, bytes('data'))
+    await invoke('recording:finalize', id, { filename: 'a.webm', convertToMp4: false })
+    // Dialog cancelled: recorded, not saved. Still at risk.
+    expect(hasLiveRecording()).toBe(true)
+    saveDialogResult = { canceled: false, filePath: path.join(TMP, 'out.webm') }
+    await invoke('recording:finalize', id, { filename: 'a.webm', convertToMp4: false })
+    expect(hasLiveRecording()).toBe(false)
+  })
+
+  it('quits without asking when there is nothing to lose', () => {
+    expect(confirmDiscardForQuit(null)).toBe(true)
+    expect(messageBox).not.toHaveBeenCalled()
+  })
+
+  it('Keep recording (the default) refuses the quit and keeps the file', async () => {
+    const { id } = await invoke<{ id: string }>('recording:begin')
+    expect(confirmDiscardForQuit(null)).toBe(false)
+    expect(messageBox).toHaveBeenCalledWith(
+      expect.objectContaining({
+        message: 'A recording is in progress. Quit and discard it?',
+        buttons: ['Quit', 'Keep recording'],
+        defaultId: 1,
+        cancelId: 1
+      })
+    )
+    expect(hasLiveRecording()).toBe(true)
+    expect(existsSync(tempPathFor(id))).toBe(true)
+  })
+
+  it('Quit discards the take and does not ask a second time', async () => {
+    await invoke<{ id: string }>('recording:begin')
+    messageBoxChoice = 0
+    expect(confirmDiscardForQuit(null)).toBe(true)
+    expect(hasLiveRecording()).toBe(false)
+    expect(confirmDiscardForQuit(null)).toBe(true)
+    expect(messageBox).toHaveBeenCalledTimes(1)
   })
 })

@@ -18,6 +18,7 @@ import {
   ConvertCancelledError
 } from '../../src/main/ffmpeg/convert'
 import { extractAudioFromVideo } from '../../src/main/audio/extract'
+import { remuxWebm } from '../../src/main/ffmpeg/remux'
 import { runReframe } from '../../src/main/ffmpeg/reframe'
 import { runConcat, runPipComposite } from '../../src/main/ffmpeg/concat'
 import { analyzeClipHook, findHighlights } from '../../src/main/ffmpeg/highlights'
@@ -3840,5 +3841,59 @@ describe('caption burn-in (real ffmpeg)', () => {
       )
     ).rejects.toThrow(/^ENOENT: no such file or directory, open .*no-such-file\.srt/)
     expect(existsSync(outputPath)).toBe(false)
+  })
+})
+
+describe('kept-WebM save (T-108)', () => {
+  /**
+   * MediaRecorder streams its WebM: nobody seeks back to write the duration.
+   * ffmpeg muxing webm into a pipe is in the same position, so its stdout is
+   * the same kind of file.
+   */
+  async function writeHeaderlessWebm(file: string): Promise<void> {
+    const chunks: Buffer[] = []
+    await new Promise<void>((resolve, reject) => {
+      const child = spawn(ffmpegPath, [
+        '-f',
+        'lavfi',
+        '-i',
+        'testsrc=size=320x240:rate=30:duration=2',
+        '-f',
+        'lavfi',
+        '-i',
+        'sine=frequency=440:duration=2',
+        '-c:v',
+        'libvpx',
+        '-c:a',
+        'libopus',
+        '-f',
+        'webm',
+        'pipe:1'
+      ])
+      child.stdout.on('data', (b: Buffer) => chunks.push(b))
+      child.stderr.resume()
+      child.on('error', reject)
+      child.on('close', (code) =>
+        code === 0 ? resolve() : reject(new Error(`fixture ffmpeg exit ${code}`))
+      )
+    })
+    await writeFile(file, Buffer.concat(chunks))
+  }
+
+  it('the remux gives a headerless recording a duration Video Studio accepts', async () => {
+    const raw = path.join(workDir, 'headerless.webm')
+    const saved = path.join(workDir, 'headerless-saved.webm')
+    await writeHeaderlessWebm(raw)
+    // The fixture really is the broken shape.
+    await expect(probeVideo(raw)).rejects.toThrow(/duration/i)
+
+    await remuxWebm(raw, saved)
+
+    const probed = await probeVideo(saved)
+    expect(probed.duration).toBeGreaterThan(1.8)
+    expect(probed.duration).toBeLessThan(2.3)
+    // Copied, not re-encoded.
+    expect(probed.videoCodec).toBe('vp8')
+    expect(probed.audioCodec).toBe('opus')
   })
 })

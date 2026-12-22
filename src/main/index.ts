@@ -11,7 +11,11 @@ import { registerImageIpc } from './ipc/image'
 import { registerSearchIpc } from './ipc/search'
 import { registerCaptionsIpc } from './ipc/captions'
 import { registerProjectIpc } from './ipc/project'
-import { registerRecordingIpc, abandonAllRecordingStreams } from './ipc/recording'
+import {
+  registerRecordingIpc,
+  abandonAllRecordingStreams,
+  confirmDiscardForQuit
+} from './ipc/recording'
 import { smokeTestFfmpeg } from './ffmpeg/smoke'
 import { registerPrivilegedSchemes, registerFileProtocol } from './protocol'
 import { pruneStaleTempFiles } from './tempCleanup'
@@ -122,7 +126,10 @@ function createWindow(): void {
       preload: path.join(__dirname, '../preload/index.mjs'),
       contextIsolation: true,
       nodeIntegration: false,
-      sandbox: false
+      sandbox: false,
+      // T-108: the webcam compositor draws on requestAnimationFrame, which a
+      // throttled (minimised) window stops firing mid-recording.
+      backgroundThrottling: false
     }
   })
 
@@ -145,6 +152,11 @@ function createWindow(): void {
     // The X button. Bounds first — synchronous, and they must land whether
     // or not the flush below gets anywhere.
     flushBoundsNow(win)
+    // T-108: closing the window destroys an unsaved take — ask first.
+    if (!confirmDiscardForQuit(win)) {
+      event.preventDefault()
+      return
+    }
     if (quitFlushed) return
     // The renderer is still alive at `close` and dead by `before-quit` on
     // this path, so this is the only place a final snapshot can be taken
@@ -265,6 +277,11 @@ app.on('before-quit', (event) => {
   // is gone; and `before-quit` is the only event on a shutdown that
   // destroys windows instead of closing them.
   const win = mainWindow
+  // T-108: the same question on the quit route, before anything is torn down.
+  if (!confirmDiscardForQuit(win)) {
+    event.preventDefault()
+    return
+  }
   if (!quitFlushed && win && !win.isDestroyed()) {
     event.preventDefault()
     void flushAutosaveOnQuit(win)
@@ -334,8 +351,9 @@ app.on('before-quit', (event) => {
   } catch {
     /* ignore */
   }
-  // Round 18: reap any open streaming-recording session and its partial
-  // temp file — quit mid-recording must not leave GB-scale .webm partials.
+  // Round 18: reap any streaming-recording session and its temp file — quit
+  // mid-recording must not leave GB-scale .webm partials. (T-108: the user
+  // has already agreed to the discard above.)
   try {
     abandonAllRecordingStreams()
   } catch {

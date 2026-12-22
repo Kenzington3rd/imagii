@@ -51,6 +51,17 @@ vi.mock('electron', () => ({
 type ConvertOutcome = 'ok' | 'cancelled' | 'crash'
 let convertOutcome: ConvertOutcome = 'ok'
 
+type RemuxOutcome = 'ok' | 'crash'
+let remuxOutcome: RemuxOutcome = 'ok'
+
+vi.mock('../ffmpeg/remux', () => ({
+  cancelRemuxes: () => false,
+  remuxWebm: async (input: string, output: string): Promise<void> => {
+    writeFileSync(output, remuxOutcome === 'ok' ? readFileSync(input) : 'partial')
+    if (remuxOutcome === 'crash') throw new Error('remux exit 1: No space left on device')
+  }
+}))
+
 vi.mock('../ffmpeg/convert', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../ffmpeg/convert')>()
   return {
@@ -74,8 +85,13 @@ vi.mock('../ffmpeg/convert', async (importOriginal) => {
   }
 })
 
-const { cancelRecordingConvert, registerRecordingIpc, recordingConvertFailureMessage } =
-  await import('./recording')
+const {
+  abandonAllRecordingStreams,
+  cancelRecordingConvert,
+  hasLiveRecording,
+  registerRecordingIpc,
+  recordingSaveFailureMessage
+} = await import('./recording')
 const { ConvertFailedError } = await import('../ffmpeg/convert')
 registerRecordingIpc()
 
@@ -121,12 +137,14 @@ const mainLog = vi.spyOn(console, 'error').mockImplementation(() => {})
 beforeEach(() => {
   TMP = mkdtempSync(path.join(tmpdir(), 'imagii-rec-cancel-'))
   convertOutcome = 'ok'
+  remuxOutcome = 'ok'
   saveDialogResult = { canceled: true }
   saveDialogOptions = []
   fakeWin.webContents.send.mockClear()
   mainLog.mockClear()
 })
 afterEach(() => {
+  abandonAllRecordingStreams()
   if (TMP) rmSync(TMP, { recursive: true, force: true })
 })
 
@@ -179,7 +197,8 @@ describe('recording:finalize — a discard is not a crash (T-44)', () => {
     // The discrimination proof: same rejected convert, opposite outcome.
     expect(result).toBeUndefined()
     expect(error).toBeInstanceOf(Error)
-    expect(existsSync(tempPathFor(id))).toBe(false)
+    // T-108: a failed save is not a discard. The take is the only copy.
+    expect(existsSync(tempPathFor(id))).toBe(true)
 
     // WAS PINNED, NOW FIXED (T-59). This assertion used to read
     // `toBe(true)`: a crashed convert stranded the half-written .mp4 at the
@@ -194,9 +213,9 @@ describe('recording:finalize — a discard is not a crash (T-44)', () => {
     // processing input"), which the renderer toasted verbatim behind
     // Electron's "Error invoking remote method 'recording:finalize'"
     // preamble — the T-30 disease.
-    expect(error?.message).toContain('Converting the recording to MP4 failed')
+    expect(error?.message).toContain("Couldn't save the recording (converting to MP4 failed")
     expect(error?.message).toContain('ffmpeg exit code 1')
-    expect(error?.message).toContain('Nothing was saved')
+    expect(error?.message).toContain(`The take is safe at ${tempPathFor(id)}`)
     expect(error?.message).not.toContain('convert-to-mp4 exit')
     expect(error?.message).not.toContain('Invalid data found when processing input')
 
@@ -204,7 +223,7 @@ describe('recording:finalize — a discard is not a crash (T-44)', () => {
     // bug report has something to quote.
     expect(mainLog).toHaveBeenCalledTimes(1)
     const [prefix, logged] = mainLog.mock.calls[0] as [string, Error]
-    expect(prefix).toContain('convert failed')
+    expect(prefix).toContain('save failed')
     expect(logged.message).toContain('Invalid data found when processing input')
   })
 
@@ -217,7 +236,7 @@ describe('recording:finalize — a discard is not a crash (T-44)', () => {
     convertOutcome = 'cancelled'
     const discarded = await recordAndFinalize(path.join(TMP, 'discard-side.mp4'))
 
-    expect(crashed.error?.message).toMatch(/^Converting the recording to MP4 failed/)
+    expect(crashed.error?.message).toMatch(/^Couldn't save the recording/)
     expect(discarded.error).toBeNull()
     expect(discarded.result).toBeNull()
     // Neither outcome leaves a file behind at the user's chosen path.
@@ -225,9 +244,23 @@ describe('recording:finalize — a discard is not a crash (T-44)', () => {
     expect(existsSync(path.join(TMP, 'discard-side.mp4'))).toBe(false)
   })
 
-  it('cancelling the save dialog reaps nothing but the temp file', async () => {
-    // The pre-existing discard path, asserted alongside its new sibling so
-    // the two calm outcomes stay the same shape.
+  it('a failed save can be retried, and the retry that works reaps the temp (T-108)', async () => {
+    convertOutcome = 'crash'
+    const outPath = path.join(TMP, 'retry.mp4')
+    const first = await recordAndFinalize(outPath)
+    expect(first.error).not.toBeNull()
+
+    convertOutcome = 'ok'
+    const result = await invoke('recording:finalize', first.id, {
+      filename: 'take.mp4',
+      convertToMp4: true
+    })
+    expect(result).toMatchObject({ outputPath: outPath })
+    expect(existsSync(tempPathFor(first.id))).toBe(false)
+    expect(hasLiveRecording()).toBe(false)
+  })
+
+  it('cancelling the save dialog keeps the take for Save or Discard (T-108)', async () => {
     const { id } = await invoke<{ id: string }>('recording:begin')
     await invoke('recording:appendChunk', id, bytes('webm chunk'))
     saveDialogResult = { canceled: true }
@@ -235,87 +268,112 @@ describe('recording:finalize — a discard is not a crash (T-44)', () => {
       filename: 'take.mp4',
       convertToMp4: true
     })
-    expect(result).toBeNull()
+    expect(result).toEqual({ canceled: true })
+    expect(existsSync(tempPathFor(id))).toBe(true)
+    expect(hasLiveRecording()).toBe(true)
+
+    // The explicit Discard is what removes it.
+    expect(await invoke('recording:abandon', id)).toBe(true)
     expect(existsSync(tempPathFor(id))).toBe(false)
+    expect(hasLiveRecording()).toBe(false)
+  })
+
+  it('a WebM save goes through the remux, and a failed remux keeps the take (T-108)', async () => {
+    const { id } = await invoke<{ id: string }>('recording:begin')
+    await invoke('recording:appendChunk', id, bytes('webm chunk'))
+    const outPath = path.join(TMP, 'kept.webm')
+    saveDialogResult = { canceled: false, filePath: outPath }
+    remuxOutcome = 'crash'
+    await expect(
+      invoke('recording:finalize', id, { filename: 'take.webm', convertToMp4: false })
+    ).rejects.toThrow(/your disk is full\)\. The take is safe at /)
+    expect(existsSync(outPath)).toBe(false)
+    expect(existsSync(tempPathFor(id))).toBe(true)
+
+    remuxOutcome = 'ok'
+    await invoke('recording:finalize', id, { filename: 'take.webm', convertToMp4: false })
+    expect(readFileSync(outPath, 'utf8')).toBe('webm chunk')
+    expect(existsSync(tempPathFor(id))).toBe(false)
+  })
+
+  it('refuses to save the take over its own kept copy', async () => {
+    const { id } = await invoke<{ id: string }>('recording:begin')
+    await invoke('recording:appendChunk', id, bytes('webm chunk'))
+    saveDialogResult = { canceled: false, filePath: tempPathFor(id) }
+    await expect(
+      invoke('recording:finalize', id, { filename: 'take.webm', convertToMp4: false })
+    ).rejects.toThrow(/The take is safe at/)
+    expect(readFileSync(tempPathFor(id), 'utf8')).toBe('webm chunk')
   })
 })
 
-describe('recordingConvertFailureMessage — what the user is told (T-59)', () => {
-  it('names the exit code, what happened to the take, and the way out', () => {
-    const msg = recordingConvertFailureMessage(
-      new ConvertFailedError(1, null, 'x264 [error]: baseline profile doesn\'t support 4:4:4')
+describe('recordingSaveFailureMessage — what the user is told (T-59, T-108)', () => {
+  const KEPT = '/data/recordings/abc.webm'
+
+  it('names the exit code, where the take is, and the way out', () => {
+    const msg = recordingSaveFailureMessage(
+      new ConvertFailedError(1, null, "x264 [error]: baseline profile doesn't support 4:4:4"),
+      KEPT
     )
-    expect(msg).toContain('Converting the recording to MP4 failed')
-    expect(msg).toContain('ffmpeg exit code 1')
-    expect(msg).toContain('Nothing was saved')
-    // The setting named in the copy is the one on the Record panel, so the
-    // advice is followable rather than decorative.
-    expect(msg).toContain('Convert to MP4 after recording')
+    expect(msg).toContain('converting to MP4 failed, ffmpeg exit code 1')
+    expect(msg).toContain(`The take is safe at ${KEPT}.`)
+    expect(msg).toContain('Convert to MP4')
+    expect(msg).not.toContain('x264')
   })
 
   it('names the signal when the child died without an exit code', () => {
-    const msg = recordingConvertFailureMessage(new ConvertFailedError(null, 'SIGSEGV', 'boom'))
+    const msg = recordingSaveFailureMessage(new ConvertFailedError(null, 'SIGSEGV', 'boom'), KEPT)
     expect(msg).toContain('ffmpeg stopped on SIGSEGV')
     expect(msg).not.toContain('exit code')
   })
 
-  it('still says something useful for a failure that is not ffmpeg exiting', () => {
-    // A spawn error (ffmpeg binary missing) carries no code and no signal.
-    const msg = recordingConvertFailureMessage(new Error('spawn ENOENT'))
-    expect(msg).toContain('Converting the recording to MP4 failed.')
-    expect(msg).not.toContain('ENOENT')
-    expect(msg).not.toContain('undefined')
-    expect(msg).not.toContain('null')
+  it('says a full disk is a full disk, whichever step hit it', () => {
+    for (const err of [
+      new ConvertFailedError(1, null, 'out.mp4: No space left on device'),
+      new Error('ENOSPC: no space left on device, write')
+    ]) {
+      expect(recordingSaveFailureMessage(err, KEPT)).toContain('(your disk is full)')
+    }
+  })
+
+  it('a problem with the folder is named as one, with what to do about it', () => {
+    const gone = recordingSaveFailureMessage(
+      new ConvertFailedError(254, null, '/x/nope/a.mp4: No such file or directory'),
+      KEPT
+    )
+    expect(gone).toContain("(that folder isn't there)")
+    expect(gone).toContain('Retry and pick another folder.')
+    const locked = recordingSaveFailureMessage(
+      new ConvertFailedError(243, null, '/x/a.mp4: Permission denied'),
+      KEPT
+    )
+    expect(locked).toContain('(Windows blocked access to that folder)')
+    expect(locked).not.toContain('exit code')
   })
 
   it('never leaks ffmpeg vocabulary into the sentence', () => {
     for (const err of [
       new ConvertFailedError(1, null, 'Invalid data found when processing input'),
       new ConvertFailedError(null, 'SIGKILL', 'frame= 120 fps= 30 q=28.0 size= 256kB'),
-      new Error('convert-to-mp4 exit 69: /tmp/imagii-import/x.mp4: Permission denied')
+      new Error('convert-to-mp4 exit 69: /tmp/imagii-import/x.mp4: Permission denied'),
+      new Error('spawn ENOENT')
     ]) {
-      const msg = recordingConvertFailureMessage(err)
-      expect(msg).not.toContain('convert-to-mp4')
-      expect(msg).not.toContain('frame=')
-      expect(msg).not.toContain('Invalid data found')
-      expect(msg).not.toContain('/tmp/')
-      expect(msg).not.toContain('libx264')
+      const msg = recordingSaveFailureMessage(err, KEPT)
+      expect(msg).not.toMatch(/convert-to-mp4|frame=|Invalid data|libx264|imagii-import|ENOENT/)
+      expect(msg).not.toMatch(/undefined|null/)
+      expect(msg).toContain(KEPT)
     }
   })
 })
 
-describe('the save dialog says what Cancel does (T-88)', () => {
-  // The dialog was titled "Save recording" while its Cancel button threw the
-  // take away — the stream is closed and the temp file reaped the moment the
-  // dialog returns without a path. The OS chrome is untestable, but the options
-  // object it is opened with is not: this is the deepest layer that reaches it.
-  it('titles the dialog so that Cancel reads as discarding the take', async () => {
-    const { id } = await invoke<{ id: string }>('recording:begin')
-    await invoke('recording:appendChunk', id, bytes('webm chunk'))
-    await invoke('recording:finalize', id, { filename: 'take.mp4', convertToMp4: true })
-
-    expect(saveDialogOptions).toHaveLength(1)
-    expect(saveDialogOptions[0]?.title).toBe('Save recording (Cancel discards it)')
-  })
-
-  it('says the same for a WebM save — Cancel discards that take too', async () => {
-    const { id } = await invoke<{ id: string }>('recording:begin')
-    await invoke('recording:appendChunk', id, bytes('webm chunk'))
-    await invoke('recording:finalize', id, { filename: 'take.webm', convertToMp4: false })
-
-    expect(saveDialogOptions[0]?.title).toMatch(/Cancel discards it/)
-    expect(saveDialogOptions[0]?.defaultPath).toMatch(/\.webm$/)
-  })
-
-  it('and the claim is true: Cancel in the dialog resolves null and reaps the take', async () => {
-    const { id } = await invoke<{ id: string }>('recording:begin')
-    await invoke('recording:appendChunk', id, bytes('webm chunk'))
-    saveDialogResult = { canceled: true }
-    const result = await invoke('recording:finalize', id, {
-      filename: 'take.mp4',
-      convertToMp4: true
-    })
-    expect(result).toBeNull()
-    expect(existsSync(tempPathFor(id))).toBe(false)
+describe('the save dialog no longer doubles as Discard (T-108)', () => {
+  it('is titled "Save recording" for both formats', async () => {
+    for (const convertToMp4 of [true, false]) {
+      const { id } = await invoke<{ id: string }>('recording:begin')
+      await invoke('recording:appendChunk', id, bytes('webm chunk'))
+      await invoke('recording:finalize', id, { filename: 'take.mp4', convertToMp4 })
+      await invoke('recording:abandon', id)
+    }
+    expect(saveDialogOptions.map((o) => o.title)).toEqual(['Save recording', 'Save recording'])
   })
 })

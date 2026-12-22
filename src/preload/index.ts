@@ -18,8 +18,7 @@ import type {
 } from '../shared/captions'
 import type {
   ImagiiProject,
-  RecordingFinalizeSpec,
-  RecordingSpec
+  RecordingFinalizeSpec
 } from '../shared/workspace'
 
 const api: ImagiiApi = {
@@ -192,7 +191,6 @@ const api: ImagiiApi = {
   },
   recording: {
     listSources: () => ipcRenderer.invoke('recording:listSources'),
-    save: (spec: RecordingSpec) => ipcRenderer.invoke('recording:save', spec),
     // Round 18 H1: streaming save protocol — chunks cross the bridge one
     // at a time instead of as one recording-sized ArrayBuffer.
     begin: () => ipcRenderer.invoke('recording:begin'),

@@ -624,8 +624,9 @@ ticket).
    -> One file: screen video, webcam corner, mic audio, all in sync,
    no drift at the 30 s mark.
 6. **Esc stop.** Start a recording, press Esc (focus anywhere, not on
-   a button). -> Stops immediately, saving card appears. Esc again
-   while idle -> nothing happens.
+   a button). -> Stops immediately, saving card appears. Esc to close
+   the save dialog -> the card says "Your recording isn't saved yet."
+   and the take is still there.
 7. **Convert on.** Leave "Convert to MP4" ticked, record 30 s, save.
    -> Save dialog defaults to `.mp4` with an MP4 filter; progress bar
    advances; result opens in Windows Media Player / Photos.
@@ -639,8 +640,10 @@ ticket).
    afterwards. A raw IPC/ffmpeg error toast or a stranded unplayable
    `.mp4` is a regression.
 10. **Cancel the save dialog.** Record, Stop, Cancel in the native
-    dialog. -> "Recording discarded." toast, no file written,
-    recordings dir empty, nothing in Video Studio's recents.
+    dialog. -> Card with "Save recording" and "Discard recording"; no
+    file written, the take still under `%APPDATA%/imagii/recordings`,
+    no toast. Save writes it; Discard asks "Discard this recording?"
+    first.
 11. **Toast actions.** Complete a save. -> Toast reads `Saved N.N MB.`
     with Show and Edit in Video Studio. Show -> Explorer opens with
     the file selected. Redo, Edit in Video Studio -> lands in Video
@@ -651,9 +654,17 @@ ticket).
     clock running. Again, OK -> stops and runs the normal save flow;
     the take is kept. (E2E covers the copy and the Cancel branch; OK
     needs the native dialog.)
-13. **Quit mid-recording.** Start recording, close with the X. -> App
-    exits, no orphaned `ffmpeg.exe` in Task Manager, no multi-GB
-    `.webm` partials under `%APPDATA%/imagii/recordings`.
+13. **Quit mid-recording.** Start recording, close with the X. ->
+    Native box "A recording is in progress. Quit and discard it?" with
+    "Keep recording" focused. Keep (or Esc) -> still recording. Quit ->
+    app exits, no orphaned `ffmpeg.exe`, no `.webm` partials under
+    `%APPDATA%/imagii/recordings`.
+13a. **Close the captured window.** Record a game or app window, then
+    close it. -> Toast "The window you were recording closed —
+    recording stopped", then the save dialog. (E2E fires the track's
+    `ended` event itself; only Windows can prove Chromium fires it.)
+13b. **Minimised PiP.** Record with the webcam, minimise imagii for
+    30 s, save. -> Screen and webcam both keep moving in the file.
 14. **OS capture indicator.** Record with the webcam on, Stop. -> The
     Windows "screen is being shared" / camera-in-use indicator clears
     within a second or two. If it lingers, `screenStreamRef` /
@@ -1960,6 +1971,31 @@ filter graphs** (Compile's per-segment graph and the GIF's), so Layer 5 is part 
   before they spawn, and the job id is registered only at the spawn (a platform export and Reframe already
   behave this way); the window is the length of an ffprobe call.
 
+## Dispositions — T-108 (Record: the take is kept until you save or discard it)
+
+Supersedes the earlier "Cancel discards it" rows for the Record save dialog and the "nothing left behind" end
+state of a failed convert.
+
+- **Record - Start recording:** disabled while setup is in flight. record.spec.ts "Start is off while setting
+  up, asks for a gameplay bitrate, and a closed window stops the take" (also asserts the
+  `videoBitsPerSecond` handed to MediaRecorder, and the `ended` toast and card). HL: the real window-close
+  event (HAND-TEST 13a).
+- **Record - Stop (button and Esc):** ends on the save dialog; closing it shows the kept card. "cancelling the
+  save dialog keeps the take..." stops with Esc and asserts the file survives a second Esc.
+- **Record - kept card: Save recording / Retry, Show in folder, Convert to MP4 checkbox, Discard recording:**
+  Save writes a probed file with a duration after a trip to Home and back; "a convert that really crashes...
+  keeps the take to retry" drives the failure copy with the kept path, Show in folder (HL-shell: the recorded
+  call) and Retry to a real mp4. The checkbox is the Output card's own control, persisted the same way.
+- **Record - Discard recording (card and mid-convert):** asks "Discard this recording?"; both answers driven
+  on both surfaces.
+- **Record - native save dialog:** titled "Save recording". HL-dialog for the chrome; the options object is
+  asserted.
+- **Window X and app quit with an unsaved take:** "closing or quitting with an unsaved take asks first..."
+  drives `BrowserWindow.close()` and `app.quit()` with the native box stubbed in main: Keep leaves window and
+  file, Quit closes and reaps. Unit: recordingStream.test.ts (buttons, default, message). HL-dialog for the
+  box itself (HAND-TEST 13).
+- **Mid-take write failure:** "a disk that fills mid-take stops the recording and keeps what was captured"
+  (main's append handler throws ENOSPC on the third chunk; Retry writes a probed file).
 ## Dispositions — T-111 (the audio mix bus, levels and the Fix Wizard)
 
 - **Audio - Fix Wizard - questions and answer buttons (changed: four questions):** hum is its own question
