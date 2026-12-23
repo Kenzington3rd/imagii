@@ -125,6 +125,8 @@ export interface ImagiiApi {
       watermark?: WatermarkSpec | null
       targetWidth: number
       targetHeight: number
+      /** T-140: bring the audio to -14 LUFS. */
+      evenVolume?: boolean
     }): Promise<{ outputPath: string }>
     // Round 17 B1-B5: per-job cancel buttons in each long-running panel.
     cancelReframe(jobId: string): Promise<boolean>

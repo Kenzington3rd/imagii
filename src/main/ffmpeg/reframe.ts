@@ -3,7 +3,7 @@ import path from 'node:path'
 import { ffmpegPath, uniqueOutputPath } from './paths'
 import { probeVideo } from './probe'
 import {
-  buildAudioSpeedFilter,
+  buildExportAudioFilter,
   buildVideoFilter,
   cropToFrame,
   even,
@@ -15,6 +15,7 @@ import { safeFileBase } from './export'
 import { createTextFiles } from './textFiles'
 import { cancelledOr, killAsCancelled } from './cancelMark'
 import { guardOutput } from './partialOutput'
+import { shortFormPlatforms } from '../../shared/safeZone'
 import { CancelledError } from '../../shared/cancel'
 import {
   clipSpeed,
@@ -39,6 +40,8 @@ export interface ReframeJobSpec {
   watermark?: WatermarkSpec | null
   outputWidth: number
   outputHeight: number
+  /** T-140 — bring the audio to -14 LUFS, as a platform export does. */
+  evenVolume?: boolean
 }
 
 export interface ReframeProgress {
@@ -125,7 +128,12 @@ export async function runReframe(
   const height = Math.max(2, even(spec.outputHeight))
   const base = PLATFORM_PRESETS.tiktok
   const rate = encodeRate(base, probe.fps)
-  const preset = { ...base, width, height, aspectRatio: width / height, fps: rate.fps }
+  const aspectRatio = width / height
+  // T-139: this file goes to any of the three, so the watermark clears them all.
+  const coveredBy = shortFormPlatforms(
+    (['tiktok', 'reels', 'youtube-shorts'] as const).map((id) => ({ id, aspectRatio }))
+  )
+  const preset = { ...base, width, height, aspectRatio, fps: rate.fps, coveredBy }
   // T-120: the clip's own recipe, through the builder a platform export uses.
   // The position only says where the 9:16 strip sits inside the user's crop.
   const texts = createTextFiles()
@@ -141,7 +149,7 @@ export async function runReframe(
       )
     : buildVideoFilter(spec.clip, preset, source, spec.watermark, texts.textFile, spec.position)
   const speed = clipSpeed(spec.clip)
-  const audioSpeed = buildAudioSpeedFilter(speed)
+  const audioFilter = buildExportAudioFilter(speed, spec.evenVolume)
 
   const sourceBase = path.parse(spec.sourcePath).name
   const outputPath = await uniqueOutputPath(
@@ -159,7 +167,8 @@ export async function runReframe(
     spec.sourcePath,
     '-vf',
     filter,
-    ...(audioSpeed ? ['-af', audioSpeed] : []),
+    ...(audioFilter ? ['-af', audioFilter] : []),
+    ...(spec.evenVolume ? ['-ar', '48000'] : []),
     '-c:v',
     'libx264',
     '-preset',

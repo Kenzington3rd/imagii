@@ -327,6 +327,7 @@ export function registerVideoIpc(): void {
         watermark?: WatermarkSpec | null
         targetWidth: number
         targetHeight: number
+        evenVolume?: boolean
       }
     ): Promise<{ outputPath: string }> => {
       assertPlainObject(params, 'video:reframe params')
@@ -349,6 +350,7 @@ export function registerVideoIpc(): void {
       assert(typeof params.clip.name === 'string', 'clip.name must be a string')
       assertRange(params.targetWidth, 16, 16384, 'targetWidth')
       assertRange(params.targetHeight, 16, 16384, 'targetHeight')
+      assertOptionalFlag(params.evenVolume, 'evenVolume')
       // Round 17 B1: accept a renderer-supplied jobId so the panel's Cancel
       // button has something to identify the in-flight job. Round 18: route
       // it through pickJobId like every sibling per-job endpoint, so this
@@ -365,7 +367,8 @@ export function registerVideoIpc(): void {
         clip: { ...params.clip, textOverlays: params.clip.textOverlays ?? [] },
         watermark: pickWatermark(params.watermark),
         outputWidth: params.targetWidth,
-        outputHeight: params.targetHeight
+        outputHeight: params.targetHeight,
+        evenVolume: params.evenVolume
       }
       const result = await runReframe(
         spec,

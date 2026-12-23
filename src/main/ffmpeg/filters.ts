@@ -10,6 +10,7 @@ import {
 } from '../../shared/clip'
 import type { PlatformPreset } from './presets'
 import { escapeSubtitlesPath } from '../../shared/captions'
+import { shortFormPlatforms, watermarkOffset } from '../../shared/safeZone'
 
 export interface SourceDimensions {
   width: number
@@ -317,28 +318,15 @@ function watermarkFilter(
   const fontPath = 'C\\:/Windows/Fonts/arialbd.ttf'
   const fontSize = Math.max(12, Math.round((spec.fontSizePct / 100) * preset.height))
   const text = textSource(spec.text, textFile)
-  const padding = 20
-  let x: string
-  let y: string
-  switch (spec.position) {
-    case 'top-left':
-      x = `${padding}`
-      y = `${padding}`
-      break
-    case 'top-right':
-      x = `w-tw-${padding}`
-      y = `${padding}`
-      break
-    case 'bottom-left':
-      x = `${padding}`
-      y = `h-th-${padding}`
-      break
-    case 'bottom-right':
-    default:
-      x = `w-tw-${padding}`
-      y = `h-th-${padding}`
-      break
-  }
+  // T-139: clear of the buttons and caption the short-form apps draw on top.
+  const offset = watermarkOffset(
+    spec.position,
+    preset.coveredBy ?? shortFormPlatforms([preset]),
+    preset.width,
+    preset.height
+  )
+  const x = spec.position.endsWith('left') ? `${offset.x}` : `w-tw-${offset.x}`
+  const y = spec.position.startsWith('top') ? `${offset.y}` : `h-th-${offset.y}`
   const alpha = Math.max(0, Math.min(1, spec.opacity)).toFixed(2)
   return `drawtext=fontfile='${fontPath}':${text}:fontsize=${fontSize}:fontcolor=white@${alpha}:x=${x}:y=${y}:box=1:boxcolor=black@${(Number(alpha) * 0.4).toFixed(2)}:boxborderw=8`
 }

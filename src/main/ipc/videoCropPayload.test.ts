@@ -165,6 +165,14 @@ describe('video:concat and video:reframe take the whole clip (T-120)', () => {
       ...extra
     })
 
+  it('video:reframe refuses an Even volume flag that is not true or false (T-140)', async () => {
+    // A good flag gets past validation: the next thing to fail is the probe.
+    await expect(reframe({}, { evenVolume: true })).rejects.toThrow(/ffprobe/)
+    await expect(reframe({}, { evenVolume: 'loudnorm,volume=9' })).rejects.toThrow(
+      /evenVolume must be true or false/
+    )
+  })
+
   it('hands the recipe and a sanitized watermark to the compile runner', async () => {
     await call('video:concat', {
       sourcePath: source,

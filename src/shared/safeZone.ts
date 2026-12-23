@@ -1,5 +1,5 @@
 import { assert } from './assert'
-import type { CropRect, PlatformId } from './clip'
+import type { CropRect, PlatformId, WatermarkSpec } from './clip'
 
 /**
  * Phase 3.4: pure geometry helpers shared between SafeZoneOverlay (renderer
@@ -177,6 +177,32 @@ export function uiSafeRect(platform: ShortFormPlatform, frame: CropBox): CropBox
     y: frame.y + frame.h * inset.top,
     w: frame.w * (1 - inset.right),
     h: frame.h * (1 - inset.top - inset.bottom)
+  }
+}
+
+/** The watermark's gap from the edges of a frame nothing draws over. */
+const WATERMARK_PADDING = 20
+
+/**
+ * T-139 — how far the watermark sits from the two edges of its corner, in
+ * output pixels: the usual padding, plus whatever `platforms` cover on those
+ * sides. A file posted to several gets the widest band of each. The corner the
+ * user picked never changes.
+ */
+export function watermarkOffset(
+  position: WatermarkSpec['position'],
+  platforms: readonly ShortFormPlatform[],
+  w: number,
+  h: number
+): { x: number; y: number } {
+  const [vertical, horizontal] = position.split('-') as ['top' | 'bottom', 'left' | 'right']
+  const insets = platforms.map((p) => PLATFORM_UI_INSETS[p])
+  // Nothing is drawn along the left edge.
+  const side = horizontal === 'right' ? Math.max(0, ...insets.map((i) => i.right)) : 0
+  const end = Math.max(0, ...insets.map((i) => i[vertical]))
+  return {
+    x: WATERMARK_PADDING + Math.round(w * side),
+    y: WATERMARK_PADDING + Math.round(h * end)
   }
 }
 

@@ -2402,3 +2402,14 @@ All in `tests/e2e/record.spec.ts` against real files; only the OS dialogs are st
   media.spec.ts "Even volume on video export (real ffmpeg, T-131)" (export, 2x, Clip Kit job, Compile,
   loudness measured with ebur128). Unit: `presets.test.ts` (the default), `filters.test.ts` (the one
   `-af`), `videoCropPayload.test.ts` (Compile refuses a non-boolean).
+
+## Dispositions — T-139 + T-140 (watermark clear of app buttons; Reframe follows Even volume)
+
+- **Video - Export panel - "Watermark position" select (changed: on short-form files the corner moves in):**
+  the select itself is driven as before (video-pipelines.spec.ts). The placement is in the files:
+  media.spec.ts "... (T-139)" for a TikTok export and a Reframe (win32-gated, drawtext); the margins are
+  unit-covered in `safeZone.test.ts` and `clipKitWatermark.test.ts`. The new line under the field is copy.
+- **Video - Export panel - "Even volume" checkbox (now followed by Reframe):** the file is media.spec.ts
+  "Reframe with Even volume ..." (ebur128). That the Reframe button sends the box's value is
+  video-pipelines.spec.ts "reframe: the three positions ..." (the file comes out at 48 kHz). IPC refusal of a
+  non-boolean: `videoCropPayload.test.ts`.

@@ -14,6 +14,25 @@ Entries are grouped by date. Most recent first.
 
 ---
 
+## 2026-12-22 — T-139: the watermark's default corner was under every short-form app's buttons
+
+**Symptoms.** A bottom-right watermark, the default, was hidden by the caption and action column on TikTok,
+Reels and Shorts.
+
+**Root cause.** The watermark sat 20 px from the frame's edges on every output. T-133 taught the preview and
+pre-flight what the apps cover, but the one mark the app places itself never read it.
+
+**Fix.** `watermarkOffset` (`shared/safeZone.ts`) adds the platform's insets to the 20 px on the chosen
+corner's two sides. Exports, Clip Kit and custom 9:16 presets built on a short-form platform use that
+platform's figures. Reframe's file goes to any of the three, so it clears the widest band of each. GIFs and
+wide outputs are unchanged.
+
+**Test.** `safeZone.test.ts` "watermarkOffset (T-139)", `clipKitWatermark.test.ts`, `media.spec.ts`
+"... clear of the caption and buttons (T-139)" and the Reframe one (win32-gated, drawtext). Both were red
+on Linux against the old corner through a drawtext-capable system ffmpeg (`FFMPEG_BIN`).
+
+**Lesson.** **When the app learns where something is hidden, check what the app itself puts there.**
+
 ## 2026-12-22 — T-137: the guides called the top of a Short clear, and under-shaded its bottom
 
 **Symptoms.** A title placed at the top of a Short, inside the area "Crop guides" left clear, ended up under
@@ -154,6 +173,9 @@ Studio could.
 it is on when every ticked platform is taller than wide. `buildExportAudioFilter` writes the single `-af`:
 speed, then `loudnorm=I=-14:TP=-1.5:LRA=11`. `-ar 48000` goes with it, because loudnorm hands on 192 kHz
 audio. Compile levels each segment before its fades. Reframe and GIF are unchanged.
+**T-140 (follow-up).** Reframe writes a vertical file with sound and was left at stream level. It now builds
+the same `-af` from the same box. A feature that says "every export" needs a list of every writer of sound.
+Test: the same describe block, "Reframe with Even volume ..." (red: -30.7 LUFS).
 
 **Test.** `tests/integration/media.spec.ts` "Even volume on video export (real ffmpeg, T-131)" measures a
 -30 LUFS tone through export, a 2x export, a Clip Kit job and Compile. `filters.test.ts`,

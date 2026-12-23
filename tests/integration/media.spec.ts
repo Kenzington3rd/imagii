@@ -1566,6 +1566,72 @@ describe('watermark + text-overlay pixels (drawtext, T-51)', () => {
   )
 
   /**
+   * T-139 — the default corner sat under TikTok's caption and buttons. The
+   * painted pixels of a bottom-right watermark stay in the area the apps
+   * leave clear, on a platform export and on Reframe's vertical file.
+   */
+  async function expectClearOf(file: string, rightInset: number, bottomInset: number): Promise<void> {
+    const w = 1080
+    const h = 1920
+    const right = Math.round(w * rightInset)
+    const bottom = Math.round(h * bottomInset)
+    for (const [name, crop] of [
+      ['bottom band', `crop=${w}:${bottom}:0:${h - bottom}`],
+      ['right band', `crop=${right}:${h}:${w - right}:0`]
+    ] as const) {
+      const band = await regionLuma(file, SAMPLE_T, crop)
+      expect(band.max - band.min, `${name} untouched (luma ${band.min}..${band.max})`).toBeLessThanOrEqual(4)
+    }
+    // ...and it is still in that corner: just inside both bands.
+    const corner = await regionLuma(file, SAMPLE_T, `crop=${w / 2}:200:${w / 2 - right}:${h - bottom - 200}`)
+    expect(corner.max - corner.min, 'the watermark is inside the clear corner').toBeGreaterThan(60)
+  }
+
+  const cornerMark = (): WatermarkSpec => ({
+    text: WATERMARK_TEXT,
+    position: 'bottom-right',
+    opacity: WATERMARK_OPACITY,
+    fontSizePct: WATERMARK_FONT_SIZE_PCT
+  })
+
+  it.skipIf(process.platform !== 'win32')(
+    'a TikTok export keeps a bottom-right watermark clear of the caption and buttons (T-139)',
+    async () => {
+      const res = await runExportJob(
+        {
+          ...makeJob(flatGraySrc, 'tiktok', watermarkClip(), 'job-wm-clear'),
+          watermark: cornerMark(),
+          outputFilename: 'watermark-clear.mp4'
+        },
+        () => {}
+      )
+      await expectClearOf(res.outputPath, 0.12, 0.2)
+    },
+    120_000
+  )
+
+  it.skipIf(process.platform !== 'win32')(
+    "Reframe's vertical file keeps the watermark clear of all three apps (T-139)",
+    async () => {
+      const res = await runReframe(
+        {
+          jobId: 'reframe-wm-clear',
+          sourcePath: flatGraySrc,
+          outDir: workDir,
+          position: 'center',
+          clip: { ...watermarkClip(), name: 'wmclear' },
+          watermark: cornerMark(),
+          outputWidth: 1080,
+          outputHeight: 1920
+        },
+        () => {}
+      )
+      await expectClearOf(res.outputPath, 0.16, 0.3)
+    },
+    120_000
+  )
+
+  /**
    * T-85 — Clip Kit and the saved watermark.
    *
    * The kit queued `watermark: null` on all five jobs, so a user who had saved
@@ -4903,6 +4969,31 @@ describe('Even volume on video export (real ffmpeg, T-131)', () => {
     const lufs = await measureLufs(res.outputPath)
     expect(lufs, `integrated loudness ${lufs}`).toBeGreaterThan(-16)
     expect(lufs, `integrated loudness ${lufs}`).toBeLessThan(-12)
+  }, 180_000)
+
+  it('Reframe with Even volume lands within 2 LU of -14, at 48 kHz, and keeps the level without it', async () => {
+    const reframe = async (jobId: string, evenVolume: boolean): Promise<string> => {
+      const { outputPath } = await runReframe(
+        {
+          jobId,
+          sourcePath: quietSrc,
+          outDir: workDir,
+          position: 'center',
+          clip: { ...clip(), name: jobId },
+          outputWidth: 1080,
+          outputHeight: 1920,
+          evenVolume
+        },
+        () => {}
+      )
+      return outputPath
+    }
+    const on = await reframe('even-reframe-on', true)
+    const lufs = await measureLufs(on)
+    expect(lufs, `integrated loudness ${lufs}`).toBeGreaterThan(-16)
+    expect(lufs, `integrated loudness ${lufs}`).toBeLessThan(-12)
+    expect(await sampleRate(on)).toBe('48000')
+    expect(await measureLufs(await reframe('even-reframe-off', false))).toBeLessThan(-25)
   }, 180_000)
 
   it('Compile levels every segment with the flag on, and leaves them with it off', async () => {

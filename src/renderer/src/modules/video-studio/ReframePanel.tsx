@@ -7,6 +7,7 @@ import { PanelHeader } from '../../components/PanelHeader'
 import { reportFailure } from '../../lib/reportFailure'
 import { toastSaved } from '../../lib/savedToast'
 import { buildWatermark } from '@shared/watermark'
+import { readEvenVolume } from './readEvenVolume'
 import { cropFrameSize } from '@shared/safeZone'
 import { isStacked, reframeBoxes } from '@shared/reframeLayout'
 
@@ -124,6 +125,7 @@ export function ReframePanel(): JSX.Element | null {
           await window.api.settings.get<string>('streamerHandle'),
           await window.api.settings.get<string>('watermarkPosition')
         ),
+        evenVolume: await readEvenVolume(clips),
         targetWidth: 1080,
         targetHeight: 1920
       })

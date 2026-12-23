@@ -3237,6 +3237,8 @@ test.describe('single-output panels', () => {
       }
       // Land on Left so the output filename carries the chosen position.
       await posButton('Left').click()
+      // T-140: the Export panel's Even volume box reaches this file too.
+      await exportCard(window).getByRole('checkbox', { name: 'Even volume' }).check()
 
       await card.getByRole('button', { name: 'Choose folder…' }).click()
       await card.getByRole('button', { name: 'Reframe to 9:16' }).click()
@@ -3250,6 +3252,9 @@ test.describe('single-output panels', () => {
       const v = videoStream(await ffprobeJson(output))
       expect(v.width).toBe(1080)
       expect(v.height).toBe(1920)
+      // The 44.1 kHz source comes out at 48 kHz only when it was levelled.
+      const sound = (await ffprobeJson(output)).streams?.find((x) => x.codec_type === 'audio')
+      expect((sound as { sample_rate?: string } | undefined)?.sample_rate).toBe('48000')
       // T-12: dimensions alone cannot see a stretched frame — the source's
       // display aspect leaks back through `scale` without `setsar=1`.
       expect(v.sample_aspect_ratio).toBe('1:1')

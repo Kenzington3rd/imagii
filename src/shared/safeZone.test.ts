@@ -9,6 +9,7 @@ import {
   platformUiUnder,
   rectContains,
   shortFormPlatforms,
+  watermarkOffset,
   uiSafeRect
 } from './safeZone'
 
@@ -300,5 +301,25 @@ describe('platform UI insets (T-133)', () => {
         { id: 'youtube-shorts', aspectRatio: 1 }
       ])
     ).toEqual(['reels', 'tiktok'])
+  })
+})
+
+describe('watermarkOffset (T-139)', () => {
+  it('moves the chosen corner in past what TikTok covers', () => {
+    expect(watermarkOffset('bottom-right', ['tiktok'], 1080, 1920)).toEqual({ x: 150, y: 404 })
+    expect(watermarkOffset('bottom-left', ['tiktok'], 1080, 1920)).toEqual({ x: 20, y: 404 })
+    expect(watermarkOffset('top-right', ['tiktok'], 1080, 1920)).toEqual({ x: 150, y: 135 })
+    expect(watermarkOffset('top-left', ['tiktok'], 1080, 1920)).toEqual({ x: 20, y: 135 })
+  })
+
+  it('takes the widest band of each side for a file posted to all three', () => {
+    const all = ['tiktok', 'reels', 'youtube-shorts'] as const
+    expect(watermarkOffset('bottom-right', all, 1080, 1920)).toEqual({ x: 193, y: 596 })
+    expect(watermarkOffset('top-left', all, 1080, 1920)).toEqual({ x: 20, y: 308 })
+  })
+
+  it('keeps the plain margin when nothing draws over the picture', () => {
+    const platforms = shortFormPlatforms([{ id: 'youtube', aspectRatio: 16 / 9 }])
+    expect(watermarkOffset('bottom-right', platforms, 1920, 1080)).toEqual({ x: 20, y: 20 })
   })
 })

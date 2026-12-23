@@ -535,7 +535,7 @@ export function ExportPanel(): JSX.Element | null {
         </label>
         <span id="export-even-volume-hint" className="text-ink-dim">
           Brings every clip to the same loudness, the level TikTok, Reels and Shorts expect.
-          Clip Kit and Compile too
+          Clip Kit, Compile and Reframe too
         </span>
       </div>
 
@@ -564,6 +564,7 @@ export function ExportPanel(): JSX.Element | null {
             void window.api.settings.set('watermarkPosition', position)
           }}
           aria-label="Watermark position"
+          aria-describedby="export-watermark-hint"
         >
           {WATERMARK_POSITIONS.map((position) => (
             <option key={position} value={position}>
@@ -572,6 +573,9 @@ export function ExportPanel(): JSX.Element | null {
           ))}
         </select>
       </div>
+      <p id="export-watermark-hint" className="text-xs text-ink-dim">
+        On TikTok, Reels and Shorts it moves inside the area their buttons leave clear.
+      </p>
 
       <div className="flex items-center gap-2 text-xs">
         <span className="text-ink-muted">Filename:</span>

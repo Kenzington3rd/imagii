@@ -1,5 +1,5 @@
 import { PLATFORM_IDS, type CropRect, type PlatformId } from '../../shared/clip'
-import { cropFrameSize } from '../../shared/safeZone'
+import { cropFrameSize, type ShortFormPlatform } from '../../shared/safeZone'
 import type { CustomPreset } from '../../shared/customPresets'
 
 export interface PlatformPreset {
@@ -22,6 +22,10 @@ export interface PlatformPreset {
   durationSweetSpot: { min: number; max: number }
   durationHardLimit: number
   aspectRatio: number
+  /** T-139 — the apps whose buttons the watermark stays clear of, when the
+   *  file's destination is not `id`: Reframe's goes to all three, a GIF to
+   *  none. Absent: judged from `id` and the shape. */
+  coveredBy?: readonly ShortFormPlatform[]
 }
 
 export const PLATFORM_PRESETS: Record<PlatformId, PlatformPreset> = {

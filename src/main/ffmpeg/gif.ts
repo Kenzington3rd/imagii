@@ -55,7 +55,8 @@ export function buildGifFilter(
     speedMultiplier: spec.speed,
     textOverlays: spec.clip.textOverlays.map((o) => ({ ...o, sizePx: o.sizePx * textScale }))
   }
-  const preset = { ...PLATFORM_PRESETS.tiktok, width, height, aspectRatio, fps: spec.fps }
+  // A GIF is not posted as a TikTok, whatever row it borrows: no inset (T-139).
+  const preset = { ...PLATFORM_PRESETS.tiktok, width, height, aspectRatio, fps: spec.fps, coveredBy: [] }
   const recipe = buildVideoFilter(clip, preset, source, spec.watermark, textFile)
   return (
     `${recipe},fps=${spec.fps},split[s0][s1];[s0]palettegen=stats_mode=diff[p];` +
