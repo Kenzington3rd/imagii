@@ -2793,6 +2793,30 @@ IMG-PREC.
   guard; LESSONS.
 - **Status:** open
 
+## T-137 — platform UI insets: Shorts is too small, and the top band is missing
+
+- **Spec:** T-133 worker finding, checked by the expediter against
+  published safe-zone checkers on 2026-12-23 (Socialync, Revid,
+  AdManage, Kapwing, Adaptlypost; no platform publishes official pixel
+  values, so the table stays an approximation and says so). Agreement
+  points: Shorts covers about 672 of 1920 px at the bottom (title,
+  channel, Subscribe, sound) and 192 px on the right, far more than
+  the 18%/12% shipped; every platform also covers a top band (status
+  bar, "Reels"/"Shorts" title, TikTok's Following/For You tabs) that
+  the overlay does not shade, and a title placed at the top of a
+  Short is the common case. A guide that under-shades is worse than
+  none: the person trusts the clear area.
+- **Acceptance criteria:** `PLATFORM_UI_INSETS` gains `top` and reads
+  TikTok { top 0.06, bottom 0.20, right 0.12 }, Reels { top 0.11,
+  bottom 0.22, right 0.10 }, Shorts { top 0.15, bottom 0.30, right
+  0.16 }, with the comment naming the checkers and the date and
+  calling the figures approximations; `uiSafeRect` subtracts the top
+  too; the overlay shades the top band with the same label style; the
+  pre-flight line covers text under the top band ("sits under
+  Shorts' title"); unit tests updated and extended for `top`; the
+  T-133 E2E stays green; LESSONS.
+- **Status:** open
+
 ---
 
 ## Done
