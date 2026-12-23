@@ -2671,7 +2671,7 @@ IMG-PREC.
   button, both boxes and the export to a file; the preview's platform
   select shows the stacked result for this layout; ledger rows,
   LESSONS, PRODUCT_GUIDE one line.
-- **Status:** open
+- **Status:** done (c1d09f3)
 
 ## T-130 — recordings auto-save to a folder, with a "Last recording" card
 
@@ -2692,7 +2692,7 @@ IMG-PREC.
   in the folder with no dialog, the card names it, "Open in Video
   Studio" loads it; red first; ledger rows, LESSONS, PRODUCT_GUIDE
   and USER_GUIDE lines.
-- **Status:** open
+- **Status:** done (16e52cd)
 
 ## T-131 — "Even volume" on video export, default on for short-form
 
@@ -2707,7 +2707,7 @@ IMG-PREC.
   LU of -14 with the flag on and stays near -30 with it off (measure
   with `ebur128`), red first; E2E toggles the box and asserts the
   persisted value; ledger row, LESSONS, PRODUCT_GUIDE line.
-- **Status:** open
+- **Status:** done (d133166)
 
 ## T-132 — global hotkey to stop recording and to drop a marker; markers become clips
 
@@ -2729,7 +2729,7 @@ IMG-PREC.
   makes two clips; red first; ledger rows (the global key itself is an
   OS boundary: HL disposition naming the IPC test), LESSONS,
   PRODUCT_GUIDE and USER_GUIDE lines.
-- **Status:** open
+- **Status:** done (0433fa8)
 
 ## T-133 — platform UI safe zones in the overlay
 
@@ -2746,7 +2746,7 @@ IMG-PREC.
   TikTok's buttons"); unit tests on the inset math; E2E toggles the
   overlay with TikTok selected and sees the shaded region and label;
   ledger row, LESSONS.
-- **Status:** open
+- **Status:** done (4968f07)
 
 ## T-134 — thumbnail export: byte size and a JPG nudge
 
@@ -2762,7 +2762,7 @@ IMG-PREC.
   note copy and threshold; E2E on a template export asserts the
   readout and the nudge, then the written file's size matches within
   10%; red first; ledger row, LESSONS.
-- **Status:** open
+- **Status:** done (05a38b5)
 
 ## T-135 — game/desktop audio capture on Windows (blocked: Windows hand-test)
 
@@ -2791,7 +2791,7 @@ IMG-PREC.
   one after the other, never in parallel; the readout, the nudge and
   the T-134 E2E stay green unchanged; a unit test on the stale-result
   guard; LESSONS.
-- **Status:** open
+- **Status:** done (e060460)
 
 ## T-137 — platform UI insets: Shorts is too small, and the top band is missing
 
@@ -2815,7 +2815,7 @@ IMG-PREC.
   pre-flight line covers text under the top band ("sits under
   Shorts' title"); unit tests updated and extended for `top`; the
   T-133 E2E stays green; LESSONS.
-- **Status:** open
+- **Status:** done (02a9f48)
 
 ## T-138 — "Export to TikTok" and the Clip Kit ignore the stacked Reframe layout
 
@@ -2833,7 +2833,7 @@ IMG-PREC.
   stacked clip exported to the tiktok preset has the red region on
   top, red first; E2E: set the layout, Export to TikTok, assert the
   output's top-third pixel; LESSONS, PRODUCT_GUIDE line.
-- **Status:** open
+- **Status:** done (cb69442)
 
 ## T-139 — the watermark's default corner is under every short-form platform's buttons
 
@@ -2850,7 +2850,7 @@ IMG-PREC.
   tiktok export (red first against today's bottom-right); the
   pre-flight does not need a new line once placement is right;
   LESSONS, ledger row.
-- **Status:** open
+- **Status:** done (ced87f6)
 
 ## T-140 — Reframe's vertical file ignores "Even volume"
 
@@ -2865,7 +2865,7 @@ IMG-PREC.
   on, the same as export.ts; Layer 5: a -30 LUFS source reframed with
   the flag lands within 2 LU of -14 (red first); LESSONS line under
   T-131.
-- **Status:** open
+- **Status:** done (ced87f6)
 
 ## T-141 — Reframe levels by default: it only ever makes a short-form file
 
@@ -2886,7 +2886,7 @@ IMG-PREC.
   (unset+short-form = on, saved off = off, saved on = on); the T-140
   Reframe E2E asserts 48 kHz without ticking the box first; LESSONS
   line under T-131.
-- **Status:** open
+- **Status:** done (5adf016, ea5f9f8)
 
 ## T-142 — the crop guides draw a centre strip on a stacked clip
 
@@ -2905,7 +2905,7 @@ IMG-PREC.
   unit test on the stacked-frame guide math; E2E: set the layout,
   turn guides on, assert the centre-strip rect is gone and the two
   box outlines carry the shading; red first; LESSONS, ledger row.
-- **Status:** open
+- **Status:** done (335d653)
 
 ## T-143 — the live preview while recording is black
 
@@ -2924,11 +2924,27 @@ IMG-PREC.
   report `srcObject` set and `videoWidth > 0` (red first: today both
   are null); the webcam preview is absent when no webcam is on;
   LESSONS, ledger row.
-- **Status:** open
+- **Status:** done (e5db916)
 
 ---
 
 ## Done
+
+### Round 61 (2026-12-23) — T-121's top items, and what shipping them uncovered
+
+Ranked and shipped from T-121: a "Facecam over gameplay" Reframe layout (T-129) that
+the 9:16 platform exports and Clip Kit's vertical files also use (T-138), with the
+crop guides drawn on its two boxes (T-142); recordings that save themselves to
+`Videos/imagii` with a "Last recording" card (T-130), global hotkeys to stop or
+drop a marker from inside a game and "Make clips from N markers" (T-132), and the
+live preview while recording, which had been black since the recorder was built
+(T-143); "Even volume" on video export, default on for short-form (T-131), which
+Reframe follows (T-140) and levels by default with a one-button "Keep original
+sound" / "Level the sound" (T-141); platform UI safe zones in the overlay (T-133)
+with corrected Shorts insets and the top band (T-137), and a watermark that moves
+in past the buttons (T-139); the thumbnail's byte size with a JPG nudge (T-134),
+read off the UI thread (T-136). T-135 (game audio on Windows) waits on a Windows
+hand-test, with T-102.
 
 Round 60 — T-103 ruled and built. Template sample copy ("YOUR TITLE
 HERE", "Your Name") still exports, but the Export and Thumbnail
