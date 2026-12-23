@@ -10,7 +10,17 @@ import {
   ConvertFailedError
 } from '../ffmpeg/convert'
 import { remuxWebm, cancelRemuxes } from '../ffmpeg/remux'
+import { uniqueOutputPath } from '../ffmpeg/paths'
+import {
+  isRecordingName,
+  moveRecording,
+  newestRecording,
+  recordingFile,
+  renameRecording
+} from '../recordings'
+import { getSetting } from '../store'
 import type {
+  RecordingFile,
   RecordingFinalizeSpec,
   RecordingResult,
   RecordingSaveCancelled,
@@ -21,10 +31,38 @@ import {
   assertFiniteNonNeg,
   assertPlainObject
 } from '../../shared/validators'
+import { assertSafeAbsolutePath, isSafeAbsolutePath } from '../../shared/pathSafety'
 import { assert } from '../../shared/assert'
 
 function recordingsDir(): string {
   return path.join(app.getPath('userData'), 'recordings')
+}
+
+/** T-130: where Stop saves to. Not the temp spool above. */
+function outputDir(): string {
+  const chosen = getSetting<string>('recordings.outputDir')
+  return chosen && isSafeAbsolutePath(chosen)
+    ? path.resolve(chosen)
+    : path.join(app.getPath('videos'), 'imagii')
+}
+
+/** Recordings this run wrote or moved, wherever they are now. */
+const writtenPaths = new Set<string>()
+
+/** Rename and move take a path from the renderer: only a recording of ours. */
+function assertOurRecording(p: unknown, channel: string): asserts p is string {
+  assertSafeAbsolutePath(p, `${channel} path`)
+  assert(
+    isRecordingName(p) &&
+      (writtenPaths.has(path.resolve(p)) || path.dirname(path.resolve(p)) === outputDir()),
+    `${channel} path is not a recording`
+  )
+}
+
+function mainWindow(): BrowserWindow {
+  const win = BrowserWindow.getFocusedWindow() ?? BrowserWindow.getAllWindows()[0]
+  if (!win) throw new Error('no window to show the save dialog in')
+  return win
 }
 
 // Round 18 H1: streaming save path. The renderer used to buffer every
@@ -40,7 +78,8 @@ function recordingsDir(): string {
 // same recordings dir the buffered path uses; appendChunk(id, bytes)
 // appends in call order (the renderer serializes its sends, and a single
 // WriteStream preserves write ordering anyway); finalize(id, spec) closes
-// the stream then runs the save dialog + convert/remux.
+// the stream then converts/remuxes into the recordings folder (T-130), or
+// into the path from the save dialog ("Save as…").
 //
 // T-108: a session outlives its stream. The temp file is the only copy of the
 // take, so it (and the session that names it) stays until a save succeeds or
@@ -58,6 +97,8 @@ interface RecordingStreamSession {
   ended: boolean
   /** A save (dialog or ffmpeg) is running right now. */
   saving: boolean
+  /** The new file an auto-save is writing, so a quit leaves no half of it. */
+  writing?: string
 }
 
 const streamSessions = new Map<string, RecordingStreamSession>()
@@ -109,6 +150,11 @@ export function abandonAllRecordingStreams(): void {
       unlinkSync(session.tempPath)
     } catch {
       /* ignore */
+    }
+    try {
+      if (session.writing) unlinkSync(session.writing)
+    } catch {
+      /* not created yet */
     }
   }
   streamSessions.clear()
@@ -172,11 +218,11 @@ export function confirmDiscardForQuit(win: BrowserWindow | null): boolean {
 export function recordingSaveFailureMessage(err: unknown, keptPath: string): string {
   const raw = err instanceof ConvertFailedError ? err.stderrTail : String(err)
   let reason = 'the file could not be written'
-  let next = ' Retry and pick another folder.'
+  let next = ' Retry, or use "Save as…" to pick another folder.'
   if (/ENOSPC|no space left on device/i.test(raw)) {
     reason = 'your disk is full'
-    next = ' Free up some space, then Retry.'
-  } else if (/no such file or directory/i.test(raw)) {
+    next = ' Free up some space, then Retry, or use "Save as…" to pick another drive.'
+  } else if (/no such file or directory|ENOTDIR|not a directory/i.test(raw)) {
     reason = "that folder isn't there"
   } else if (/EACCES|EPERM|EBUSY|permission denied/i.test(raw)) {
     reason = 'Windows blocked access to that folder'
@@ -194,31 +240,41 @@ export function recordingSaveFailureMessage(err: unknown, keptPath: string): str
 }
 
 /**
- * The save itself: dialog, then convert or remux into the chosen path. Never
+ * The save itself: pick the path (the recordings folder, or the dialog for
+ * "Save as…"), then convert or remux into it. Never
  * touches the temp file — the caller reaps it only on a result (saved) or a
  * null (the user discarded mid-convert). `{ canceled: true }` is a closed
  * dialog: nothing saved, nothing thrown away.
  */
 async function promoteTempWebm(
   win: BrowserWindow,
-  tempPath: string,
+  session: RecordingStreamSession,
   spec: RecordingFinalizeSpec
 ): Promise<RecordingResult | RecordingSaveCancelled | null> {
+  const { tempPath } = session
   const baseName = spec.filename.replace(/\.(webm|mp4)$/i, '')
   const targetExt = spec.convertToMp4 ? 'mp4' : 'webm'
 
-  const result = await dialog.showSaveDialog(win, {
-    title: 'Save recording',
-    defaultPath: `${baseName}.${targetExt}`,
-    filters: [
-      spec.convertToMp4
-        ? { name: 'MP4 video', extensions: ['mp4'] }
-        : { name: 'WebM video', extensions: ['webm'] }
-    ]
-  })
-  if (result.canceled || !result.filePath) return { canceled: true }
-
-  const outputPath = result.filePath
+  let outputPath: string
+  if (spec.mode === 'auto') {
+    const dir = outputDir()
+    await mkdir(dir, { recursive: true })
+    outputPath = await uniqueOutputPath(dir, `${baseName}.${targetExt}`)
+    // Only ever a name that was free: never a file the user already had.
+    session.writing = outputPath
+  } else {
+    const result = await dialog.showSaveDialog(win, {
+      title: 'Save recording',
+      defaultPath: path.join(outputDir(), `${baseName}.${targetExt}`),
+      filters: [
+        spec.convertToMp4
+          ? { name: 'MP4 video', extensions: ['mp4'] }
+          : { name: 'WebM video', extensions: ['webm'] }
+      ]
+    })
+    if (result.canceled || !result.filePath) return { canceled: true }
+    outputPath = result.filePath
+  }
   // ffmpeg cannot read and write one file, and the cleanup below would then
   // delete the take.
   if (path.resolve(outputPath) === path.resolve(tempPath)) {
@@ -242,8 +298,11 @@ async function promoteTempWebm(
     }
     if (err instanceof ConvertCancelledError) return null
     throw err
+  } finally {
+    session.writing = undefined
   }
 
+  writtenPaths.add(path.resolve(outputPath))
   return {
     outputPath,
     sizeBytes: (await stat(outputPath)).size,
@@ -389,6 +448,8 @@ export function registerRecordingIpc(): void {
       assert(SAFE_SESSION_ID_RE.test(id), 'recording:finalize id malformed')
       assertPlainObject(spec, 'recording:finalize spec')
       assertNonEmptyString(spec.filename, 'spec.filename')
+      assert(path.basename(spec.filename) === spec.filename, 'spec.filename must be a bare name')
+      assert(spec.mode === 'auto' || spec.mode === 'saveAs', 'spec.mode must be auto or saveAs')
       assert(typeof spec.convertToMp4 === 'boolean', 'spec.convertToMp4 must be a boolean')
       if (spec.durationMs !== undefined) {
         assertFiniteNonNeg(spec.durationMs, 'spec.durationMs')
@@ -417,9 +478,7 @@ export function registerRecordingIpc(): void {
           await discardSession(id, session)
           throw new Error('recording:finalize recording is empty')
         }
-        const win = BrowserWindow.getFocusedWindow() ?? BrowserWindow.getAllWindows()[0]
-        if (!win) throw new Error('no window to show the save dialog in')
-        const result = await promoteTempWebm(win, session.tempPath, spec)
+        const result = await promoteTempWebm(mainWindow(), session, spec)
         if (result === null || !('canceled' in result)) await discardSession(id, session)
         return result
       } catch (err) {
@@ -441,6 +500,47 @@ export function registerRecordingIpc(): void {
     if (!session || session.saving) return false
     await discardSession(id, session)
     return true
+  })
+
+  // -------------------------------------------------------------------
+  // T-130: the recordings folder and the files in it.
+  // -------------------------------------------------------------------
+  ipcMain.handle('recording:outputDir', (): string => outputDir())
+
+  // `preferred` is the file just saved or moved; otherwise the folder's newest.
+  ipcMain.handle(
+    'recording:latest',
+    async (_e, preferred?: string): Promise<RecordingFile | null> => {
+      if (preferred !== undefined) {
+        assertSafeAbsolutePath(preferred, 'recording:latest preferred')
+        const file = await recordingFile(preferred)
+        if (file) return file
+      }
+      return newestRecording(outputDir())
+    }
+  )
+
+  ipcMain.handle('recording:rename', async (_e, filePath: string, name: string) => {
+    assertOurRecording(filePath, 'recording:rename')
+    assertNonEmptyString(name, 'recording:rename name')
+    const renamed = await renameRecording(path.resolve(filePath), name)
+    writtenPaths.add(renamed)
+    return renamed
+  })
+
+  /** "Save as…" on a saved file. Null when the dialog was closed. */
+  ipcMain.handle('recording:saveAs', async (_e, filePath: string): Promise<string | null> => {
+    assertOurRecording(filePath, 'recording:saveAs')
+    const ext = path.extname(filePath).slice(1).toLowerCase()
+    const result = await dialog.showSaveDialog(mainWindow(), {
+      title: 'Save recording as',
+      defaultPath: filePath,
+      filters: [{ name: ext === 'mp4' ? 'MP4 video' : 'WebM video', extensions: [ext] }]
+    })
+    if (result.canceled || !result.filePath) return null
+    const moved = await moveRecording(path.resolve(filePath), result.filePath)
+    writtenPaths.add(path.resolve(moved))
+    return moved
   })
 
   // M6 fix (round 15): renderer-callable cancel for the save phase.

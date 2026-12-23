@@ -87,6 +87,17 @@ export interface RecordingFinalizeSpec {
   filename: string
   durationMs?: number
   convertToMp4: boolean
+  /** T-130: 'auto' writes into the recordings folder; 'saveAs' asks. */
+  mode: 'auto' | 'saveAs'
+}
+
+/** T-130: a saved recording, as the card shows it. */
+export interface RecordingFile {
+  path: string
+  name: string
+  mtimeMs: number
+  /** Null when the file could not be read for its length. */
+  durationMs: number | null
 }
 
 /** T-108: the save dialog was closed; the take is still held, unsaved. */

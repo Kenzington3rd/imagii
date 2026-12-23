@@ -28,6 +28,7 @@ import type {
   ImagiiProject,
   ChainPreset,
   RecordingSource,
+  RecordingFile,
   RecordingSaveCancelled,
   RecordingFinalizeSpec,
   RecordingResult
@@ -54,6 +55,8 @@ export type SettingsKey =
   // T-43: the MP4-vs-WebM choice, the last Record preference that used to
   // reset on every visit.
   | 'record.convertToMp4'
+  // T-130: where Stop saves recordings. Unset means Videos/imagii.
+  | 'recordings.outputDir'
   // INIT-E (round 15): persist the last-used output folders so a user
   // exporting many clips doesn't have to re-pick on every batch.
   | 'export.lastOutputDir'
@@ -96,7 +99,7 @@ export interface ImagiiApi {
     cancelConvert(jobId: string): Promise<boolean>
     /** `percent` is absent when the source's length is unknown. */
     onConvertProgress(handler: (p: { jobId: string; percent?: number }) => void): Unsubscribe
-    pickOutputDir(): Promise<string | null>
+    pickOutputDir(title?: string): Promise<string | null>
     fileUrl(filePath: string): string
     exportBatch(jobs: ExportJobSpec[], batchId?: string): Promise<ExportResult[]>
     /** Stop one batch (its running job, its thumbnails and all not yet started). */
@@ -311,6 +314,14 @@ export interface ImagiiApi {
       spec: RecordingFinalizeSpec
     ): Promise<RecordingResult | RecordingSaveCancelled | null>
     abandon(id: string): Promise<boolean>
+    /** T-130: the folder Stop saves into. */
+    outputDir(): Promise<string>
+    /** `preferred` if it is still there, else the folder's newest, else null. */
+    latest(preferred?: string): Promise<RecordingFile | null>
+    /** Resolves to the new path. */
+    rename(filePath: string, name: string): Promise<string>
+    /** "Save as…": move a saved file. Null when the dialog was closed. */
+    saveAs(filePath: string): Promise<string | null>
     // M6 fix (round 15): expose conversion progress + cancel to the renderer.
     cancelSave(): Promise<boolean>
     onProgress(

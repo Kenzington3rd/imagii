@@ -16,6 +16,7 @@ interface SettingsSchema {
   'recentFiles.image'?: string[]
   'record.webcamCorner'?: 'top-left' | 'top-right' | 'bottom-left' | 'bottom-right'
   'record.convertToMp4'?: boolean
+  'recordings.outputDir'?: string
   'export.lastOutputDir'?: string
   'clipKit.lastOutputDir'?: string
   /** T-47: last window geometry. Shape is re-validated on read by
@@ -62,6 +63,7 @@ const schema = {
     enum: ['top-left', 'top-right', 'bottom-left', 'bottom-right']
   },
   'record.convertToMp4': { type: 'boolean' },
+  'recordings.outputDir': { type: 'string' },
   'export.lastOutputDir': { type: 'string' },
   'clipKit.lastOutputDir': { type: 'string' },
   windowBounds: {

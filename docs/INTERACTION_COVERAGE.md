@@ -476,7 +476,7 @@ IPC error text + stranded half-written .mp4] — UPGRADED round 32: calm
 "Recording discarded." toast (trash icon, no error styling), partial
 output unlinked, recordings dir empty; see the round-32 section. Show ->
 `shell.showItemInFolder` recorded in main with the exact output path.
-Edit in Video Studio -> navigation + `take.mp4` loaded and visible.
+Open in Video Studio -> navigation + the saved file loaded and visible.
 HomeLink idle (navigates silently) + capture-phase confirm (exact copy
 pinned from the live dialog; dismiss branch keeps the take rolling).
 Streaming save proven: exactly one session `.webm` under
@@ -624,30 +624,28 @@ ticket).
    -> One file: screen video, webcam corner, mic audio, all in sync,
    no drift at the 30 s mark.
 6. **Esc stop.** Start a recording, press Esc (focus anywhere, not on
-   a button). -> Stops immediately, saving card appears. Esc to close
-   the save dialog -> the card says "Your recording isn't saved yet."
-   and the take is still there.
-7. **Convert on.** Leave "Convert to MP4" ticked, record 30 s, save.
-   -> Save dialog defaults to `.mp4` with an MP4 filter; progress bar
-   advances; result opens in Windows Media Player / Photos.
-8. **Convert off.** Untick it, record 30 s, save. -> Dialog offers
-   `.webm`, save is near-instant with no progress phase, file plays in
-   a browser.
+   a button). -> Stops immediately, saving card appears, then
+   "Recording saved". No dialog.
+7. **Convert on.** Leave "Convert to MP4" ticked, record 30 s, stop.
+   -> Progress bar advances; the `.mp4` in `Videos/imagii` opens in
+   Windows Media Player / Photos.
+8. **Convert off.** Untick it, record 30 s, stop. -> A `.webm`,
+   near-instant with no progress phase, plays in a browser.
 9. **Discard mid-save.** Record 60 s with convert ON, Stop, click
    "Discard recording" while the bar is moving. -> A calm "Recording
-   discarded." message (no error styling) and NO file at the chosen
-   path (T-44, fixed round 32); `%APPDATA%/imagii/recordings` empty
-   afterwards. A raw IPC/ffmpeg error toast or a stranded unplayable
-   `.mp4` is a regression.
-10. **Cancel the save dialog.** Record, Stop, Cancel in the native
-    dialog. -> Card with "Save recording" and "Discard recording"; no
-    file written, the take still under `%APPDATA%/imagii/recordings`,
-    no toast. Save writes it; Discard asks "Discard this recording?"
-    first.
-11. **Toast actions.** Complete a save. -> Toast reads `Saved N.N MB.`
-    with Show and Edit in Video Studio. Show -> Explorer opens with
-    the file selected. Redo, Edit in Video Studio -> lands in Video
-    Studio with the recording loaded, correct duration, scrubbable.
+   discarded." message (no error styling) and NO file in the recordings
+   folder (T-44); `%APPDATA%/imagii/recordings` empty afterwards. A raw
+   IPC/ffmpeg error toast or a stranded unplayable `.mp4` is a
+   regression.
+10. **Save fails.** Set "Change…" to a USB drive, pull it, record,
+    Stop. -> Card with Retry, "Save as…", "Show in folder" and "Discard
+    recording"; the take still under `%APPDATA%/imagii/recordings`.
+    Cancel in "Save as…" keeps the card.
+11. **Recording card.** After a save: Show in folder -> Explorer opens
+    with the file selected. "Rename…" while the file plays in another
+    app -> a plain-words refusal. "Save as…" to another drive -> the
+    file moves there. Open in Video Studio -> the recording is loaded,
+    correct duration, scrubbable.
 12. **Leave mid-recording.** Start recording, click Home. -> Native
     confirm: "A recording is in progress. Stop and save it before
     leaving? (Cancel keeps recording.)" Cancel -> still recording,
@@ -2378,3 +2376,20 @@ per page; one filled button per view) are read from the source by `inputClass.te
   then puts the text at 0.02 and reads the "app titles" dialog and its line; it also ticks Shorts and reads
   the joined "TikTok, Shorts" labels. Shorts' and Reels' figures and the both-lines corner case are
   unit-covered.
+
+## T-130 — recordings save themselves
+
+All in `tests/e2e/record.spec.ts` against real files; only the OS dialogs are stubbed, in main.
+
+| Element | End state covered |
+|---|---|
+| Stop / Esc (auto-save) | the file is in the recordings folder, no save dialog opened, the card names it |
+| Output "Change…" | folder picker stubbed: path on screen, `recordings.outputDir` in config.json, the next take lands there. The dialog itself is an OS boundary |
+| Recording card "Open in Video Studio" | Video Studio shows the file, both from "Recording saved" and "Last recording" |
+| Recording card "Show in folder" | the exact path reaches `shell.showItemInFolder` (OS boundary past that) |
+| Recording card "Rename…" (dialog field and "Rename") | file renamed on disk, recents repointed; a taken name is refused and the other file is untouched. Bad names: `recordings.test.ts` |
+| Recording card "Save as…" | closed dialog leaves the file; a chosen path moves it. Cross-drive copy is not driven (needs a second volume) |
+| "Last recording" card | shows after leaving and returning; gone after the files are deleted and the window is refocused |
+| Kept-take card "Retry" / "Save as…" / "Show in folder" | unwritable folder, then success; closed dialog keeps the take; failed convert keeps it |
+| Toast "Open in Video Studio" (save finished off the page) | Video Studio shows the file |
+

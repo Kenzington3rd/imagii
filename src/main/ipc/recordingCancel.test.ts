@@ -25,6 +25,10 @@ let saveDialogResult: { canceled: boolean; filePath?: string } = { canceled: tru
 // user reads can be asserted without an OS dialog.
 let saveDialogOptions: Array<{ title?: string; defaultPath?: string }> = []
 
+/** T-130: the recordings folder setting, unset unless a test picks one. */
+let outputDirSetting: string | undefined
+vi.mock('../store', () => ({ getSetting: () => outputDirSetting }))
+
 vi.mock('electron', () => ({
   ipcMain: {
     handle: (channel: string, fn: (...args: unknown[]) => unknown) => {
@@ -120,7 +124,8 @@ async function recordAndFinalize(
     const result = await invoke('recording:finalize', id, {
       filename: 'take.mp4',
       durationMs: 8000,
-      convertToMp4: true
+      convertToMp4: true,
+      mode: 'saveAs'
     })
     return { id, result, error: null }
   } catch (err) {
@@ -253,7 +258,8 @@ describe('recording:finalize — a discard is not a crash (T-44)', () => {
     convertOutcome = 'ok'
     const result = await invoke('recording:finalize', first.id, {
       filename: 'take.mp4',
-      convertToMp4: true
+      convertToMp4: true,
+      mode: 'saveAs'
     })
     expect(result).toMatchObject({ outputPath: outPath })
     expect(existsSync(tempPathFor(first.id))).toBe(false)
@@ -266,7 +272,8 @@ describe('recording:finalize — a discard is not a crash (T-44)', () => {
     saveDialogResult = { canceled: true }
     const result = await invoke('recording:finalize', id, {
       filename: 'take.mp4',
-      convertToMp4: true
+      convertToMp4: true,
+      mode: 'saveAs'
     })
     expect(result).toEqual({ canceled: true })
     expect(existsSync(tempPathFor(id))).toBe(true)
@@ -285,13 +292,13 @@ describe('recording:finalize — a discard is not a crash (T-44)', () => {
     saveDialogResult = { canceled: false, filePath: outPath }
     remuxOutcome = 'crash'
     await expect(
-      invoke('recording:finalize', id, { filename: 'take.webm', convertToMp4: false })
+      invoke('recording:finalize', id, { filename: 'take.webm', convertToMp4: false, mode: 'saveAs' })
     ).rejects.toThrow(/your disk is full\)\. The take is safe at /)
     expect(existsSync(outPath)).toBe(false)
     expect(existsSync(tempPathFor(id))).toBe(true)
 
     remuxOutcome = 'ok'
-    await invoke('recording:finalize', id, { filename: 'take.webm', convertToMp4: false })
+    await invoke('recording:finalize', id, { filename: 'take.webm', convertToMp4: false, mode: 'saveAs' })
     expect(readFileSync(outPath, 'utf8')).toBe('webm chunk')
     expect(existsSync(tempPathFor(id))).toBe(false)
   })
@@ -301,7 +308,7 @@ describe('recording:finalize — a discard is not a crash (T-44)', () => {
     await invoke('recording:appendChunk', id, bytes('webm chunk'))
     saveDialogResult = { canceled: false, filePath: tempPathFor(id) }
     await expect(
-      invoke('recording:finalize', id, { filename: 'take.webm', convertToMp4: false })
+      invoke('recording:finalize', id, { filename: 'take.webm', convertToMp4: false, mode: 'saveAs' })
     ).rejects.toThrow(/The take is safe at/)
     expect(readFileSync(tempPathFor(id), 'utf8')).toBe('webm chunk')
   })
@@ -342,7 +349,7 @@ describe('recordingSaveFailureMessage — what the user is told (T-59, T-108)', 
       KEPT
     )
     expect(gone).toContain("(that folder isn't there)")
-    expect(gone).toContain('Retry and pick another folder.')
+    expect(gone).toContain('Retry, or use "Save as…" to pick another folder.')
     const locked = recordingSaveFailureMessage(
       new ConvertFailedError(243, null, '/x/a.mp4: Permission denied'),
       KEPT
@@ -371,7 +378,7 @@ describe('the save dialog no longer doubles as Discard (T-108)', () => {
     for (const convertToMp4 of [true, false]) {
       const { id } = await invoke<{ id: string }>('recording:begin')
       await invoke('recording:appendChunk', id, bytes('webm chunk'))
-      await invoke('recording:finalize', id, { filename: 'take.mp4', convertToMp4 })
+      await invoke('recording:finalize', id, { filename: 'take.mp4', convertToMp4, mode: 'saveAs' })
       await invoke('recording:abandon', id)
     }
     expect(saveDialogOptions.map((o) => o.title)).toEqual(['Save recording', 'Save recording'])

@@ -23,6 +23,7 @@ const KNOWN_SETTINGS_KEYS: readonly SettingsKey[] = [
   'recentFiles.image',
   'record.webcamCorner',
   'record.convertToMp4',
+  'recordings.outputDir',
   'export.lastOutputDir',
   'clipKit.lastOutputDir',
   'postingDiary',

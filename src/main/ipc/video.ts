@@ -232,11 +232,11 @@ export function registerVideoIpc(): void {
     return result.filePaths[0]
   })
 
-  ipcMain.handle('video:pickOutputDir', async () => {
+  ipcMain.handle('video:pickOutputDir', async (_e, title?: unknown) => {
     const win = BrowserWindow.getFocusedWindow() ?? BrowserWindow.getAllWindows()[0]
     if (!win) return null
     const result = await dialog.showOpenDialog(win, {
-      title: 'Choose where to save exports',
+      title: typeof title === 'string' ? title : 'Choose where to save exports',
       properties: ['openDirectory', 'createDirectory']
     })
     if (result.canceled || result.filePaths.length === 0) return null

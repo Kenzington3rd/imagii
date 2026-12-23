@@ -48,31 +48,20 @@ export function saveCard(convertToMp4: boolean, discarding: boolean): SaveCard {
 }
 
 /**
- * T-108: the card for a take that is recorded but not on disk where the user
- * wants it — the dialog was closed, or the save failed. It always offers Save
- * (or Retry) and Discard, so it is never a dead end.
+ * T-108: the card for a take that is recorded but not on disk — the save
+ * failed. It always offers Retry, "Save as…" and Discard, so it is never a
+ * dead end.
  */
 export interface KeptCard {
   status: string
   note: string
   saveLabel: string
-  /** A failed save also offers the kept file itself. */
-  showReveal: boolean
 }
 
-export function keptCard(error: string | null): KeptCard {
-  if (error === null) {
-    return {
-      status: "Your recording isn't saved yet.",
-      note: 'Save it to a file, or discard it if you do not want it.',
-      saveLabel: 'Save recording',
-      showReveal: false
-    }
-  }
+export function keptCard(error: string): KeptCard {
   return {
     status: "Your recording isn't saved yet.",
     note: error,
-    saveLabel: 'Retry',
-    showReveal: true
+    saveLabel: 'Retry'
   }
 }

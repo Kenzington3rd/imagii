@@ -41,7 +41,7 @@ const api: ImagiiApi = {
       ipcRenderer.on('video:convertProgress', listener)
       return () => ipcRenderer.removeListener('video:convertProgress', listener)
     },
-    pickOutputDir: () => ipcRenderer.invoke('video:pickOutputDir'),
+    pickOutputDir: (title?: string) => ipcRenderer.invoke('video:pickOutputDir', title),
     // Bug-fix (2026-08-14): must be the SAME builder the protocol
     // handler's parser mirrors. The old inline copy here disagreed with
     // the handler and no media ever loaded — see src/shared/fileUrl.ts.
@@ -211,6 +211,11 @@ const api: ImagiiApi = {
     finalize: (id: string, spec: RecordingFinalizeSpec) =>
       ipcRenderer.invoke('recording:finalize', id, spec),
     abandon: (id: string) => ipcRenderer.invoke('recording:abandon', id),
+    outputDir: () => ipcRenderer.invoke('recording:outputDir'),
+    latest: (preferred?: string) => ipcRenderer.invoke('recording:latest', preferred),
+    rename: (filePath: string, name: string) =>
+      ipcRenderer.invoke('recording:rename', filePath, name),
+    saveAs: (filePath: string) => ipcRenderer.invoke('recording:saveAs', filePath),
     // M6 fix (round 15): renderer can show conversion progress and abort.
     cancelSave: () => ipcRenderer.invoke('recording:cancelSave'),
     onProgress: (handler: (info: { percent: number; message?: string }) => void) => {

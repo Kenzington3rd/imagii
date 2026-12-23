@@ -63,16 +63,9 @@ describe('saveCard', () => {
 })
 
 describe('keptCard (T-108)', () => {
-  it('after a closed dialog: Save, and no file to show', () => {
-    const card = keptCard(null)
-    expect(card.saveLabel).toBe('Save recording')
-    expect(card.showReveal).toBe(false)
-  })
-
-  it('after a failed save: Retry, the reason, and Show in folder', () => {
+  it('after a failed save: Retry and the reason', () => {
     const card = keptCard("Couldn't save the recording (your disk is full).")
     expect(card.saveLabel).toBe('Retry')
     expect(card.note).toContain('your disk is full')
-    expect(card.showReveal).toBe(true)
   })
 })

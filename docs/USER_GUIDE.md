@@ -104,18 +104,28 @@ and webcam if you want them. Game and desktop sound are not captured.
 2. Under **Audio**, check **Record microphone** if you want your voice.
 3. Under **Webcam**, check **Include webcam in recording (picture-in-picture)**,
    then pick the corner it sits in.
-4. Under **Output**, leave **Convert to MP4 after recording** checked (slower,
-   better compatibility), or uncheck it for an instant WebM, which some apps do
-   not accept.
+4. **Output** shows the folder recordings are saved in (`Videos/imagii` until
+   you pick another with **Change…**). Leave **Convert to MP4 after recording**
+   checked (slower, better compatibility), or uncheck it for an instant WebM,
+   which some apps do not accept.
 5. Click **Start recording**. Click **Stop** when you are done (closing the
-   window you are recording stops it too), then pick where to save. **Cancel** in
-   the save dialog keeps the take: the page offers **Save recording** or
-   **Discard recording**. If a save fails, the take is kept and the page offers
-   **Retry** and **Show in folder**. Only **Discard recording** (which asks
-   first) or choosing to quit throws a take away. With **Convert to MP4** on,
-   **Discard recording** also stops a running conversion.
+   window you are recording stops it too). The take is saved into that folder
+   without asking, named `recording_<date>_<time>`; a name already taken gets
+   ` (2)`.
 
-Your webcam corner and your MP4 choice are remembered for next time. If no
+The **Recording saved** card then offers **Open in Video Studio**, **Show in
+folder**, **Rename…** (which never replaces another file) and **Save as…**
+(moves the file wherever you want it). Start the next take whenever you like.
+On a later visit the card reads **Last recording** and shows the newest MP4 or
+WebM in the folder; it goes away when there is none.
+
+If a save fails, the take is kept and the page offers **Retry**, **Save as…**,
+**Show in folder** and **Discard recording**. Only **Discard recording** (which
+asks first) or choosing to quit throws a take away. With **Convert to MP4** on,
+**Discard recording** also stops a running conversion.
+
+Your recordings folder, webcam corner and MP4 choice are remembered for next
+time. If no
 screens or windows turn up, the panel says so — grant screen recording
 permission for imagii, then click **Refresh sources**. **Refresh sources** also
 re-checks your microphone and camera, each on its own, so a missing webcam never
@@ -364,7 +374,8 @@ Gather inspiration and grab ready-made stream assets. References has three tabs.
   and Clip Kit files go into the output folder you choose, and never replace a
   file that is already there: a repeat gets ` (2)`, ` (3)` and so on (a second
   Clip Kit of the same clip on the same day gets its own folder). Audio exports, caption
-  files, burned-in videos, recordings, and projects ask where to save them.
+  files, burned-in videos, and projects ask where to save them. Recordings save
+  themselves into your recordings folder.
   Stream Graphics images are the exception: they download without asking.
 
 ---

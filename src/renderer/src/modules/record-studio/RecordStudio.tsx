@@ -5,6 +5,8 @@ import { useNavigate } from 'react-router-dom'
 import { create } from 'zustand'
 import { HomeLink } from '../../components/HomeLink'
 import { Icon } from '../../components/Icon'
+import { OutputDirLabel } from '../../components/OutputDirLabel'
+import { expandFilenameTemplate } from '@shared/filename'
 import { hasDialogClaim } from '../../hooks/useFocusTrap'
 import { PanelHeader } from '../../components/PanelHeader'
 import { useRecentFiles } from '../../hooks/useRecentFiles'
@@ -20,6 +22,7 @@ import { toastSaved } from '../../lib/savedToast'
 import { startCompositor, type CompositorHandle, type WebcamCorner } from './compositor'
 import { noDeviceHint, reconcileDeviceId, scanDevices, type DeviceOption } from './devices'
 import { keptCard, saveCard } from './saveCard'
+import { formatElapsed, RecordingCard } from './RecordingCard'
 
 type Phase = 'idle' | 'recording' | 'saving'
 
@@ -38,8 +41,13 @@ interface PendingTake {
   error: string | null
 }
 
-const useTakeStore = create<{ take: PendingTake | null }>(() => ({ take: null }))
+// `saved` is the file written on this visit (T-130): the recording card shows it.
+const useTakeStore = create<{ take: PendingTake | null; saved: string | null }>(() => ({
+  take: null,
+  saved: null
+}))
 const setTake = (take: PendingTake | null): void => useTakeStore.setState({ take })
+const setSaved = (saved: string | null): void => useTakeStore.setState({ saved })
 
 /**
  * T-41: what the source list knows about itself. There used to be a
@@ -77,6 +85,9 @@ export function RecordStudio(): JSX.Element {
   // would open a second recorder.
   const [starting, setStarting] = useState(false)
   const take = useTakeStore((s) => s.take)
+  const saved = useTakeStore((s) => s.saved)
+  const [outputDir, setOutputDir] = useState('')
+  const onPageRef = useRef(true)
 
   // M6 fix (round 15): surface webm→mp4 progress + give the user an abort button.
   const [savePercent, setSavePercent] = useState(0)
@@ -86,7 +97,7 @@ export function RecordStudio(): JSX.Element {
 
   // Round 18 D: record → clip handoff. The saved file is pushed into the
   // shared recentFiles.video bucket (same one Video Studio's Importer
-  // reads) and "Edit in Video Studio" mirrors VideoStudio.cleanAudioFlow:
+  // reads) and "Open in Video Studio" mirrors VideoStudio.cleanAudioFlow:
   // load into the studio's store, then navigate.
   const navigate = useNavigate()
   const loadVideoSource = useVideoStore((s) => s.loadSource)
@@ -131,7 +142,11 @@ export function RecordStudio(): JSX.Element {
   // settings write.
   useEffect(() => {
     void refreshDevices()
+    onPageRef.current = true
     let cancelled = false
+    void window.api.recording.outputDir().then((dir) => {
+      if (!cancelled) setOutputDir(dir)
+    })
     void window.api.settings.get<WebcamCorner>('record.webcamCorner').then((stored) => {
       if (cancelled || !stored) return
       if (WEBCAM_CORNERS.includes(stored)) setWebcamCorner(stored)
@@ -142,6 +157,9 @@ export function RecordStudio(): JSX.Element {
     })
     return () => {
       cancelled = true
+      // T-130: on the next visit the file is the "Last recording", not news.
+      onPageRef.current = false
+      setSaved(null)
       stopAllStreams()
     }
   }, [])
@@ -403,6 +421,7 @@ export function RecordStudio(): JSX.Element {
         void finalizeRecording()
       }
       recorder.start(1000)
+      setSaved(null)
       recorderRef.current = recorder
       startTimeRef.current = Date.now()
       elapsedTimerRef.current = window.setInterval(() => {
@@ -505,40 +524,49 @@ export function RecordStudio(): JSX.Element {
       else toast.error('Nothing was recorded, so there is nothing to save.')
       return
     }
-    await saveTake(next)
+    await saveTake(next, 'auto')
   }
 
-  /** Ask where the take goes and write it. Also the card's Save and Retry. */
-  async function saveTake(pending: PendingTake): Promise<void> {
+  /**
+   * Write the take: into the recordings folder ('auto', Stop and Retry) or
+   * wherever the save dialog says ("Save as…").
+   */
+  async function saveTake(pending: PendingTake, mode: 'auto' | 'saveAs'): Promise<void> {
     setSavePercent(0)
     setDiscarding(false)
     setTake({ ...pending, saving: true })
     try {
       const result = await window.api.recording.finalize(pending.sessionId, {
-        filename: `recording-${new Date().toISOString().replace(/[:.]/g, '-')}.${convertToMp4 ? 'mp4' : 'webm'}`,
+        filename: expandFilenameTemplate('{source}_{date}_{time}', {
+          source: 'recording',
+          ext: convertToMp4 ? 'mp4' : 'webm'
+        }),
         durationMs: pending.durationMs,
-        convertToMp4
+        convertToMp4,
+        mode
       })
       if (result === null) {
         setTake(null)
         announceDiscarded()
       } else if ('canceled' in result) {
-        // Closing the dialog is "not now": back to Save / Discard.
-        setTake({ ...pending, saving: false, error: null })
+        // Closing the dialog is "not now": back to the card as it was.
+        setTake({ ...pending, saving: false })
       } else {
+        setSaved(result.outputPath)
         setTake(null)
         // Round 18 D: recordings join the same recent-videos bucket the
         // Video Studio Importer reads, closing the record → clip loop.
         void pushRecentVideo(result.outputPath)
-        // T-92: "Show in folder" and "Edit in Video Studio" are the only ways
-        // on from here, so this toast stays up long enough to use them.
-        toastSaved(`Saved ${(result.sizeBytes / 1e6).toFixed(1)} MB`, result.outputPath, {
-          label: 'Edit in Video Studio',
-          dismisses: true,
-          onClick: () => {
-            void editInVideoStudio(result.outputPath)
-          }
-        })
+        // T-130: the card says it on this page; a toast says it anywhere else.
+        if (!onPageRef.current) {
+          toastSaved('Saved the recording', result.outputPath, {
+            label: 'Open in Video Studio',
+            dismisses: true,
+            onClick: () => {
+              void editInVideoStudio(result.outputPath)
+            }
+          })
+        }
       }
     } catch (err) {
       if (isCancelledError(err)) {
@@ -601,15 +629,21 @@ export function RecordStudio(): JSX.Element {
       })
   }
 
-  function formatElapsed(ms: number): string {
-    const total = Math.floor(ms / 1000)
-    const m = Math.floor(total / 60)
-    const s = total % 60
-    return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`
+  /** T-130: pick where Stop saves from now on. */
+  async function changeOutputDir(): Promise<void> {
+    try {
+      const picked = await window.api.video.pickOutputDir('Choose where to save recordings')
+      if (!picked) return
+      await window.api.settings.set('recordings.outputDir', picked)
+      setSaved(null)
+      setOutputDir(await window.api.recording.outputDir())
+    } catch (err) {
+      reportFailure(err, { failed: "Couldn't change the recordings folder." })
+    }
   }
 
   const save = saveCard(convertToMp4, discarding)
-  const kept = keptCard(take?.error ?? null)
+  const kept = keptCard(take?.error ?? '')
   const view = take ? (take.saving ? 'saving' : 'kept') : phase
 
   const mp4Checkbox = (
@@ -635,7 +669,7 @@ export function RecordStudio(): JSX.Element {
               media tracks (unmount → stopAllStreams) and lose the take.
               Capture-phase intercept swallows the router Link's click
               before it can navigate; confirming stops the recorder and
-              runs the NORMAL save flow (dialog + convert) right here, so
+              runs the NORMAL save flow right here, so
               the take is kept — the user can leave once it's saved.
               Wrapping locally keeps the shared HomeLink untouched for the
               other studios. */}
@@ -669,6 +703,15 @@ export function RecordStudio(): JSX.Element {
           </div>
         ) : null}
       </header>
+
+      {view === 'idle' ? (
+        <RecordingCard
+          folder={outputDir}
+          savedPath={saved}
+          onSavedPath={setSaved}
+          onOpenInVideoStudio={(path) => void editInVideoStudio(path)}
+        />
+      ) : null}
 
       {view === 'idle' ? (
         <div className="grid grid-cols-1 lg:grid-cols-[1fr_clamp(320px,20%,520px)] gap-5">
@@ -827,6 +870,17 @@ export function RecordStudio(): JSX.Element {
             </div>
             <div className="card p-4 flex flex-col gap-3 text-sm">
               <PanelHeader icon="folder">Output</PanelHeader>
+              <div className="flex items-center justify-between gap-2">
+                <OutputDirLabel outDir={outputDir} />
+                <button
+                  className="btn-ghost px-3 py-1 text-xs"
+                  onClick={() => void changeOutputDir()}
+                >
+                  Change…
+                </button>
+              </div>
+              <p className="text-xs text-ink-dim break-all">{outputDir}</p>
+              <p className="text-xs text-ink-dim">Stop saves the recording here.</p>
               {mp4Checkbox}
               <p className="text-xs text-ink-dim">
                 Off = save as WebM (instant, but some apps don't accept WebM).
@@ -880,21 +934,25 @@ export function RecordStudio(): JSX.Element {
           <p className="text-xs text-ink-muted max-w-xl break-words">{kept.note}</p>
           <div className="text-sm">{mp4Checkbox}</div>
           <div className="flex flex-wrap justify-center gap-2">
-            <button className="btn-primary px-4 py-2" onClick={() => void saveTake(take)}>
+            <button className="btn-primary px-4 py-2" onClick={() => void saveTake(take, 'auto')}>
               {kept.saveLabel}
             </button>
-            {kept.showReveal ? (
-              <button
-                className="btn-ghost px-3 py-1.5 text-sm"
-                onClick={() => {
-                  window.api.video
-                    .revealInFolder(take.path)
-                    .catch((err) => reportFailure(err, { failed: "Couldn't open that folder." }))
-                }}
-              >
-                Show in folder
-              </button>
-            ) : null}
+            <button
+              className="btn-ghost px-3 py-1.5 text-sm"
+              onClick={() => void saveTake(take, 'saveAs')}
+            >
+              Save as…
+            </button>
+            <button
+              className="btn-ghost px-3 py-1.5 text-sm"
+              onClick={() => {
+                window.api.video
+                  .revealInFolder(take.path)
+                  .catch((err) => reportFailure(err, { failed: "Couldn't open that folder." }))
+              }}
+            >
+              Show in folder
+            </button>
             <button
               className="btn-ghost px-3 py-1.5 text-sm"
               onClick={() => void discardKeptTake(take)}

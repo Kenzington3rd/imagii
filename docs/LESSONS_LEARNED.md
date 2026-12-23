@@ -123,6 +123,25 @@ every surface that draws that frame.
 their ad guidance reserves more. Text width comes from the canvas's font metrics. The watermark is not
 checked, and Clip Kit asks no pre-flight question (T-85).
 
+## 2026-12-22 — T-130: a Save dialog stood between Stop and the next take
+
+**Symptom.** Every Stop opened a dialog: type a name, pick a folder, then wait. Someone who had just
+clipped something mid-stream had to do paperwork before getting on with the show.
+
+**Cause.** The only destination the save path knew was the one a dialog returned.
+
+**Fix.** `recording:finalize` takes a `mode`. `auto` (Stop and Retry) writes into the recordings folder
+under a free name; `saveAs` asks. One card shows the file just saved, or the newest one in the folder.
+Renaming or moving a file that a studio has open repoints the studio (`followRecording.ts`), and is
+refused while a job is still reading it.
+
+**Tests.** `recordings.test.ts`, "saving into the recordings folder (T-130)" in `recordingStream.test.ts`,
+three E2E in `record.spec.ts` (seen failing against the dialog build first).
+
+**Lesson.** **Once the app chooses where a file goes, the app owns what a dialog used to guarantee:** no
+overwrite, a visible path, a way to move it, and no half-written file left behind by a quit. A test that
+records real media must also seed the destination, or it writes into the developer's own Videos folder.
+
 ## 2026-12-22 — T-103: the template's own stand-in words shipped without a word, and there was no way to say what exports
 
 **Symptoms.** A thumbnail posted with "YOUR TITLE HERE" on it; an overlay with "Your Name". A safe-area

@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
-import { mkdtempSync, rmSync, existsSync, readFileSync } from 'node:fs'
+import { mkdtempSync, rmSync, existsSync, readFileSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 import { tmpdir } from 'node:os'
 
@@ -20,13 +20,22 @@ let saveDialogResult: { canceled: boolean; filePath?: string } = { canceled: tru
 let messageBoxChoice = 1
 const messageBox = vi.fn((..._args: unknown[]) => messageBoxChoice)
 
+let remuxHold = false
 vi.mock('../ffmpeg/remux', async () => {
   const fs = await import('node:fs/promises')
   return {
     cancelRemuxes: () => false,
-    remuxWebm: (input: string, output: string) => fs.copyFile(input, output)
+    remuxWebm: async (input: string, output: string) => {
+      await fs.copyFile(input, output)
+      // Stands in for a copy still running.
+      if (remuxHold) await new Promise(() => undefined)
+    }
   }
 })
+
+/** T-130: the recordings folder setting, unset unless a test picks one. */
+let outputDirSetting: string | undefined
+vi.mock('../store', () => ({ getSetting: () => outputDirSetting }))
 
 vi.mock('electron', () => ({
   ipcMain: {
@@ -74,6 +83,7 @@ beforeEach(() => {
   saveDialogResult = { canceled: true }
   messageBoxChoice = 1
   messageBox.mockClear()
+  outputDirSetting = undefined
   fakeWin.webContents.send.mockClear()
 })
 afterEach(() => {
@@ -104,7 +114,8 @@ describe('recording streaming protocol', () => {
     } | null>('recording:finalize', id, {
       filename: 'take.webm',
       durationMs: 1234,
-      convertToMp4: false
+      convertToMp4: false,
+      mode: 'saveAs'
     })
 
     expect(result).not.toBeNull()
@@ -127,7 +138,7 @@ describe('recording streaming protocol', () => {
     }
     const outPath = path.join(TMP, 'ordered.webm')
     saveDialogResult = { canceled: false, filePath: outPath }
-    await invoke('recording:finalize', id, { filename: 'x.webm', convertToMp4: false })
+    await invoke('recording:finalize', id, { filename: 'x.webm', convertToMp4: false, mode: 'saveAs' })
     expect(readFileSync(outPath, 'utf8')).toBe(expected)
   })
 
@@ -166,7 +177,8 @@ describe('recording streaming protocol', () => {
     saveDialogResult = { canceled: true }
     const result = await invoke('recording:finalize', id, {
       filename: 'take.webm',
-      convertToMp4: false
+      convertToMp4: false,
+      mode: 'saveAs'
     })
     expect(result).toEqual({ canceled: true })
     expect(existsSync(tempPathFor(id))).toBe(true)
@@ -179,16 +191,16 @@ describe('recording streaming protocol', () => {
     const { id } = await invoke<{ id: string }>('recording:begin')
     await invoke('recording:appendChunk', id, bytes('data'))
     saveDialogResult = { canceled: false, filePath: path.join(TMP, 'once.webm') }
-    await invoke('recording:finalize', id, { filename: 'a.webm', convertToMp4: false })
+    await invoke('recording:finalize', id, { filename: 'a.webm', convertToMp4: false, mode: 'saveAs' })
     await expect(
-      invoke('recording:finalize', id, { filename: 'a.webm', convertToMp4: false })
+      invoke('recording:finalize', id, { filename: 'a.webm', convertToMp4: false, mode: 'saveAs' })
     ).rejects.toThrow(/unknown session/)
   })
 
   it('finalize with zero appended bytes rejects and reaps the temp file', async () => {
     const { id } = await invoke<{ id: string }>('recording:begin')
     await expect(
-      invoke('recording:finalize', id, { filename: 'a.webm', convertToMp4: false })
+      invoke('recording:finalize', id, { filename: 'a.webm', convertToMp4: false, mode: 'saveAs' })
     ).rejects.toThrow(/empty/)
     expect(existsSync(tempPathFor(id))).toBe(false)
   })
@@ -196,13 +208,13 @@ describe('recording streaming protocol', () => {
   it('finalize validates its spec', async () => {
     const { id } = await invoke<{ id: string }>('recording:begin')
     await expect(
-      invoke('recording:finalize', id, { filename: '', convertToMp4: false })
+      invoke('recording:finalize', id, { filename: '', convertToMp4: false, mode: 'saveAs' })
     ).rejects.toThrow(/filename/)
     await expect(
-      invoke('recording:finalize', id, { filename: 'a.webm', convertToMp4: 'yes' })
+      invoke('recording:finalize', id, { filename: 'a.webm', convertToMp4: 'yes', mode: 'saveAs' })
     ).rejects.toThrow(/convertToMp4/)
     await expect(
-      invoke('recording:finalize', '../nope', { filename: 'a.webm', convertToMp4: false })
+      invoke('recording:finalize', '../nope', { filename: 'a.webm', convertToMp4: false, mode: 'saveAs' })
     ).rejects.toThrow(/malformed/)
     await invoke('recording:abandon', id)
   })
@@ -239,11 +251,11 @@ describe('hasLiveRecording and the quit confirm (T-108)', () => {
     const { id } = await invoke<{ id: string }>('recording:begin')
     expect(hasLiveRecording()).toBe(true)
     await invoke('recording:appendChunk', id, bytes('data'))
-    await invoke('recording:finalize', id, { filename: 'a.webm', convertToMp4: false })
+    await invoke('recording:finalize', id, { filename: 'a.webm', convertToMp4: false, mode: 'saveAs' })
     // Dialog cancelled: recorded, not saved. Still at risk.
     expect(hasLiveRecording()).toBe(true)
     saveDialogResult = { canceled: false, filePath: path.join(TMP, 'out.webm') }
-    await invoke('recording:finalize', id, { filename: 'a.webm', convertToMp4: false })
+    await invoke('recording:finalize', id, { filename: 'a.webm', convertToMp4: false, mode: 'saveAs' })
     expect(hasLiveRecording()).toBe(false)
   })
 
@@ -287,5 +299,76 @@ describe('hasLiveRecording and the quit confirm (T-108)', () => {
     abandonAllRecordingStreams()
     await vi.waitFor(() => expect(readFileSync(tempPathFor(id), 'utf8')).toBe('data'))
     await vi.waitFor(() => expect(existsSync(tempPathFor(empty.id))).toBe(false))
+  })
+})
+
+describe('saving into the recordings folder (T-130)', () => {
+  const auto = { filename: 'take.webm', convertToMp4: false, mode: 'auto' }
+
+  async function take(text = 'footage'): Promise<string> {
+    const { id } = await invoke<{ id: string }>('recording:begin')
+    await invoke('recording:appendChunk', id, bytes(text))
+    return id
+  }
+
+  it('Stop writes there without a dialog, creating Videos/imagii on first use', async () => {
+    // The dialog answers "canceled": a save that asked would write nothing.
+    const result = await invoke<{ outputPath: string }>('recording:finalize', await take(), auto)
+    expect(result.outputPath).toBe(path.join(TMP, 'imagii', 'take.webm'))
+    expect(readFileSync(result.outputPath, 'utf8')).toBe('footage')
+    await expect(invoke('recording:outputDir')).resolves.toBe(path.join(TMP, 'imagii'))
+  })
+
+  it('uses the chosen folder and never writes over a file already in it', async () => {
+    outputDirSetting = path.join(TMP, 'clips')
+    const first = await invoke<{ outputPath: string }>('recording:finalize', await take('one'), auto)
+    const second = await invoke<{ outputPath: string }>('recording:finalize', await take('two'), auto)
+    expect(second.outputPath).toBe(path.join(TMP, 'clips', 'take (2).webm'))
+    expect(readFileSync(first.outputPath, 'utf8')).toBe('one')
+  })
+
+  it('a folder that cannot be written keeps the take, with both ways out', async () => {
+    writeFileSync(path.join(TMP, 'blocked'), 'a file, not a folder')
+    outputDirSetting = path.join(TMP, 'blocked', 'clips')
+    const id = await take()
+    await expect(invoke('recording:finalize', id, auto)).rejects.toThrow(/The take is safe at/)
+    expect(existsSync(tempPathFor(id))).toBe(true)
+    outputDirSetting = undefined
+    await invoke('recording:finalize', id, auto)
+    expect(existsSync(tempPathFor(id))).toBe(false)
+  })
+
+  it('refuses a filename that carries a folder', async () => {
+    await expect(
+      invoke('recording:finalize', await take(), { ...auto, filename: '../take.webm' })
+    ).rejects.toThrow(/bare name/)
+  })
+
+  it('rename and "Save as…" only touch recordings', async () => {
+    const stray = path.join(TMP, 'holiday.mp4')
+    writeFileSync(stray, 'x')
+    await expect(invoke('recording:rename', stray, 'y')).rejects.toThrow(/not a recording/)
+    await expect(invoke('recording:saveAs', stray)).rejects.toThrow(/not a recording/)
+    const saved = await invoke<{ outputPath: string }>('recording:finalize', await take(), auto)
+    const renamed = await invoke<string>('recording:rename', saved.outputPath, 'ace')
+    saveDialogResult = { canceled: true }
+    await expect(invoke('recording:saveAs', renamed)).resolves.toBeNull()
+    saveDialogResult = { canceled: false, filePath: path.join(TMP, 'away.webm') }
+    await expect(invoke('recording:saveAs', renamed)).resolves.toBe(path.join(TMP, 'away.webm'))
+    // Moved out of the folder, it is still ours to rename.
+    await expect(invoke('recording:rename', path.join(TMP, 'away.webm'), 'back')).resolves.toBe(
+      path.join(TMP, 'back.webm')
+    )
+  })
+
+  it('quitting mid-save leaves no half file in the recordings folder', async () => {
+    const id = await take()
+    remuxHold = true
+    void invoke('recording:finalize', id, auto).catch(() => undefined)
+    const half = path.join(TMP, 'imagii', 'take.webm')
+    await vi.waitFor(() => expect(existsSync(half)).toBe(true))
+    abandonAllRecordingStreams()
+    expect(existsSync(half)).toBe(false)
+    remuxHold = false
   })
 })
