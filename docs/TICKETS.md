@@ -1939,7 +1939,7 @@ IMG-PREC.
   the export, tick a hint and its pixels are present (red first);
   ledger rows; LESSONS; the disposition for (3) restated in the
   ledger.
-- **Status:** open (ruled, ready to build)
+- **Status:** done (7dd937d, ce504c8)
 
 ## T-104 — raw palette hex in the highlight bars and safe-zone overlays
 
@@ -2642,6 +2642,17 @@ IMG-PREC.
 ---
 
 ## Done
+
+Round 60 — T-103 ruled and built. Template sample copy ("YOUR TITLE
+HERE", "Your Name") still exports, but the Export and Thumbnail
+variants dialogs name every layer that still holds it and the button
+reads "Export anyway"; retyping clears the flag; ready-to-post lines
+("BE RIGHT BACK", "STARTING SOON") are not nagged. Every layer has an
+"Include in export" checkbox, the person's choice outranks the
+placeholder rule, and a layer they excluded is tagged "won't export"
+rather than "hint". Pre-round-55 mood-board references stay a
+documented disposition. Expedite: verify 2591/2591 (129 files), E2E
+image + home-chrome + references + continuity 83/83.
 
 Round 59 — the four tickets left open before the review, and the
 four their fixes uncovered. T-75: studio hotkeys and Ctrl+Z are
