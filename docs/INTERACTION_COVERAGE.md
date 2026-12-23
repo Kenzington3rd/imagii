@@ -2444,5 +2444,6 @@ in main because Playwright cannot press a global shortcut.
   video-pipelines.spec.ts "reframe: the three positions ..." leaves the box unticked and unset and gets a
   48 kHz file. A saved off or on is `readEvenVolume.test.ts`; the levelled audio itself is media.spec.ts
   "Reframe with Even volume ...".
-- **Video - Reframe panel - sound line (NEW, copy that follows the Export box):** the same E2E reads it in
-  all three states and ticks and unticks the box as it says.
+- **Video - Reframe panel - sound line with "Keep original sound" / "Level the sound" (NEW buttons):** the
+  same E2E clicks "Keep original sound" (Export box unticks, file at the source's 44.1 kHz), then "Level the
+  sound" (box ticks, file at 48 kHz).

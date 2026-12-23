@@ -42,22 +42,6 @@ export function reframePhaseLabel(phase: string): string {
   return 'Starting…'
 }
 
-/**
- * T-141: what happens to the sound, and how to change it from where the Export
- * box stands. With no saved choice the box can show unticked while this file is
- * still levelled, and "turn it off" alone could not be followed.
- */
-export function soundNote({ saved, ticked }: { saved?: boolean; ticked: boolean }): string {
-  if (saved === false) {
-    return 'Even volume is off in Export, so the original sound is kept. Tick it to level the sound.'
-  }
-  const levelled =
-    'Sound is levelled to what TikTok, Reels and Shorts expect. Turn Even volume off in Export to keep the original.'
-  return saved === undefined && !ticked
-    ? `${levelled} It already looks off there, so tick it once, then untick it.`
-    : levelled
-}
-
 export function ReframePanel(): JSX.Element | null {
   const source = useVideoStore((s) => s.source)
   const clips = useVideoStore((s) => s.clips)
@@ -66,7 +50,8 @@ export function ReframePanel(): JSX.Element | null {
   const endGesture = useVideoStore((s) => s.endGesture)
   const [position, setPosition] = useState<ReframePosition>('center')
   const [outDir, setOutDir] = useState<string | null>(null)
-  const evenVolume = useEvenVolumeBox()
+  // T-141: this file is only ever short-form, so only a saved off keeps the level.
+  const levelled = useEvenVolumeBox((s) => s.saved !== false)
   // T-112: the running job (and the id its Cancel targets) outlives the panel.
   const { running, percent: progress, phase, jobId: runningId } = useVideoJobs((s) => s.reframe)
 
@@ -104,6 +89,12 @@ export function ReframePanel(): JSX.Element | null {
       : frame.w / frame.h - 9 / 16 >= 0.01
       ? 'The strip is cut from the crop you drew for this clip.'
       : 'Your crop is already 9:16 or narrower, so Left, Center and Right give the same result.'
+
+  /** The same saved choice as Export's box, so that unticks and ticks with it. */
+  function saveEvenVolume(on: boolean): void {
+    useEvenVolumeBox.setState({ saved: on })
+    void window.api.settings.set('export.evenVolume', on)
+  }
 
   async function pickDir(): Promise<void> {
     const picked = await window.api.video.pickOutputDir()
@@ -177,7 +168,16 @@ export function ReframePanel(): JSX.Element | null {
           ? "It stacks the two boxes you place; they stay put and do not track faces or action. It keeps the clip's speed, color, text and effects, plus your watermark."
           : "It takes a fixed strip — it does not track faces or action. It keeps the clip's speed, crop, color, text and effects, plus your watermark."}
       </p>
-      <p className="text-xs text-ink-muted">{soundNote(evenVolume)}</p>
+      <div className="flex flex-wrap items-center gap-2 text-xs text-ink-muted">
+        <span>
+          {levelled
+            ? 'Sound is levelled to what TikTok, Reels and Shorts expect.'
+            : 'The original sound is kept.'}
+        </span>
+        <button className="btn-ghost px-2 py-1.5 text-xs" onClick={() => saveEvenVolume(!levelled)}>
+          {levelled ? 'Keep original sound' : 'Level the sound'}
+        </button>
+      </div>
       {cropNote ? <p className="text-xs text-ink-muted">{cropNote}</p> : null}
       <div className="grid grid-cols-3 gap-1.5">
         {POSITIONS.map((p) => (

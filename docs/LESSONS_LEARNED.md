@@ -221,8 +221,9 @@ the same `-af` from the same box. A feature that says "every export" needs a lis
 Test: the same describe block, "Reframe with Even volume ..." (red: -30.7 LUFS).
 **T-141 (follow-up).** With no saved choice the box follows the ticked platforms, and a new clip ticks
 YouTube, so Reframe's short-form-only file went out at stream level. `readEvenVolume` now takes what the
-file is for; a saved choice still wins. The panel's line follows the box, because "turn it off" cannot be
-done to a box that already looks off. **A shared default has to ask what each writer makes.** Tests:
+file is for; a saved choice still wins. The panel says which it will be and has one button to change it
+("Keep original sound" / "Level the sound"), saving the same choice as Export's box.
+**A shared default has to ask what each writer makes.** Tests:
 `readEvenVolume.test.ts`, video-pipelines.spec.ts "reframe: the three positions ..." (red: 44100 Hz).
 
 **Test.** `tests/integration/media.spec.ts` "Even volume on video export (real ffmpeg, T-131)" measures a

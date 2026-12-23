@@ -3,12 +3,10 @@ import type { Clip } from '@shared/clip'
 import { resolveEvenVolume } from './presets'
 
 /**
- * The Export panel's box, for panels that describe it: the saved choice (unset
- * until the user ticks or unticks it) and whether it shows ticked.
+ * The saved Even volume choice (unset until the user makes one), shared so the
+ * Export box and Reframe's line change together.
  */
-export const useEvenVolumeBox = create<{ saved?: boolean; ticked: boolean }>(() => ({
-  ticked: false
-}))
+export const useEvenVolumeBox = create<{ saved?: boolean }>(() => ({}))
 
 /**
  * Whether Clip Kit, Compile and Reframe level their sound. A saved choice wins.

@@ -3262,15 +3262,28 @@ test.describe('single-output panels', () => {
       expect(v.sample_aspect_ratio).toBe('1:1')
       expect(v.display_aspect_ratio).toBe('9:16')
       await expect(card.getByRole('button', { name: 'Reframe to 9:16' })).toBeEnabled()
-      // The line says so, and its way to keep the original sound works.
+      // One click keeps the original sound, and the Export box agrees.
       const levelled = card.getByText('Sound is levelled to what TikTok', { exact: false })
-      await expect(levelled).toContainText('tick it once, then untick it')
-      await even.check()
-      await expect(levelled).not.toContainText('tick it once')
-      await even.uncheck()
-      await expect(card.getByText('the original sound is kept', { exact: false })).toBeVisible()
-      await even.check()
       await expect(levelled).toBeVisible()
+      const rateAfterReframe = async (position: string): Promise<string | undefined> => {
+        await posButton(position).click()
+        await card.getByRole('button', { name: 'Reframe to 9:16' }).click()
+        const file = path.join(outDir, `pipeline_Clip 1_vertical_${position.toLowerCase()}.mp4`)
+        await expect
+          .poll(() => existsSync(file), { timeout: 540_000, intervals: [500] })
+          .toBe(true)
+        await expect(card.getByRole('button', { name: 'Reframe to 9:16' })).toBeEnabled()
+        const audio = (await ffprobeJson(file)).streams?.find((x) => x.codec_type === 'audio')
+        return (audio as { sample_rate?: string } | undefined)?.sample_rate
+      }
+      await card.getByRole('button', { name: 'Keep original sound' }).click()
+      await expect(card.getByText('The original sound is kept.')).toBeVisible()
+      await expect(even).not.toBeChecked()
+      expect(await rateAfterReframe('Right')).toBe('44100')
+      await card.getByRole('button', { name: 'Level the sound' }).click()
+      await expect(levelled).toBeVisible()
+      await expect(even).toBeChecked()
+      expect(await rateAfterReframe('Center')).toBe('48000')
     } finally {
       await app.close()
     }

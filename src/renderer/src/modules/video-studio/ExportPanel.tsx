@@ -278,14 +278,10 @@ export function ExportPanel(): JSX.Element | null {
     ensureVideoJobListeners()
   }, [])
 
-  const evenVolume = resolveEvenVolume(savedEvenVolume, clips, customPresets)
-  useEffect(() => {
-    useEvenVolumeBox.setState({ ticked: evenVolume })
-  }, [evenVolume])
-
   if (!source) return null
 
   const selectedClip = clips.find((c) => c.id === selectedClipId)
+  const evenVolume = resolveEvenVolume(savedEvenVolume, clips, customPresets)
 
   async function pickOutDir(): Promise<void> {
     const picked = await window.api.video.pickOutputDir()
