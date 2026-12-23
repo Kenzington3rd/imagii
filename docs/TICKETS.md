@@ -2579,6 +2579,20 @@ IMG-PREC.
   LESSONS.
 - **Status:** open
 
+## T-127 — Ctrl+V adds an image layer behind an open dialog or coachmark
+
+- **Spec:** T-75 worker finding, 2026-12-23 (read, not run). The
+  `paste` listener in `src/renderer/src/modules/image-studio/ImportPanel.tsx`
+  has no dialog guard, so pasting while a Modal or tutorial coachmark
+  is open still drops a layer on the canvas behind the scrim: the T-68
+  failure through one more key.
+- **Acceptance criteria:** the paste handler returns early when
+  `hasDialogClaim()` is true (the T-75 reader); unit or E2E proves a
+  paste under an open coachmark adds no layer and the same paste after
+  closing it does (red first); existing paste coverage green; LESSONS
+  and a ledger row.
+- **Status:** open
+
 ---
 
 ## Done
