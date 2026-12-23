@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import type { KeyboardEvent } from 'react'
 import type { CustomPreset } from '@shared/customPresets'
 import { computeCropBox, shortFormPlatforms, type CropBox } from '@shared/safeZone'
+import { isStacked, reframeBoxes } from '@shared/reframeLayout'
 import { formatFps } from '@shared/units'
 import { playableDuration, useVideoStore } from './store/videoStore'
 import { CropControls, CropOverlay, ReframeBoxesOverlay, type AspectMode } from './CropOverlay'
@@ -237,6 +238,11 @@ export function Player({ onVideoElement }: PlayerProps): JSX.Element | null {
   // it has published one, the probe's until then. A readout that topped out
   // 20 ms below where the playhead can go is the same lie in words.
   const duration = playable
+  // T-142: a stacked clip's vertical files are made from the two boxes.
+  const stackedBoxes =
+    selectedClip && isStacked(selectedClip)
+      ? reframeBoxes(selectedClip, source.probe.width, source.probe.height)
+      : null
 
   function togglePlay(): void {
     if (videoRef.current) togglePlayback(videoRef.current)
@@ -344,12 +350,17 @@ export function Player({ onVideoElement }: PlayerProps): JSX.Element | null {
           show={showSafeZones}
           ratios={['9:16', '1:1', '4:5']}
           crop={selectedClip?.cropRect}
+          stackedBoxes={stackedBoxes}
           platforms={shortFormPlatforms([
             ...(selectedClip?.selectedPresets ?? []).map((id) => PLATFORM_INFO[id]),
             ...customPresets.filter((p) => customIds?.includes(p.id)).map(customPresetInfo)
           ])}
         />
       </div>
+
+      {showSafeZones && stackedBoxes ? (
+        <p className="text-xs text-ink-muted">Guides follow the Facecam over gameplay layout</p>
+      ) : null}
 
       <div className="flex items-center gap-3 text-sm">
         <button

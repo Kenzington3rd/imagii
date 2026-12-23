@@ -2447,3 +2447,13 @@ in main because Playwright cannot press a global shortcut.
 - **Video - Reframe panel - sound line with "Keep original sound" / "Level the sound" (NEW buttons):** the
   same E2E clicks "Keep original sound" (Export box unticks, file at the source's 44.1 kHz), then "Level the
   sound" (box ticks, file at 48 kHz).
+
+## Dispositions — T-142 (crop guides on a stacked clip)
+
+- **Video - Player - "Crop guides" checkbox (now drawn on the two boxes for a "Facecam over gameplay" clip,
+  with the line "Guides follow the Facecam over gameplay layout"; 9:16, 1:1 and 4:5 hidden):**
+  video-core.spec.ts "T-142: ..." ticks TikTok, sets the layout, checks the ratio guides go and the line
+  shows, matches each outline to its box and reads each shaded band, then picks Center and sees the ratio
+  guides return. Unit: `safeZone.test.ts`.
+- **Video - Export pre-flight on a stacked clip:** the same test opens it on text at the top of the frame
+  and reads the line, then Cancels. Unit: `ExportPanel.test.ts`.

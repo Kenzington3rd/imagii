@@ -10,7 +10,8 @@ import {
   rectContains,
   shortFormPlatforms,
   watermarkOffset,
-  uiSafeRect
+  uiSafeRect,
+  stackedGuideFrames
 } from './safeZone'
 
 describe('computeCropBox', () => {
@@ -321,5 +322,43 @@ describe('watermarkOffset (T-139)', () => {
   it('keeps the plain margin when nothing draws over the picture', () => {
     const platforms = shortFormPlatforms([{ id: 'youtube', aspectRatio: 16 / 9 }])
     expect(watermarkOffset('bottom-right', platforms, 1920, 1080)).toEqual({ x: 20, y: 20 })
+  })
+})
+
+describe('stackedGuideFrames (T-142)', () => {
+  const picture = { x: 100, y: 0, w: 640, h: 360 }
+  const boxes = {
+    facecam: { x: 0.5, y: 0, w: 0.25, h: 0.25 },
+    gameplay: { x: 0.25, y: 0, w: 0.5, h: 1 }
+  }
+
+  it("puts each frame on its box, inside the picture's own coordinates", () => {
+    const [cam, game] = stackedGuideFrames(boxes, picture, [])
+    expect(cam).toEqual({
+      slot: 'facecam',
+      frame: { x: 320, y: 0, w: 160, h: 90 },
+      clear: { x: 320, y: 0, w: 160, h: 90 }
+    })
+    expect(game?.slot).toBe('gameplay')
+    expect(game?.frame).toEqual({ x: 160, y: 0, w: 320, h: 360 })
+  })
+
+  it("gives the facecam the top band and the gameplay the bottom, in each slot's own scale", () => {
+    const [cam, game] = stackedGuideFrames(boxes, picture, ['tiktok'])
+    // 6% of the 9:16 frame is 18% of its top third; 20% is 30% of the rest.
+    expect(cam?.clear.y).toBeCloseTo(90 * 0.18)
+    expect(cam!.clear.y + cam!.clear.h).toBeCloseTo(90)
+    expect(game?.clear.y).toBeCloseTo(0)
+    expect(game?.clear.h).toBeCloseTo(360 * 0.7)
+    // The button column runs the height of the frame, so down both.
+    expect(cam?.clear.w).toBeCloseTo(160 * 0.88)
+    expect(game?.clear.w).toBeCloseTo(320 * 0.88)
+  })
+
+  it('takes the widest band of each side across the ticked platforms', () => {
+    const [cam, game] = stackedGuideFrames(boxes, picture, ['tiktok', 'youtube-shorts'])
+    expect(cam?.clear.y).toBeCloseTo(90 * 0.45)
+    expect(game?.clear.h).toBeCloseTo(360 * 0.55)
+    expect(game?.clear.w).toBeCloseTo(320 * 0.84)
   })
 })

@@ -14,6 +14,27 @@ Entries are grouped by date. Most recent first.
 
 ---
 
+## 2026-12-22 — T-142: the crop guides drew a centre strip no vertical file would use
+
+**Symptoms.** With "Facecam over gameplay" set, "Crop guides" still drew the centre 9:16 strip and shaded the
+app's buttons inside it, far from where the webcam and the game end up.
+
+**Root cause.** T-138 gave the renderers and the advice one predicate, but the guides were not on the list:
+`SafeZoneOverlay` only knew aspect shapes and a crop.
+
+**Fix.** `stackedGuideFrames` (`shared/safeZone.ts`) maps the platforms' bands on the stacked frame onto the
+two boxes: top on the facecam, bottom on the gameplay, the button column down both, as the pre-flight judges
+it. The overlay draws those in place of the ratio guides, with a line under the player saying so. The
+pre-flight already judged text on the output frame, which is the stacked frame; a test now holds that.
+
+**Test.** `safeZone.test.ts` "stackedGuideFrames (T-142)", `ExportPanel.test.ts` "stacked frame" case,
+`video-core.spec.ts` "T-142: ..." (red before: 3 ratio guides where 0 were expected).
+
+**Lesson.** **A preview is one of the renderers.** When a choice changes what file is made, the guides drawn
+before export have to follow it too.
+
+---
+
 ## 2026-12-22 — T-139: the watermark's default corner was under every short-form app's buttons
 
 **Symptoms.** A bottom-right watermark, the default, was hidden by the caption and action column on TikTok,

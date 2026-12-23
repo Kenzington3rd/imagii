@@ -105,7 +105,7 @@ scans the renderer's rendered strings for the mechanical half of it.
 | **Title starters** | title ideas, title generator | The posting helper that builds four title drafts. |
 | **Clip Kit** | clip kit, Clip kit | One clip exported for all five platforms plus thumbnails. |
 | **Reframe to 9:16** | Auto-reframe, smart crop | A fixed vertical strip. It tracks nothing. |
-| **Crop guides** | Safe zones | The Player's overlay of the 9:16, 1:1 and 4:5 shapes. |
+| **Crop guides** | Safe zones | The Player's overlay of the 9:16, 1:1 and 4:5 shapes, or of the two boxes on a "Facecam over gameplay" clip. |
 | **Show in folder** | Show, Reveal, Open location | Selects a finished file in Explorer. |
 
 ### Writing a label

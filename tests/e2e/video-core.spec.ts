@@ -2078,6 +2078,88 @@ test.describe('Video Studio core editing surface', () => {
     }
   })
 
+  test('T-142: on a "Facecam over gameplay" clip the guides are drawn on the two boxes, not a centre strip', async () => {
+    test.setTimeout(120_000)
+    const { app, window } = await launchWithVideo('t142stacked')
+    try {
+      const exportPanel = window.locator('[data-tutorial="video-export"]')
+      const tile = (label: string): Locator =>
+        exportPanel
+          .locator('label')
+          .filter({ has: window.getByText(label, { exact: true }) })
+          .getByRole('checkbox')
+      await tile('TikTok').check()
+      await tile('YouTube').uncheck()
+      await window.getByRole('checkbox', { name: 'Crop guides' }).check()
+      const ratios = window.locator('svg text').filter({ hasText: /^(9:16|1:1|4:5)$/ })
+      const legend = window.getByText('Guides follow the Facecam over gameplay layout')
+      await expect(ratios).toHaveCount(3)
+      await expect(legend).toHaveCount(0)
+
+      const card = window.locator('[data-tutorial="video-reframe"]')
+      await card.getByRole('button', { name: 'Facecam over gameplay' }).click()
+      await expect(ratios).toHaveCount(0)
+      await expect(legend).toBeVisible()
+
+      // Each outline sits on its box, and carries its slot's share of TikTok's bands.
+      for (const slot of ['facecam', 'gameplay'] as const) {
+        const box = await boxOf(window.locator(`.reframe-box-${slot}`), `${slot} box`)
+        const outline = await boxOf(window.locator(`[data-guide-slot="${slot}"] rect`), 'outline')
+        for (const side of ['x', 'y', 'w', 'h'] as const) {
+          expect(Math.abs(outline[side] - box[side])).toBeLessThan(3)
+        }
+      }
+      const bands = async (slot: string): Promise<{ top: number; bottom: number; right: number }> => {
+        const d = await window.locator(`[data-guide-slot="${slot}"] path`).getAttribute('d')
+        const n = (d ?? '').match(/-?\d+(\.\d+)?(e-?\d+)?/g)!.map(Number)
+        const [x, y, w, h, , clearX, clearY, clearW, clearH] = n as number[]
+        expect(clearX).toBeCloseTo(x!, 3)
+        return {
+          top: (clearY! - y!) / h!,
+          bottom: (y! + h! - clearY! - clearH!) / h!,
+          right: (w! - clearW!) / w!
+        }
+      }
+      // TikTok: 6% of the frame at the top is 18% of the top third; 20% at the
+      // bottom is 30% of the lower two thirds. Its buttons run down both.
+      const cam = await bands('facecam')
+      expect(cam.top).toBeCloseTo(0.18, 3)
+      expect(cam.bottom).toBeCloseTo(0, 3)
+      expect(cam.right).toBeCloseTo(0.12, 3)
+      const game = await bands('gameplay')
+      expect(game.top).toBeCloseTo(0, 3)
+      expect(game.bottom).toBeCloseTo(0.3, 3)
+      expect(game.right).toBeCloseTo(0.12, 3)
+      await expect(window.locator('[data-guide-slot] text')).toHaveText(['TikTok', 'TikTok'])
+      await window.locator('video').scrollIntoViewIfNeeded()
+      await window.screenshot({ path: path.join(SCREENSHOTS, 'video-core-t142-stacked.png') })
+
+      // Text at the top of the stacked frame is under TikTok's title.
+      const textCard = overlayCard(window)
+      await textCard.getByRole('button', { name: '+ Add text' }).click()
+      await textCard.getByLabel('Text position down, 0 to 1').fill('0.02')
+      await textCard.getByLabel('Text position down, 0 to 1').press('Enter')
+      await app.evaluate(({ dialog }, dir) => {
+        dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [dir] })
+      }, root)
+      await exportPanel.getByRole('button', { name: 'Export 1' }).click()
+      const modal = window.getByRole('dialog')
+      await expect(modal.locator('li > div')).toHaveText([
+        '"Your text here" sits under TikTok\'s title.'
+      ])
+      await modal.getByRole('button', { name: 'Cancel', exact: true }).click()
+      await expect(window.getByRole('dialog')).toHaveCount(0)
+
+      // A strip layout brings the ratio guides back.
+      await card.getByRole('button', { name: 'Center', exact: true }).click()
+      await expect(ratios).toHaveCount(3)
+      await expect(legend).toHaveCount(0)
+      await expect(window.locator('[data-guide-slot]')).toHaveCount(0)
+    } finally {
+      await app.close()
+    }
+  })
+
   test('T-113: typing a number into a field never rewrites it mid-typing', async () => {
     test.setTimeout(90_000)
     const { app, window } = await launchWithVideo('t113numbers')

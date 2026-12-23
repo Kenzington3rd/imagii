@@ -162,7 +162,9 @@ Drop a video in (or click **Choose file…**), then:
   it starts. **Crop guides**, beside the player, draws the 9:16, 1:1 and 4:5
   shapes over the picture so you can see what each one keeps. When TikTok, Reels
   or Shorts is checked it also shades, roughly, what that app covers along the
-  top, bottom and right, and the export warns you about text left there. **Export as GIF**
+  top, bottom and right, and the export warns you about text left there. On a
+  **Facecam over gameplay** clip the guides are drawn on your two boxes instead:
+  each shows what the app covers of its part of the vertical picture. **Export as GIF**
   and **Compile clips** use the same crop: a GIF keeps the shape you drew, and a
   compilation takes the same centered cut of it to reach 16:9.
 - **Export** — check the platforms you post to: **YouTube**, **YouTube

@@ -1,5 +1,6 @@
 import { assert } from './assert'
 import type { CropRect, PlatformId, WatermarkSpec } from './clip'
+import { FACECAM_SLOT_ASPECT, type ReframeBoxes } from './reframeLayout'
 
 /**
  * Phase 3.4: pure geometry helpers shared between SafeZoneOverlay (renderer
@@ -178,6 +179,57 @@ export function uiSafeRect(platform: ShortFormPlatform, frame: CropBox): CropBox
     w: frame.w * (1 - inset.right),
     h: frame.h * (1 - inset.top - inset.bottom)
   }
+}
+
+/** The facecam slot's share of the stacked 9:16 frame's height. */
+const FACECAM_SLOT_HEIGHT = 9 / 16 / FACECAM_SLOT_ASPECT
+
+export interface StackedGuideFrame {
+  slot: keyof ReframeBoxes
+  /** The slot's box on the picture. */
+  frame: CropBox
+  /** The part of it no ticked platform draws over. */
+  clear: CropBox
+}
+
+/**
+ * T-142 — the 9:16 guide of a "Facecam over gameplay" clip. The stacked frame
+ * is on screen as the two boxes, so each carries the part of the platforms'
+ * bands that falls in its slot: the top band on the facecam, the bottom one on
+ * the gameplay, and the right-hand buttons down both. `picture` is the on-screen
+ * picture; the rectangles are relative to its top-left corner.
+ */
+export function stackedGuideFrames(
+  boxes: ReframeBoxes,
+  picture: { w: number; h: number },
+  platforms: readonly ShortFormPlatform[]
+): StackedGuideFrame[] {
+  const safe = platforms.map((p) => uiSafeRect(p, { x: 0, y: 0, w: 1, h: 1 }))
+  const clearW = Math.min(1, ...safe.map((r) => r.w))
+  const clearTop = Math.max(0, ...safe.map((r) => r.y))
+  const clearBottom = Math.min(1, ...safe.map((r) => r.y + r.h))
+  const slots = [
+    { slot: 'facecam' as const, from: 0, to: FACECAM_SLOT_HEIGHT },
+    { slot: 'gameplay' as const, from: FACECAM_SLOT_HEIGHT, to: 1 }
+  ]
+  return slots.map(({ slot, from, to }) => {
+    const box = boxes[slot]
+    const frame = {
+      x: box.x * picture.w,
+      y: box.y * picture.h,
+      w: box.w * picture.w,
+      h: box.h * picture.h
+    }
+    const inSlot = (at: number): number => Math.max(0, Math.min(1, (at - from) / (to - from)))
+    const top = inSlot(clearTop)
+    const clear = {
+      x: frame.x,
+      y: frame.y + frame.h * top,
+      w: frame.w * clearW,
+      h: frame.h * (inSlot(clearBottom) - top)
+    }
+    return { slot, frame, clear }
+  })
 }
 
 /** The watermark's gap from the edges of a frame nothing draws over. */

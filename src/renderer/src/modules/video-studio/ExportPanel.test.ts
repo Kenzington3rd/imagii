@@ -210,4 +210,28 @@ describe('findSafeZoneIssues — a stacked layout (T-138)', () => {
   it('does not warn that the stacked TikTok file and the YouTube file cut each other down', () => {
     expect(findSafeZoneIssues([stacked], 1920, 1080)).toEqual([])
   })
+
+  // T-142: overlay text is drawn on the stacked frame, so that is what is judged.
+  it('judges text against the stacked frame: a title at its top is under the app title', () => {
+    const titled: Clip = {
+      ...stacked,
+      selectedPresets: ['tiktok'],
+      textOverlays: [
+        {
+          id: 't',
+          text: 'Title',
+          x: 0.1,
+          y: 0.02,
+          sizePx: 64,
+          colorHex: '#ffffff',
+          font: 'Arial',
+          startSec: 0,
+          endSec: 1
+        }
+      ]
+    }
+    expect(findSafeZoneIssues([titled], 1920, 1080)[0]?.coveredText).toEqual([
+      '"Title" sits under TikTok\'s title.'
+    ])
+  })
 })
