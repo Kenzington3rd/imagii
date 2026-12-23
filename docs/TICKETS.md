@@ -2777,6 +2777,22 @@ IMG-PREC.
   fallback (a loopback device hint).
 - **Status:** open (blocked on the Windows hand-test, like T-102)
 
+## T-136 — the export size readout encodes on the UI thread
+
+- **Spec:** T-134 worker finding, 2026-12-23. The "about 2.4 MB"
+  readout re-encodes the whole document with synchronous `toDataURL`
+  after every edit pause (twice when the JPG alternative is also
+  measured). On a 4K document at 3x that is a visible hitch while the
+  person is still working.
+- **Acceptance criteria:** the measurement uses `canvas.toBlob` (async,
+  encoder off the UI thread) and reports `blob.size`; a measurement
+  started for a stale document/format/quality/scale is discarded
+  when it resolves; the two encodes (current + JPG alternative) run
+  one after the other, never in parallel; the readout, the nudge and
+  the T-134 E2E stay green unchanged; a unit test on the stale-result
+  guard; LESSONS.
+- **Status:** open
+
 ---
 
 ## Done
