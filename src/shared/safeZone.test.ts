@@ -1,12 +1,12 @@
 import { describe, it, expect } from 'vitest'
 import {
   computeCropBox,
-  coversPlatformUi,
   cropFrameSize,
   findClippedSafeZones,
   outputSourceRect,
   overlayTextBox,
   PLATFORM_UI_INSETS,
+  platformUiUnder,
   rectContains,
   shortFormPlatforms,
   uiSafeRect
@@ -230,42 +230,54 @@ describe('platform UI insets (T-133)', () => {
   const frame = { x: 0, y: 0, w: 1080, h: 1920 }
 
   it('keeps the numbers of the ticket in one table', () => {
-    const rows = Object.values(PLATFORM_UI_INSETS).map((p) => [p.name, p.bottom, p.right])
+    const rows = Object.values(PLATFORM_UI_INSETS).map((p) => [p.name, p.top, p.bottom, p.right])
     expect(rows).toEqual([
-      ['TikTok', 0.2, 0.12],
-      ['Reels', 0.22, 0.1],
-      ['Shorts', 0.18, 0.12]
+      ['TikTok', 0.06, 0.2, 0.12],
+      ['Reels', 0.11, 0.22, 0.1],
+      ['Shorts', 0.15, 0.3, 0.16]
     ])
   })
 
-  it('uiSafeRect is what is left after the bottom and right insets', () => {
+  it('uiSafeRect is what is left after the top, bottom and right insets', () => {
     const tiktok = uiSafeRect('tiktok', frame)
     expect(tiktok.x).toBe(0)
-    expect(tiktok.y).toBe(0)
+    expect(tiktok.y).toBeCloseTo(115.2, 5)
     expect(tiktok.w).toBeCloseTo(950.4, 5)
-    expect(tiktok.h).toBeCloseTo(1536, 5)
+    expect(tiktok.h).toBeCloseTo(1420.8, 5)
     const offset = uiSafeRect('reels', { x: 100, y: 50, w: 100, h: 200 })
-    expect(offset).toMatchObject({ x: 100, y: 50 })
+    expect(offset.x).toBe(100)
+    expect(offset.y).toBeCloseTo(72, 5)
     expect(offset.w).toBeCloseTo(90, 5)
-    expect(offset.h).toBeCloseTo(156, 5)
+    expect(offset.h).toBeCloseTo(134, 5)
   })
 
-  it('flags a box that reaches into the bottom or right strip, and no other', () => {
-    const size = { w: 1080, h: 1920 }
-    const box = (x: number, y: number): { x: number; y: number; w: number; h: number } => ({
-      x,
-      y,
-      w: 200,
-      h: 100
-    })
-    expect(coversPlatformUi('tiktok', size, box(100, 100))).toBe(false)
-    // Touching the edge of the strip is not under it.
-    expect(coversPlatformUi('tiktok', size, box(100, 1436))).toBe(false)
-    expect(coversPlatformUi('tiktok', size, box(100, 1440))).toBe(true)
-    expect(coversPlatformUi('tiktok', size, box(800, 100))).toBe(true)
-    // Each platform has its own line: 1500 clears Shorts and not Reels.
-    expect(coversPlatformUi('youtube-shorts', size, box(100, 1450))).toBe(false)
-    expect(coversPlatformUi('reels', size, box(100, 1450))).toBe(true)
+  const size = { w: 1080, h: 1920 }
+  const box = (x: number, y: number): { x: number; y: number; w: number; h: number } => ({
+    x,
+    y,
+    w: 200,
+    h: 100
+  })
+
+  it('says whether a box is under the title, the buttons, both or neither', () => {
+    expect(platformUiUnder('tiktok', size, box(100, 500))).toEqual([])
+    // Touching the edge of a strip is not under it.
+    expect(platformUiUnder('tiktok', size, box(100, 1436))).toEqual([])
+    expect(platformUiUnder('tiktok', size, box(100, 116))).toEqual([])
+    expect(platformUiUnder('tiktok', size, box(100, 1440))).toEqual(['buttons'])
+    expect(platformUiUnder('tiktok', size, box(800, 500))).toEqual(['buttons'])
+    expect(platformUiUnder('tiktok', size, box(100, 100))).toEqual(['title'])
+    expect(platformUiUnder('tiktok', size, box(800, 100))).toEqual(['title', 'buttons'])
+  })
+
+  it('gives each platform its own lines', () => {
+    // 0.02 of the height is in every top band; 200 px clears only TikTok's.
+    expect(platformUiUnder('youtube-shorts', size, box(100, 0.02 * 1920))).toEqual(['title'])
+    expect(platformUiUnder('tiktok', size, box(100, 200))).toEqual([])
+    expect(platformUiUnder('youtube-shorts', size, box(100, 200))).toEqual(['title'])
+    // 1300 clears Reels at the bottom and not Shorts.
+    expect(platformUiUnder('reels', size, box(100, 1300))).toEqual([])
+    expect(platformUiUnder('youtube-shorts', size, box(100, 1300))).toEqual(['buttons'])
   })
 
   it('a text box starts at x/y of the frame, one size tall per line', () => {

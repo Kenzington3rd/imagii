@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vitest'
 import type { Clip, PlatformId } from '@shared/clip'
 import type { CustomPreset } from '@shared/customPresets'
+import { NEW_OVERLAY_Y } from '@shared/safeZone'
 import { findSafeZoneIssues } from './ExportPanel'
 
 /**
@@ -146,7 +147,29 @@ describe('findSafeZoneIssues: text under app buttons (T-133)', () => {
   })
 
   it('stays quiet for text clear of the strips, and at the new-overlay position', () => {
-    expect(covered(withText(['tiktok', 'reels', 'youtube-shorts'], { y: 0.7 }))).toEqual([])
+    const atStart = withText(['tiktok', 'reels', 'youtube-shorts'], {
+      y: NEW_OVERLAY_Y,
+      text: 'one\ntwo\nthree'
+    })
+    expect(covered(atStart)).toEqual([])
+  })
+
+  it('names the title when text is under the top band (T-137)', () => {
+    expect(covered(withText(['youtube-shorts'], { y: 0.02 }))).toEqual([
+      '"Title" sits under Shorts\' title.'
+    ])
+    expect(covered(withText(['tiktok', 'youtube-shorts'], { y: 0.02 }))).toEqual([
+      '"Title" sits under TikTok\'s and Shorts\' titles.'
+    ])
+    // A platform that is not ticked is not checked: 0.08 is clear of TikTok only.
+    expect(covered(withText(['tiktok'], { y: 0.08 }))).toEqual([])
+  })
+
+  it('says both when text is in the top right corner (T-137)', () => {
+    expect(covered(withText(['reels'], { x: 0.9, y: 0.02 }))).toEqual([
+      '"Title" sits under Reels\' title.',
+      '"Title" sits under Reels\' buttons.'
+    ])
   })
 
   it('stays quiet when no target draws over the picture', () => {

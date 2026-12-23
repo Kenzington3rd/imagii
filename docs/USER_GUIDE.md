@@ -139,7 +139,9 @@ Drop a video in (or click **Choose file…**), then:
   platform's own shape, so nothing is ever stretched. A tall crop on a wide
   platform (or the reverse) loses its edges, and the export tells you so before
   it starts. **Crop guides**, beside the player, draws the 9:16, 1:1 and 4:5
-  shapes over the picture so you can see what each one keeps. **Export as GIF**
+  shapes over the picture so you can see what each one keeps. When TikTok, Reels
+  or Shorts is checked it also shades, roughly, what that app covers along the
+  top, bottom and right, and the export warns you about text left there. **Export as GIF**
   and **Compile clips** use the same crop: a GIF keeps the shape you drew, and a
   compilation takes the same centered cut of it to reach 16:9.
 - **Export** — check the platforms you post to: **YouTube**, **YouTube

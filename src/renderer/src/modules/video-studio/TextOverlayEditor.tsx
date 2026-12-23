@@ -4,6 +4,7 @@ import { clampDraft } from '@shared/clampDraft'
 import { OVERLAY_FONTS, overlayFontFor } from '@shared/fonts'
 import { handleGestureEndPointerUp, historyKeys, useVideoStore } from './store/videoStore'
 import { PanelHeader } from '../../components/PanelHeader'
+import { NEW_OVERLAY_Y } from '@shared/safeZone'
 
 type DraftNumberProps = Omit<
   InputHTMLAttributes<HTMLInputElement>,
@@ -107,8 +108,8 @@ export function TextOverlayEditor(): JSX.Element | null {
       sizePx: 48,
       colorHex: '#ffffff',
       x: 0.1,
-      // T-133: clear of the buttons TikTok, Reels and Shorts draw along the bottom.
-      y: 0.7,
+      // T-133: clear of what TikTok, Reels and Shorts draw over the picture.
+      y: NEW_OVERLAY_Y,
       startSec: clip.startSec,
       endSec: clip.endSec
     })

@@ -33,9 +33,14 @@ export function SafeZoneWarningModal(props: SafeZoneWarningModalProps): JSX.Elem
   const { open, affectedClips, onCancel, onContinue } = props
   const cropped = affectedClips.some((row) => row.clippedZones.length > 0)
   const covered = affectedClips.some((row) => (row.coveredText?.length ?? 0) > 0)
-  const title = cropped
-    ? 'Some platforms will crop the picture'
-    : 'Some text sits under app buttons'
+  // Text near the top is under a title, not a button; say which.
+  const underButtons = affectedClips.some((row) =>
+    row.coveredText?.some((line) => line.endsWith(' buttons.'))
+  )
+  const textTitle = underButtons
+    ? 'Some text sits under app buttons'
+    : 'Some text sits under app titles'
+  const title = cropped ? 'Some platforms will crop the picture' : textTitle
   return (
     <Modal
       open={open}
@@ -57,9 +62,9 @@ export function SafeZoneWarningModal(props: SafeZoneWarningModalProps): JSX.Elem
       ) : null}
       {covered ? (
         <p className="text-sm text-ink-base mb-3">
-          TikTok, Reels and Shorts draw their own buttons and caption over the bottom and right of
-          the video. To keep your text readable, cancel, then move it up or left under Text
-          overlays.
+          TikTok, Reels and Shorts draw their own titles, buttons and captions over the top, bottom
+          and right of the video. To keep your text readable, cancel, then move it toward the
+          middle under Text overlays.
         </p>
       ) : null}
       <p className="text-xs text-ink-muted mb-1.5">

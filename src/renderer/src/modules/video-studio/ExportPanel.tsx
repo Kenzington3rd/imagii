@@ -13,12 +13,13 @@ import { countOf } from '@shared/plural'
 import { captionsSkippedMessage } from '@shared/captions'
 import {
   computeCropBox,
-  coversPlatformUi,
   cropFrameSize,
   findClippedSafeZones,
   overlayTextBox,
   PLATFORM_UI_INSETS,
-  shortFormPlatforms
+  platformUiUnder,
+  shortFormPlatforms,
+  type ShortFormPlatform
 } from '@shared/safeZone'
 import { overlayFontFor } from '@shared/fonts'
 import { assertDefined } from '@shared/assert'
@@ -48,7 +49,7 @@ import { reportFailure } from '../../lib/reportFailure'
 export interface SafeZoneRow {
   clipName: string
   clippedZones: string[]
-  /** Text overlays an app's own buttons would sit on top of (T-133). */
+  /** Text overlays an app's own title or buttons would sit on top of (T-133). */
   coveredText?: string[]
 }
 
@@ -62,29 +63,36 @@ function lineWidth(line: string, font: string, sizePx: number): number {
   return ctx.measureText(line).width
 }
 
+/** "TikTok's, Reels' and Shorts'" */
+function joinedPossessives(platforms: ShortFormPlatform[]): string {
+  const names = platforms.map((p) => PLATFORM_UI_INSETS[p].possessive)
+  const last = names.pop()
+  return names.length > 0 ? `${names.join(', ')} and ${last}` : `${last}`
+}
+
 /** One plain line for each of the clip's text overlays that sits where a
- *  ticked short-form platform draws its own UI. */
+ *  ticked short-form platform draws its title, and one where it draws its
+ *  buttons. */
 function findCoveredText(clip: Clip, targets: PlatformInfo[]): string[] {
   const out: string[] = []
   for (const overlay of clip.textOverlays) {
     const text = overlay.text.trim()
     const shows = overlay.startSec < clip.endSec && overlay.endSec > clip.startSec
     if (!text || !shows) continue
-    const under = shortFormPlatforms(
-      targets.filter((t) => {
-        const frame = { w: t.width, h: t.height }
-        const box = overlayTextBox(overlay, frame, (line) =>
-          lineWidth(line, overlay.font, overlay.sizePx)
-        )
-        return shortFormPlatforms([t]).some((p) => coversPlatformUi(p, frame, box))
-      })
-    )
-    if (under.length === 0) continue
-    const names = under.map((p) => PLATFORM_UI_INSETS[p].possessive)
-    const last = names.pop()
-    const list = names.length > 0 ? `${names.join(', ')} and ${last}` : last
+    const hits = targets.flatMap((t) => {
+      const frame = { w: t.width, h: t.height }
+      const box = overlayTextBox(overlay, frame, (line) =>
+        lineWidth(line, overlay.font, overlay.sizePx)
+      )
+      return shortFormPlatforms([t]).map((p) => ({ p, under: platformUiUnder(p, frame, box) }))
+    })
     const name = text.length > 30 ? `${text.slice(0, 29)}…` : text
-    out.push(`"${name}" sits under ${list} buttons.`)
+    for (const part of ['title', 'buttons'] as const) {
+      const under = [...new Set(hits.filter((h) => h.under.includes(part)).map((h) => h.p))]
+      if (under.length === 0) continue
+      const what = part === 'title' && under.length > 1 ? 'titles' : part
+      out.push(`"${name}" sits under ${joinedPossessives(under)} ${what}.`)
+    }
   }
   return out
 }

@@ -54,7 +54,15 @@ export function SafeZoneOverlay({
   const tall = frameFor(9 / 16)
   const safe = platforms.map((p) => uiSafeRect(p, tall))
   const clearW = Math.min(tall.w, ...safe.map((r) => r.w))
-  const clearH = Math.min(tall.h, ...safe.map((r) => r.h))
+  const clearTop = Math.max(tall.y, ...safe.map((r) => r.y))
+  const clearBottom = Math.min(tall.y + tall.h, ...safe.map((r) => r.y + r.h))
+  // One label per band, naming every ticked platform: the top band is too
+  // short to stack them. The top one sits at the right, clear of "9:16".
+  const names = platforms.map((p) => PLATFORM_UI_INSETS[p].name).join(', ')
+  const bandLabels = [
+    { band: 'top', x: tall.x + tall.w - 4, y: Math.max(tall.y + 11, clearTop - 4), anchor: 'end' as const },
+    { band: 'bottom', x: tall.x + 4, y: clearBottom + 12, anchor: 'start' as const }
+  ]
 
   return (
     <div
@@ -65,16 +73,17 @@ export function SafeZoneOverlay({
         {platforms.length > 0 ? (
           <g data-ui-inset>
             <path
-              d={`M${tall.x} ${tall.y}h${tall.w}v${tall.h}h${-tall.w}z M${tall.x} ${tall.y}h${clearW}v${clearH}h${-clearW}z`}
+              d={`M${tall.x} ${tall.y}h${tall.w}v${tall.h}h${-tall.w}z M${tall.x} ${clearTop}h${clearW}v${clearBottom - clearTop}h${-clearW}z`}
               fillRule="evenodd"
               fill={SIGNAL_PINK}
               fillOpacity={0.3}
             />
-            {platforms.map((p, i) => (
+            {bandLabels.map((label) => (
               <text
-                key={p}
-                x={tall.x + 4}
-                y={tall.y + clearH + 12 * (i + 1)}
+                key={label.band}
+                x={label.x}
+                y={label.y}
+                textAnchor={label.anchor}
                 fontSize={11}
                 fontFamily="monospace"
                 fill={SIGNAL_PINK}
@@ -82,7 +91,7 @@ export function SafeZoneOverlay({
                 strokeWidth={3}
                 paintOrder="stroke"
               >
-                {PLATFORM_UI_INSETS[p].name}
+                {names}
               </text>
             ))}
           </g>

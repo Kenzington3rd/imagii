@@ -2372,4 +2372,9 @@ per page; one filled button per view) are read from the source by `inputClass.te
 - **Video - Export pre-flight modal (new "text under app buttons" case, same Cancel / Export anyway):** the
   same test reads the title and the line naming the overlay, and Cancel closes it. Export anyway runs the
   queue through the same handler the crop case drives in video-pipelines.spec.ts.
-- **Video - "+ Add text" (starts at 70% down):** the same test reads the preview's `top: 70%`.
+- **Video - "+ Add text" (starts at 60% down, T-137):** the same test reads the preview's `top: 60%`;
+  `ExportPanel.test.ts` holds that position clear of all three platforms.
+- **T-137 (top band):** the same E2E reads a "TikTok" label on each band, checks the clear area starts 6% down,
+  then puts the text at 0.02 and reads the "app titles" dialog and its line; it also ticks Shorts and reads
+  the joined "TikTok, Shorts" labels. Shorts' and Reels' figures and the both-lines corner case are
+  unit-covered.

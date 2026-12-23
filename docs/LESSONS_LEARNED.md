@@ -14,6 +14,28 @@ Entries are grouped by date. Most recent first.
 
 ---
 
+## 2026-12-22 — T-137: the guides called the top of a Short clear, and under-shaded its bottom
+
+**Symptoms.** A title placed at the top of a Short, inside the area "Crop guides" left clear, ended up under
+the app's own title bar. Shorts' title, channel and Subscribe button covered well above the shaded strip.
+
+**Root cause.** `PLATFORM_UI_INSETS` had no `top` at all, and Shorts' 18% bottom / 12% right were set in the
+T-133 ticket without being compared with any safe-zone checker.
+
+**Fix.** The table gains `top`; Shorts is 15% top, 30% bottom, 16% right; TikTok's and Reels' top bands are
+6% and 11%. `platformUiUnder` says whether text is under the title, the buttons or both, and the pre-flight
+words it that way. With the larger Shorts strip the old "+ Add text" position (70% down) was itself
+flagged, so new text now starts at 60% (`NEW_OVERLAY_Y`).
+
+**Test.** `safeZone.test.ts` "platform UI insets (T-133)", `ExportPanel.test.ts` "T-137" cases and the
+new-overlay position case, `video-core.spec.ts` "T-133: ...".
+
+**Lesson.** **A guide that under-shades is worse than none**, because the person trusts the clear area. Check
+figures that no platform publishes against more than one outside source, and re-check the app's own
+defaults whenever the figures move.
+
+---
+
 ## 2026-12-22 — T-136: the file size readout encoded the whole picture on the UI thread
 
 **Symptoms.** On a big document at 2x or 3x, the app stuttered a moment after every edit pause, while the

@@ -137,23 +137,25 @@ export function findClippedSafeZones(
 }
 
 /**
- * T-133 — how much of a 9:16 picture the short-form apps cover with their own
- * caption, buttons and progress bar, as fractions of the frame.
+ * T-133/T-137 — how much of a 9:16 picture the short-form apps cover with their
+ * own tabs and title (top), caption and progress bar (bottom) and buttons
+ * (right), as fractions of the frame.
  *
- * These are approximate figures for an ordinary (organic) post, as set in the
- * T-133 ticket. The apps publish no fixed table for that. Where to re-check:
- * TikTok Ads Manager help, "TikTok Auction In-Feed Ads" (2026), which offers
- * safe-zone template files; Google Ads Help, answer 9128498, for Shorts; Meta
- * Business Help Center for Reels. Their guidance is for ads, which reserve
- * more than these numbers do.
+ * These are approximations. No platform publishes pixel values for an ordinary
+ * post; the figures follow what the published safe-zone checkers roughly agree
+ * on (Socialync, Revid, AdManage, Kapwing, Adaptlypost, read 2026-12-23). The
+ * apps change their layouts, so re-check there.
  */
 export const PLATFORM_UI_INSETS = {
-  tiktok: { name: 'TikTok', possessive: "TikTok's", bottom: 0.2, right: 0.12 },
-  reels: { name: 'Reels', possessive: "Reels'", bottom: 0.22, right: 0.1 },
-  'youtube-shorts': { name: 'Shorts', possessive: "Shorts'", bottom: 0.18, right: 0.12 }
+  tiktok: { name: 'TikTok', possessive: "TikTok's", top: 0.06, bottom: 0.2, right: 0.12 },
+  reels: { name: 'Reels', possessive: "Reels'", top: 0.11, bottom: 0.22, right: 0.1 },
+  'youtube-shorts': { name: 'Shorts', possessive: "Shorts'", top: 0.15, bottom: 0.3, right: 0.16 }
 } as const
 
 export type ShortFormPlatform = keyof typeof PLATFORM_UI_INSETS
+
+/** Where "+ Add text" puts a new overlay: the fraction of the height. */
+export const NEW_OVERLAY_Y = 0.6
 
 /** The platforms among these export targets that draw over the picture: a
  *  short-form one, exported tall. Each is listed once. */
@@ -170,18 +172,27 @@ export function shortFormPlatforms(
 /** The part of a 9:16 `frame` the platform leaves uncovered. */
 export function uiSafeRect(platform: ShortFormPlatform, frame: CropBox): CropBox {
   const inset = PLATFORM_UI_INSETS[platform]
-  return { x: frame.x, y: frame.y, w: frame.w * (1 - inset.right), h: frame.h * (1 - inset.bottom) }
+  return {
+    x: frame.x,
+    y: frame.y + frame.h * inset.top,
+    w: frame.w * (1 - inset.right),
+    h: frame.h * (1 - inset.top - inset.bottom)
+  }
 }
 
-/** True when `box` (in the frame's own pixels) reaches into a covered strip. */
-export function coversPlatformUi(
+/** What of the platform's `box` (in the frame's own pixels) reaches under: its
+ *  title along the top, its buttons along the bottom and right, or both. */
+export function platformUiUnder(
   platform: ShortFormPlatform,
   frame: { w: number; h: number },
   box: CropBox
-): boolean {
+): Array<'title' | 'buttons'> {
   const safe = uiSafeRect(platform, { x: 0, y: 0, w: frame.w, h: frame.h })
   const eps = 0.5
-  return box.x + box.w > safe.w + eps || box.y + box.h > safe.h + eps
+  const under: Array<'title' | 'buttons'> = []
+  if (box.y < safe.y - eps) under.push('title')
+  if (box.x + box.w > safe.w + eps || box.y + box.h > safe.y + safe.h + eps) under.push('buttons')
+  return under
 }
 
 /**

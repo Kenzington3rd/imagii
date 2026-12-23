@@ -1972,7 +1972,7 @@ test.describe('Video Studio core editing surface', () => {
       await expect(drawn).toHaveCSS('color', 'rgb(255, 204, 0)')
       await card.locator('li select').selectOption('Impact')
       await expect(drawn).toHaveCSS('font-family', /Impact/)
-      await expect(drawn).toHaveAttribute('style', /left: 10%; top: 70%/)
+      await expect(drawn).toHaveAttribute('style', /left: 10%; top: 60%/)
       // Every control sits inside its card, at the narrowest side column too.
       const row = await boxOf(card.locator('li'), 'overlay row')
       for (const control of await card.locator('li input, li select, li button').all()) {
@@ -2008,7 +2008,8 @@ test.describe('Video Studio core editing surface', () => {
 
       const shade = window.locator('[data-ui-inset]')
       await window.getByRole('checkbox', { name: 'Crop guides' }).check()
-      await expect(shade.locator('text')).toHaveText(['TikTok'])
+      // One label on the top band, one on the bottom.
+      await expect(shade.locator('text')).toHaveText(['TikTok', 'TikTok'])
       const picture = await videoContentBox(window)
       const shaded = await boxOf(shade.locator('path'), 'shaded strips')
       // The strips reach the bottom right corner of the centered 9:16 frame.
@@ -2016,7 +2017,17 @@ test.describe('Video Studio core editing surface', () => {
       expect(shaded.h).toBeGreaterThan(picture.h - 2)
       expect(shaded.w).toBeGreaterThan(frameW - 2)
       expect(shaded.w).toBeLessThan(frameW + 2)
+      // T-137: the clear hole starts 6% down, so TikTok's top band is shaded.
+      const [, frameTop, holeTop] = /^M\S+ (\S+?)h.* M\S+ (\S+?)h/.exec(
+        (await shade.locator('path').getAttribute('d')) ?? ''
+      ) ?? ['', 'NaN', 'NaN']
+      expect(Number(holeTop) - Number(frameTop)).toBeCloseTo(picture.h * 0.06, 0)
       await window.screenshot({ path: path.join(SCREENSHOTS, 'video-core-t133-shade.png') })
+
+      // Two platforms share one label per band.
+      await tile('YouTube Shorts').check()
+      await expect(shade.locator('text')).toHaveText(['TikTok, Shorts', 'TikTok, Shorts'])
+      await tile('YouTube Shorts').uncheck()
 
       // With a crop, the 9:16 frame is cut from the crop, as the export cuts it.
       const cropRow = window.locator('[data-tutorial="video-crop"]')
@@ -2030,7 +2041,7 @@ test.describe('Video Studio core editing surface', () => {
       // A new overlay starts clear of the buttons, so Export asks nothing yet.
       const card = overlayCard(window)
       await card.getByRole('button', { name: '+ Add text' }).click()
-      await expect(window.locator('[data-preview-overlay]')).toHaveAttribute('style', /top: 70%/)
+      await expect(window.locator('[data-preview-overlay]')).toHaveAttribute('style', /top: 60%/)
       await card.getByLabel('Text position down, 0 to 1').fill('0.85')
       await card.getByLabel('Text position down, 0 to 1').press('Enter')
 
@@ -2045,6 +2056,18 @@ test.describe('Video Studio core editing surface', () => {
         '"Your text here" sits under TikTok\'s buttons.'
       ])
       await window.screenshot({ path: path.join(SCREENSHOTS, 'video-core-t133-preflight.png') })
+      await modal.getByRole('button', { name: 'Cancel', exact: true }).click()
+      await expect(window.getByRole('dialog')).toHaveCount(0)
+
+      // T-137: text near the top is under the title, and the dialog says so.
+      await card.getByLabel('Text position down, 0 to 1').fill('0.02')
+      await card.getByLabel('Text position down, 0 to 1').press('Enter')
+      await exportPanel.getByRole('button', { name: 'Export 1' }).click()
+      await expect(modal.getByRole('heading', { name: 'Some text sits under app titles' }).last())
+        .toBeVisible()
+      await expect(modal.locator('li > div')).toHaveText([
+        '"Your text here" sits under TikTok\'s title.'
+      ])
       await modal.getByRole('button', { name: 'Cancel', exact: true }).click()
       await expect(window.getByRole('dialog')).toHaveCount(0)
 
