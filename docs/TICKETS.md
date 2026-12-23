@@ -1318,7 +1318,7 @@ IMG-PREC.
   `openModalCount` — `?` must stay live per T-72); E2E drives a letter
   key under an open coachmark and asserts the canvas did not change;
   existing hotkey and `?`-during-tutorial coverage green.
-- **Status:** open
+- **Status:** done (29bf594)
 
 ## T-76 — saving a result already on the board toasts "Saved to X" without saving
 
@@ -1335,7 +1335,7 @@ IMG-PREC.
   count, or a flag on the IPC result — pick and document); E2E drives
   the double save and asserts both toasts; the negative discriminates
   per round-21 protocol.
-- **Status:** open
+- **Status:** done (131ef62)
 
 ## T-77 — aria-modal is a promise the DOM does not keep: background stays in the AT tree
 
@@ -1353,7 +1353,7 @@ IMG-PREC.
   drops (stacked dialogs must not un-hide early); unit-pin the
   claim-count edge; E2E asserts the attribute toggles with the dialog
   lifecycle.
-- **Status:** open (backlog)
+- **Status:** done (7fbe336)
 
 ## T-78 — Audio and Image sliders have T-40's mirror-image bug: no undo coalescing at all
 
@@ -1374,7 +1374,7 @@ IMG-PREC.
   is one undo step and two consecutive drags are two; unit tests on
   both stores; E2E drives a real drag per studio and walks Undo once
   back to the pre-drag value; existing undo coverage green.
-- **Status:** open
+- **Status:** done (5c27663)
 
 ## T-79 — the launch-time thumbnail LRU deletes images boards still reference
 
@@ -2559,7 +2559,7 @@ IMG-PREC.
   once, and Contrast alone returns to its pre-drag value (red first
   against the blur version); existing colour-grade undo coverage
   green; LESSONS.
-- **Status:** open
+- **Status:** done (45482ee)
 
 ## T-126 — typed fields record an undo step per keystroke
 
@@ -2577,7 +2577,7 @@ IMG-PREC.
   = one step; E2E types a layer name, tabs away, presses Ctrl+Z once
   and the name is back to what it was; existing coverage green;
   LESSONS.
-- **Status:** open
+- **Status:** done (8e4890d)
 
 ## T-127 — Ctrl+V adds an image layer behind an open dialog or coachmark
 
@@ -2591,7 +2591,7 @@ IMG-PREC.
   paste under an open coachmark adds no layer and the same paste after
   closing it does (red first); existing paste coverage green; LESSONS
   and a ledger row.
-- **Status:** open
+- **Status:** done (791e245)
 
 ## T-128 — one control's blur ends another control's gesture
 
@@ -2611,11 +2611,28 @@ IMG-PREC.
   focus the clip-name field, drag the speed slider, Ctrl+Z once, the
   whole drag is undone and the name is untouched (red first);
   existing undo coverage green; LESSONS.
-- **Status:** open
+- **Status:** done (cfedd5e)
 
 ---
 
 ## Done
+
+Round 59 — the four tickets left open before the review, and the
+four their fixes uncovered. T-75: studio hotkeys and Ctrl+Z are
+inert under a tutorial coachmark (the claim stack's
+`hasDialogClaim()`, not `openModalCount`); T-127: so is Ctrl+V.
+T-76: saving a picture already on a board says `Already on "X"`
+instead of claiming a write, and pushes no undo step. T-77: the app
+root is `inert` while any dialog claim is live, so a screen
+reader's browse cursor cannot walk out of a dialog; Modal, the
+coachmark and the toaster portal to `document.body` to stay live.
+T-78, T-125, T-126, T-128: one gesture is one undo step everywhere
+— audio and image sliders, the video colour sliders, every typed
+field, and a drag begun while another control has focus — through
+one `recordStep`/`endGestureFor(key)` pair in `src/shared/undoHistory.ts`
+that every store uses; Ctrl+Z works with a slider focused. Expedite:
+verify 2559/2559 (129 files), test:media 154 passed, 8 skipped, full Playwright
+219/219 under xvfb.
 
 Round 58 — the 2026-12-22 full review, as tickets and fixes:
 T-107 to T-124 (folding T-98, T-99, T-100, T-101, T-104, T-105,
