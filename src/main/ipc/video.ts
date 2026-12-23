@@ -47,6 +47,7 @@ import { isValidTextOverlay } from '../../shared/projectValidation'
 import { CAPTIONS_MISSING_MESSAGE, isValidCaptionStyle } from '../../shared/captions'
 
 const REFRAME_POSITIONS = ['left', 'center', 'right'] as const
+const REFRAME_LAYOUTS = ['strip', 'stacked'] as const
 const PIP_POSITIONS = ['top-left', 'top-right', 'bottom-left', 'bottom-right'] as const
 
 // Round 17 B2/B4/B5: validate a renderer-supplied job id (same alphabet as
@@ -314,6 +315,9 @@ export function registerVideoIpc(): void {
         sourcePath: string
         outDir: string
         position: 'left' | 'center' | 'right'
+        layout?: 'strip' | 'stacked'
+        facecam?: CropRect
+        gameplay?: CropRect
         clip: Clip
         watermark?: WatermarkSpec | null
         targetWidth: number
@@ -327,6 +331,14 @@ export function registerVideoIpc(): void {
       assertSafeAbsolutePath(params.sourcePath, 'sourcePath')
       assertSafeAbsolutePath(params.outDir, 'outDir')
       assertEnum(params.position, REFRAME_POSITIONS, 'position')
+      if (params.layout !== undefined) assertEnum(params.layout, REFRAME_LAYOUTS, 'layout')
+      if (params.layout === 'stacked') {
+        // T-129: both boxes become `crop=` args, and both must be there.
+        assertPlainObject(params.facecam, 'facecam')
+        assertPlainObject(params.gameplay, 'gameplay')
+        assertOptionalCropRect(params.facecam, 'facecam')
+        assertOptionalCropRect(params.gameplay, 'gameplay')
+      }
       assertPlainObject(params.clip, 'clip')
       assertClipRecipe(params.clip, 'clip')
       assert(typeof params.clip.name === 'string', 'clip.name must be a string')
@@ -342,6 +354,9 @@ export function registerVideoIpc(): void {
         sourcePath: params.sourcePath,
         outDir: params.outDir,
         position: params.position,
+        layout: params.layout,
+        facecam: params.facecam,
+        gameplay: params.gameplay,
         clip: { ...params.clip, textOverlays: params.clip.textOverlays ?? [] },
         watermark: pickWatermark(params.watermark),
         outputWidth: params.targetWidth,

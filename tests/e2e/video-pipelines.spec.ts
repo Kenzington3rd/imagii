@@ -3258,6 +3258,123 @@ test.describe('single-output panels', () => {
     }
   })
 
+  test('reframe: "Facecam over gameplay" stacks the two boxes the user drags (T-129)', async () => {
+    test.setTimeout(600_000)
+    // Blue picture, red where the webcam is (TOP RIGHT, not the box's starting
+    // corner) and green on the left of the game: only dragged boxes read them.
+    const src = path.join(root, 'facecam.mp4')
+    await ffmpeg([
+      '-y',
+      '-f', 'lavfi',
+      '-i',
+      'color=c=blue:s=640x360:r=15:d=2,drawbox=x=440:y=0:w=200:h=140:color=red:t=fill,' +
+        'drawbox=x=0:y=0:w=320:h=360:color=0x00ff00:t=fill',
+      '-c:v', 'libx264', '-preset', 'ultrafast', '-pix_fmt', 'yuv420p', src
+    ])
+    const studio = await launchWithVideo('facecam', src)
+    const { app, window, outDir } = studio
+    try {
+      await stubDialogs(app, { open: [outDir] })
+      await stubShellReveal(app)
+      const card = reframeCard(window)
+      const cam = window.locator('.reframe-box-facecam')
+      const game = window.locator('.reframe-box-gameplay')
+      const layout = card.getByRole('button', { name: 'Facecam over gameplay' })
+      const center = card.getByRole('button', { name: 'Center', exact: true })
+      await expect(cam).toHaveCount(0)
+      await layout.click()
+      await expect(layout).toHaveAttribute('aria-pressed', 'true')
+      await expect(card).toContainText('and Shorts. It stacks the two boxes you place')
+      await expect(center).toHaveAttribute('aria-pressed', 'false')
+      await expect(cam).toHaveText('Facecam')
+      await expect(game).toHaveText('Gameplay')
+
+      const box = async (l: Locator) => (await l.boundingBox())!
+      const picture = await box(window.locator('video'))
+      const drag = async (fromX: number, fromY: number, dx: number, dy: number) => {
+        await window.mouse.move(fromX, fromY)
+        await window.mouse.down()
+        await window.mouse.move(fromX + dx, fromY + dy, { steps: 8 })
+        await window.mouse.up()
+      }
+      const start = await box(cam)
+      expect(start.x - picture.x).toBeLessThan(3)
+      expect(start.y - picture.y).toBeLessThan(3)
+
+      // ── drag: facecam to the far right, gameplay to the far left ──
+      await drag(start.x + start.width / 2, start.y + start.height / 2, 2000, 0)
+      await expect.poll(async () => (await box(cam)).x).toBeGreaterThan(start.x + 100)
+      const parked = await box(cam)
+      // One drag is one undo step.
+      await window.keyboard.press('Control+z')
+      await expect.poll(async () => (await box(cam)).x).toBeLessThan(start.x + 3)
+      await window.keyboard.press('Control+y')
+      await expect.poll(async () => (await box(cam)).x).toBeGreaterThan(start.x + 100)
+      const g = await box(game)
+      await drag(g.x + g.width / 2, g.y + g.height * 0.7, -2000, 0)
+      await expect.poll(async () => (await box(game)).x).toBeLessThan(g.x - 50)
+
+      // ── resize: a corner drag shrinks the facecam box and keeps its shape ──
+      await drag(parked.x + 2, parked.y + parked.height - 2, parked.width * 0.15, -parked.height * 0.15)
+      await expect.poll(async () => (await box(cam)).width).toBeLessThan(parked.width - 5)
+      const sized = await box(cam)
+      expect(sized.width / sized.height).toBeCloseTo(1080 / 640, 1)
+
+      // ── a strip hides the boxes and keeps them for next time ──
+      await center.click()
+      await expect(cam).toHaveCount(0)
+      await layout.click()
+      expect((await box(cam)).x).toBeCloseTo(sized.x, 0)
+      expect((await box(cam)).width).toBeCloseTo(sized.width, 0)
+
+      // ── the preview draws the two boxes stacked ──
+      const preview = window.locator('.card').filter({ hasText: 'Output preview' })
+      await expect(preview.getByText('your facecam over your gameplay', { exact: false })).toBeVisible()
+      const sample = (): Promise<string[]> =>
+        preview.locator('canvas').evaluate((el) => {
+          const c = el as HTMLCanvasElement
+          const ctx = c.getContext('2d')!
+          return [1 / 6, 2 / 3].map((at) => {
+            const [r, gr, b] = ctx.getImageData(c.width / 2, c.height * at, 1, 1).data
+            return r! > 200 && gr! < 80 ? 'red' : gr! > 200 && r! < 80 ? 'green' : `${r},${gr},${b}`
+          })
+        })
+      await expect.poll(sample).toEqual(['red', 'green'])
+      await preview.getByRole('combobox', { name: 'Preview platform' }).selectOption('youtube')
+      await expect(
+        preview.getByText('Pick a vertical platform above', { exact: false })
+      ).toBeVisible()
+
+      // ── export ──
+      await card.getByRole('button', { name: 'Choose folder…' }).click()
+      await card.getByRole('button', { name: 'Reframe to 9:16' }).click()
+      const output = path.join(outDir, 'facecam_Clip 1_vertical_stacked.mp4')
+      await expectToast(window, 'Saved the vertical version')
+      await expectRevealToast(window, app, output)
+      const v = videoStream(await ffprobeJson(output))
+      expect([v.width, v.height]).toEqual([1080, 1920])
+      const pixel = async (x: number, y: number): Promise<number[]> => {
+        const rgb = path.join(root, `px-${x}-${y}.rgb`)
+        await ffmpeg([
+          '-y', '-ss', '0.5', '-i', output, '-frames:v', '1',
+          '-vf', `crop=2:2:${x}:${y}`, '-f', 'rawvideo', '-pix_fmt', 'rgb24', rgb
+        ])
+        return [...readFileSync(rgb).subarray(0, 3)]
+      }
+      for (const [x, y] of [[20, 20], [1060, 620]]) {
+        const [r, gr] = await pixel(x!, y!)
+        expect([r! > 200, gr! < 80], `red facecam at ${x},${y}`).toEqual([true, true])
+      }
+      for (const [x, y] of [[20, 660], [1060, 1900]]) {
+        const [r, gr] = await pixel(x!, y!)
+        expect([gr! > 200, r! < 80], `green gameplay at ${x},${y}`).toEqual([true, true])
+      }
+      await window.screenshot({ path: path.join(SCREENSHOTS, 'pipelines-facecam-stacked.png') })
+    } finally {
+      await app.close()
+    }
+  })
+
   test('gif: the three selects drive the palette job, and the file is named after them', async () => {
     test.setTimeout(600_000)
     const studio = await launchWithVideo('gif')

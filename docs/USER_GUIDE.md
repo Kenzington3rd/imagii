@@ -171,7 +171,10 @@ Drop a video in (or click **Choose file…**), then:
   beside your excerpts. **Ctrl+Z** brings it back.
 - **Reframe to 9:16 (center crop)** — cuts a vertical 9:16 strip (1080×1920)
   for TikTok, Reels, and Shorts. Pick **Left**, **Center**, or **Right**. It
-  doesn't track faces or action.
+  doesn't track faces or action. Got a webcam in a corner? Pick **Facecam over
+  gameplay**, then drag the two boxes on the player onto your webcam and your
+  game: the webcam goes in the top third, the game below. This changes the
+  Reframe file only, not the platform exports.
 - **Captions** — transcribes the speech, then saves an `.srt` or burns styled
   captions into a new MP4. Captions are English only. They burn into the
   original video, not the platform exports. **Size** is a scale, not pixels:

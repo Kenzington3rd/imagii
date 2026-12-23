@@ -5,7 +5,14 @@ import type { VideoProbe } from '@shared/api'
 import type { ChatSpike } from '@shared/chatLog'
 import { DEFAULT_COLOR_GRADE, nextClipName } from '@shared/clip'
 import { NON_TEXT_INPUT_TYPES, endGestureFor, recordStep } from '@shared/undoHistory'
-import type { Clip, ColorGrade, CropRect, PlatformId, TextOverlay } from '@shared/clip'
+import type {
+  Clip,
+  ColorGrade,
+  CropRect,
+  PlatformId,
+  ReframeLayout,
+  TextOverlay
+} from '@shared/clip'
 import { DEFAULT_CAPTION_STYLE } from '@shared/captions'
 import type {
   CaptionSegment,
@@ -126,6 +133,7 @@ interface VideoStudioState {
   setClipAutoZoom: (id: string, on: boolean) => void
   setClipHypeShake: (id: string, on: boolean) => void
   setClipCrop: (id: string, cropRect: CropRect | null) => void
+  setClipReframeLayout: (id: string, reframeLayout: ReframeLayout) => void
   addTextOverlay: (id: string, overlay: Omit<TextOverlay, 'id'>) => void
   updateTextOverlay: (clipId: string, overlayId: string, patch: Partial<TextOverlay>) => void
   removeTextOverlay: (clipId: string, overlayId: string) => void
@@ -226,6 +234,7 @@ export function isPristineWholeVideoClip(clip: Clip, durationSec: number): boole
     clip.startSec === 0 &&
     clip.endSec === durationSec &&
     !clip.cropRect &&
+    !clip.reframeLayout &&
     clip.textOverlays.length === 0 &&
     gradeUntouched &&
     (clip.speedMultiplier === undefined || clip.speedMultiplier === 1) &&
@@ -524,6 +533,11 @@ export const useVideoStore = create<VideoStudioState>((set, get) => {
       set({
         ...snapshot(`crop:${id}`),
         clips: get().clips.map((c) => (c.id === id ? { ...c, cropRect } : c))
+      }),
+    setClipReframeLayout: (id, reframeLayout) =>
+      set({
+        ...snapshot(`reframe:${id}`),
+        clips: get().clips.map((c) => (c.id === id ? { ...c, reframeLayout } : c))
       }),
     addTextOverlay: (id, overlay) =>
       set({

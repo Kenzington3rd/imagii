@@ -50,6 +50,15 @@ export const DEFAULT_COLOR_GRADE: ColorGrade = {
   temperature: 0
 }
 
+/** T-129: the two boxes of the "Facecam over gameplay" vertical layout, as
+ *  fractions of the source picture. `stacked: false` keeps the boxes the user
+ *  placed while one of the strip layouts is chosen. */
+export interface ReframeLayout {
+  stacked: boolean
+  facecam: CropRect
+  gameplay: CropRect
+}
+
 export interface Clip {
   id: string
   name: string
@@ -70,6 +79,8 @@ export interface Clip {
   /** Source seconds where the highlight scanner heard the loud moment (T-119).
    *  The clip starts before it, so the hook badge is measured from here. */
   peakSec?: number
+  /** Absent means a Reframe strip (T-129). */
+  reframeLayout?: ReframeLayout
 }
 
 /** The parts of a clip that change what its output looks and sounds like. */

@@ -1,5 +1,12 @@
 import { Rnd } from 'react-rnd'
 import type { CropBox } from '@shared/safeZone'
+import type { CropRect } from '@shared/clip'
+import {
+  FACECAM_SLOT_ASPECT,
+  GAMEPLAY_SLOT_ASPECT,
+  isStacked,
+  reframeBoxes
+} from '@shared/reframeLayout'
 import { useVideoStore } from './store/videoStore'
 import { BG_BASE, withAlpha } from '../../styles/tokens'
 
@@ -196,6 +203,96 @@ export function CropOverlay({ rect, aspect }: CropOverlayProps): JSX.Element | n
           boxSizing: 'border-box'
         }}
       />
+    </div>
+  )
+}
+
+/** Drawn in this order, so the facecam stays on top where the two overlap. */
+const REFRAME_BOXES = [
+  {
+    key: 'gameplay',
+    label: 'Gameplay',
+    aspect: GAMEPLAY_SLOT_ASPECT,
+    border: 'border-ink-base',
+    chip: 'bg-ink-base'
+  },
+  {
+    key: 'facecam',
+    label: 'Facecam',
+    aspect: FACECAM_SLOT_ASPECT,
+    border: 'border-accent',
+    chip: 'bg-accent'
+  }
+] as const
+
+/**
+ * T-129 — the two boxes of "Facecam over gameplay", dragged and resized like
+ * the crop rectangle above. Each is held to its slot's shape, so what is
+ * inside the box is what the file holds.
+ */
+export function ReframeBoxesOverlay({ rect }: { rect: CropBox | null }): JSX.Element | null {
+  const source = useVideoStore((s) => s.source)
+  const clips = useVideoStore((s) => s.clips)
+  const selectedClipId = useVideoStore((s) => s.selectedClipId)
+  const setLayout = useVideoStore((s) => s.setClipReframeLayout)
+  const endGesture = useVideoStore((s) => s.endGesture)
+
+  const clip = clips.find((c) => c.id === selectedClipId) ?? null
+  if (!source || !clip || !isStacked(clip) || !rect || rect.w <= 0 || rect.h <= 0) return null
+  // Reframe, and so this layout, is offered for horizontal video only.
+  if (source.probe.width <= source.probe.height) return null
+  const activeClip = clip
+  const picture = rect
+  const boxes = reframeBoxes(clip, source.probe.width, source.probe.height)
+
+  function place(key: keyof typeof boxes, x: number, y: number, w: number, h: number): void {
+    const width = Math.min(1, w)
+    const height = Math.min(1, h)
+    const next: CropRect = {
+      x: Math.max(0, Math.min(1 - width, x)),
+      y: Math.max(0, Math.min(1 - height, y)),
+      w: width,
+      h: height
+    }
+    setLayout(activeClip.id, { stacked: true, ...boxes, [key]: next })
+    endGesture()
+  }
+
+  return (
+    <div
+      className="absolute pointer-events-none"
+      style={{ left: picture.x, top: picture.y, width: picture.w, height: picture.h }}
+    >
+      {REFRAME_BOXES.map(({ key, label, aspect, border, chip }) => {
+        const box = boxes[key]
+        return (
+          <Rnd
+            key={key}
+            bounds="parent"
+            lockAspectRatio={aspect}
+            position={{ x: box.x * picture.w, y: box.y * picture.h }}
+            size={{ width: box.w * picture.w, height: box.h * picture.h }}
+            onDragStop={(_e, d) => place(key, d.x / picture.w, d.y / picture.h, box.w, box.h)}
+            onResizeStop={(_e, _dir, ref, _delta, position) =>
+              place(
+                key,
+                position.x / picture.w,
+                position.y / picture.h,
+                ref.offsetWidth / picture.w,
+                ref.offsetHeight / picture.h
+              )
+            }
+            className={`reframe-box-${key} pointer-events-auto border-2 ${border}`}
+            // A dark edge outside the coloured one, so a box stays visible on
+            // footage of its own colour.
+            style={{ boxSizing: 'border-box', boxShadow: `0 0 0 1px ${BG_BASE}` }}
+          >
+            <span className={`absolute left-0 top-0 px-1 text-xs text-bg-base ${chip}`}>
+              {label}
+            </span>
+          </Rnd>
+        )
+      })}
     </div>
   )
 }

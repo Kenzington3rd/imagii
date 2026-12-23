@@ -111,6 +111,10 @@ export interface ImagiiApi {
       sourcePath: string
       outDir: string
       position: 'left' | 'center' | 'right'
+      /** T-129: 'stacked' puts the `facecam` box over the `gameplay` box. */
+      layout?: 'strip' | 'stacked'
+      facecam?: CropRect
+      gameplay?: CropRect
       /** The clip itself (T-120): its recipe and its name go into the file. */
       clip: Clip
       watermark?: WatermarkSpec | null

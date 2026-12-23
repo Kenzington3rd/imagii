@@ -3,7 +3,7 @@ import type { KeyboardEvent } from 'react'
 import { computeCropBox, type CropBox } from '@shared/safeZone'
 import { formatFps } from '@shared/units'
 import { playableDuration, useVideoStore } from './store/videoStore'
-import { CropControls, CropOverlay, type AspectMode } from './CropOverlay'
+import { CropControls, CropOverlay, ReframeBoxesOverlay, type AspectMode } from './CropOverlay'
 import { SafeZoneOverlay } from './SafeZoneOverlay'
 import { Icon } from '../../components/Icon'
 
@@ -326,6 +326,7 @@ export function Player({ onVideoElement }: PlayerProps): JSX.Element | null {
           controls={false}
         />
         {cropEnabled ? <CropOverlay rect={pictureRect} aspect={cropAspect} /> : null}
+        <ReframeBoxesOverlay rect={pictureRect} />
         <SafeZoneOverlay
           rect={pictureRect}
           show={showSafeZones}

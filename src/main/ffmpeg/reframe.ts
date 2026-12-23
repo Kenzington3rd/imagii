@@ -2,14 +2,27 @@ import { spawn, type ChildProcess } from 'node:child_process'
 import path from 'node:path'
 import { ffmpegPath, uniqueOutputPath } from './paths'
 import { probeVideo } from './probe'
-import { buildAudioSpeedFilter, buildVideoFilter, even } from './filters'
-import { encodeRate, PLATFORM_PRESETS } from './presets'
+import {
+  buildAudioSpeedFilter,
+  buildVideoFilter,
+  cropToFrame,
+  even,
+  type SourceDimensions,
+  type TextFileFor
+} from './filters'
+import { encodeRate, PLATFORM_PRESETS, type PlatformPreset } from './presets'
 import { safeFileBase } from './export'
 import { createTextFiles } from './textFiles'
 import { cancelledOr, killAsCancelled } from './cancelMark'
 import { guardOutput } from './partialOutput'
 import { CancelledError } from '../../shared/cancel'
-import { clipSpeed, type Clip, type ClipRecipe, type WatermarkSpec } from '../../shared/clip'
+import {
+  clipSpeed,
+  type Clip,
+  type ClipRecipe,
+  type CropRect,
+  type WatermarkSpec
+} from '../../shared/clip'
 
 export type ReframePosition = 'left' | 'center' | 'right'
 
@@ -18,6 +31,10 @@ export interface ReframeJobSpec {
   sourcePath: string
   outDir: string
   position: ReframePosition
+  /** T-129: 'stacked' puts `facecam` over `gameplay`; absent is the strip. */
+  layout?: 'strip' | 'stacked'
+  facecam?: CropRect
+  gameplay?: CropRect
   clip: ClipRecipe & Pick<Clip, 'name'>
   watermark?: WatermarkSpec | null
   outputWidth: number
@@ -56,6 +73,43 @@ function durationFromTimemark(t: string): number {
   return Number(m[1]) * 3600 + Number(m[2]) * 60 + Number(m[3])
 }
 
+/**
+ * T-129 — the facecam in the top third, the game below it, both cut from the
+ * same frame. Each box is cut to its slot's shape before it is scaled, so
+ * nothing is stretched or letterboxed. The clip's recipe then runs on the
+ * stacked frame through `buildVideoFilter`: text and the watermark keep their
+ * place on the 9:16 output, and colour, speed and effects cover both halves.
+ * The clip's manual crop is not used; the two boxes are the framing.
+ */
+export function buildStackedFilter(
+  clip: ClipRecipe & Pick<Clip, 'name'>,
+  preset: PlatformPreset,
+  source: SourceDimensions,
+  boxes: { facecam: CropRect; gameplay: CropRect },
+  watermark?: WatermarkSpec | null,
+  textFile?: TextFileFor
+): string {
+  const { width, height } = preset
+  const topHeight = even(height / 3)
+  const slot = (rect: CropRect, h: number): string =>
+    [...cropToFrame(rect, source, width / h), `scale=${width}:${h}:flags=lanczos`, 'setsar=1'].join(
+      ','
+    )
+  const recipe = buildVideoFilter(
+    { ...clip, cropRect: null },
+    preset,
+    { width, height },
+    watermark,
+    textFile
+  )
+  return [
+    'split=2[cam][game]',
+    `[cam]${slot(boxes.facecam, topHeight)}[top]`,
+    `[game]${slot(boxes.gameplay, height - topHeight)}[bottom]`,
+    `[top][bottom]vstack,${recipe}`
+  ].join(';')
+}
+
 export async function runReframe(
   spec: ReframeJobSpec,
   onProgress: (p: ReframeProgress) => void,
@@ -75,21 +129,24 @@ export async function runReframe(
   // T-120: the clip's own recipe, through the builder a platform export uses.
   // The position only says where the 9:16 strip sits inside the user's crop.
   const texts = createTextFiles()
-  const filter = buildVideoFilter(
-    spec.clip,
-    preset,
-    source,
-    spec.watermark,
-    texts.textFile,
-    spec.position
-  )
+  const stacked = spec.layout === 'stacked' && spec.facecam && spec.gameplay
+  const filter = stacked
+    ? buildStackedFilter(
+        spec.clip,
+        preset,
+        source,
+        { facecam: spec.facecam!, gameplay: spec.gameplay! },
+        spec.watermark,
+        texts.textFile
+      )
+    : buildVideoFilter(spec.clip, preset, source, spec.watermark, texts.textFile, spec.position)
   const speed = clipSpeed(spec.clip)
   const audioSpeed = buildAudioSpeedFilter(speed)
 
   const sourceBase = path.parse(spec.sourcePath).name
   const outputPath = await uniqueOutputPath(
     spec.outDir,
-    `${safeFileBase(sourceBase)}_${safeFileBase(spec.clip.name)}_vertical_${spec.position}.mp4`
+    `${safeFileBase(sourceBase)}_${safeFileBase(spec.clip.name)}_vertical_${stacked ? 'stacked' : spec.position}.mp4`
   )
 
   const args = [

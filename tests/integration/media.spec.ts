@@ -4674,6 +4674,67 @@ describe('Compile and Reframe run the clip the user built (real ffmpeg, T-120)',
   })
 })
 
+// T-129: every 9:16 strip cuts a corner webcam in half or loses it.
+describe('Reframe stacks the facecam over the gameplay (real ffmpeg, T-129)', () => {
+  // Blue game picture with a red "webcam" in the top-left corner.
+  const stack = async (jobId: string, extra: Partial<Clip> = {}) => {
+    const dir = await mkdtemp(path.join(workDir, 't129-'))
+    const src = path.join(dir, 'cam.mp4')
+    await ff([
+      '-y',
+      '-f', 'lavfi',
+      '-i', 'color=c=blue:s=1280x720:r=30:d=1,drawbox=x=0:y=0:w=320:h=200:color=red:t=fill',
+      '-c:v', 'libx264', '-preset', 'ultrafast', '-pix_fmt', 'yuv420p', src
+    ])
+    const spec = {
+      jobId,
+      sourcePath: src,
+      outDir: dir,
+      clip: makeClip({ id: jobId, name: 'Clip 1', startSec: 0, endSec: 1, ...extra }),
+      position: 'center' as const,
+      layout: 'stacked' as const,
+      facecam: { x: 0, y: 0, w: 0.25, h: 200 / 720 },
+      gameplay: { x: 0.2625, y: 0, w: 0.475, h: 1 },
+      outputWidth: 1080,
+      outputHeight: 1920
+    }
+    return (await runReframe(spec, () => {})).outputPath
+  }
+
+  it('the webcam box fills the top third and the game box the rest, square pixels', async () => {
+    const out = await stack('t129-stack')
+    const v = (await ffprobeJson(out)).streams.find((s) => s.codec_type === 'video')!
+    expect([v.width, v.height, v.sample_aspect_ratio]).toEqual([1080, 1920, '1:1'])
+    // Corners of each slot, a few pixels in: no letterbox, no bleed between them.
+    for (const [x, y] of [[8, 8], [540, 320], [1070, 630]]) {
+      const [r, , b] = await meanRgb(out, 0.5, x!, y!)
+      expect(r, `red at ${x},${y}`).toBeGreaterThan(200)
+      expect(b, `no blue at ${x},${y}`).toBeLessThan(60)
+    }
+    for (const [x, y] of [[8, 650], [540, 1280], [1070, 1910]]) {
+      const [r, , b] = await meanRgb(out, 0.5, x!, y!)
+      expect(b, `blue at ${x},${y}`).toBeGreaterThan(200)
+      expect(r, `no red at ${x},${y}`).toBeLessThan(60)
+    }
+    expect(path.basename(out)).toBe('cam_Clip 1_vertical_stacked.mp4')
+  })
+
+  it('keeps the clip recipe: a 2x, no-saturation clip is half as long and grey in both halves', async () => {
+    const out = await stack('t129-recipe', {
+      speedMultiplier: 2,
+      autoZoom: true,
+      hypeShake: true,
+      colorGrade: { brightness: 0, contrast: 1, saturation: 0, temperature: 0 }
+    })
+    const v = (await ffprobeJson(out)).streams.find((s) => s.codec_type === 'video')!
+    expect(Math.abs(Number(v.duration) - 0.5)).toBeLessThan(0.2)
+    for (const y of [320, 1280]) {
+      const rgb = await meanRgb(out, 0.2, 540, y)
+      expect(Math.max(...rgb) - Math.min(...rgb), `grey at y=${y}`).toBeLessThan(12)
+    }
+  })
+})
+
 // T-124: the GIF built its own chain (crop, speed, scale), so a graded or
 // captioned clip came out as a plain GIF.
 describe('a GIF runs the clip the user built (real ffmpeg, T-124)', () => {

@@ -8,6 +8,7 @@ import { reportFailure } from '../../lib/reportFailure'
 import { toastSaved } from '../../lib/savedToast'
 import { buildWatermark } from '@shared/watermark'
 import { cropFrameSize } from '@shared/safeZone'
+import { isStacked, reframeBoxes } from '@shared/reframeLayout'
 
 type ReframePosition = 'left' | 'center' | 'right'
 
@@ -24,6 +25,14 @@ const POSITIONS: Array<{ id: ReframePosition; label: string; hint: string }> = [
   { id: 'right', label: 'Right', hint: 'A 9:16 strip nearer the right edge' }
 ]
 
+function choiceClass(chosen: boolean): string {
+  return `px-2 py-1.5 text-xs rounded border ${
+    chosen
+      ? 'bg-accent text-bg-base border-accent'
+      : 'bg-bg-hover border-ink-dim/30 hover:border-accent'
+  }`
+}
+
 /** Plain words for the phase a reframe is in (never the raw id, T-100). */
 export function reframePhaseLabel(phase: string): string {
   if (phase === 'rendering') return 'Rendering…'
@@ -36,6 +45,8 @@ export function ReframePanel(): JSX.Element | null {
   const source = useVideoStore((s) => s.source)
   const clips = useVideoStore((s) => s.clips)
   const selectedClipId = useVideoStore((s) => s.selectedClipId)
+  const setLayout = useVideoStore((s) => s.setClipReframeLayout)
+  const endGesture = useVideoStore((s) => s.endGesture)
   const [position, setPosition] = useState<ReframePosition>('center')
   const [outDir, setOutDir] = useState<string | null>(null)
   // T-112: the running job (and the id its Cancel targets) outlives the panel.
@@ -57,9 +68,22 @@ export function ReframePanel(): JSX.Element | null {
   const frame = clip.cropRect
     ? cropFrameSize(source.probe.width, source.probe.height, clip.cropRect)
     : null
+  // T-129: the layout lives on the clip, with the boxes placed for it.
+  const stacked = isStacked(clip)
+  const boxes = reframeBoxes(clip, source.probe.width, source.probe.height)
+
+  /** A strip keeps the boxes, so choosing the layout again brings them back. */
+  function chooseStacked(on: boolean): void {
+    if (!clip || on === stacked) return
+    setLayout(clip.id, { ...boxes, stacked: on })
+    endGesture()
+  }
+
   const cropNote = !frame
     ? null
-    : frame.w / frame.h - 9 / 16 >= 0.01
+    : stacked
+      ? 'The two boxes decide what is kept. The crop you drew for this clip is not used here.'
+      : frame.w / frame.h - 9 / 16 >= 0.01
       ? 'The strip is cut from the crop you drew for this clip.'
       : 'Your crop is already 9:16 or narrower, so Left, Center and Right give the same result.'
 
@@ -93,6 +117,7 @@ export function ReframePanel(): JSX.Element | null {
         sourcePath: source.filePath,
         outDir: resolvedOutDir,
         position,
+        ...(stacked ? { layout: 'stacked' as const, ...boxes } : {}),
         clip,
         // The one Export saved, as Clip Kit reads it (T-85).
         watermark: buildWatermark(
@@ -125,12 +150,13 @@ export function ReframePanel(): JSX.Element | null {
           </span>
         }
       >
-        Reframe to 9:16 (center crop)
+        {stacked ? 'Reframe to 9:16 (stacked)' : 'Reframe to 9:16 (center crop)'}
       </PanelHeader>
       <p className="text-xs text-ink-dim">
-        Cuts the trimmed range into a vertical 9:16 version for TikTok, Reels, and Shorts.
-        It takes a fixed strip — it does not track faces or action. It keeps the clip's speed,
-        crop, color, text and effects, plus your watermark.
+        Cuts the trimmed range into a vertical 9:16 version for TikTok, Reels, and Shorts.{' '}
+        {stacked
+          ? "It stacks the two boxes you place; they stay put and do not track faces or action. It keeps the clip's speed, color, text and effects, plus your watermark."
+          : "It takes a fixed strip — it does not track faces or action. It keeps the clip's speed, crop, color, text and effects, plus your watermark."}
       </p>
       {cropNote ? <p className="text-xs text-ink-muted">{cropNote}</p> : null}
       <div className="grid grid-cols-3 gap-1.5">
@@ -138,18 +164,31 @@ export function ReframePanel(): JSX.Element | null {
           <button
             key={p.id}
             title={p.hint}
-            onClick={() => setPosition(p.id)}
-            aria-pressed={position === p.id}
-            className={`px-2 py-1.5 text-xs rounded border ${
-              position === p.id
-                ? 'bg-accent text-bg-base border-accent'
-                : 'bg-bg-hover border-ink-dim/30 hover:border-accent'
-            }`}
+            onClick={() => {
+              setPosition(p.id)
+              chooseStacked(false)
+            }}
+            aria-pressed={!stacked && position === p.id}
+            className={choiceClass(!stacked && position === p.id)}
           >
             {p.label}
           </button>
         ))}
+        <button
+          title="Your webcam on top, the game below"
+          onClick={() => chooseStacked(true)}
+          aria-pressed={stacked}
+          className={`col-span-3 ${choiceClass(stacked)}`}
+        >
+          Facecam over gameplay
+        </button>
       </div>
+      {stacked ? (
+        <p className="text-xs text-ink-muted">
+          Your webcam on top, the game below. On the player, drag the Facecam box onto your
+          webcam and the Gameplay box onto the game. Drag a corner to resize.
+        </p>
+      ) : null}
       <div className="flex items-center gap-2">
         <button className="btn-ghost px-3 py-1.5 text-xs" onClick={pickDir}>
           <OutputDirLabel outDir={outDir} />

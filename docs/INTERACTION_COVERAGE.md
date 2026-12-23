@@ -2346,3 +2346,18 @@ per page; one filled button per view) are read from the source by `inputClass.te
   KB/MB wording, the 2,000,000 threshold, shape). Red-first: no readout element, none of the functions.
 - **DISPOSITION, not driven end to end:** the "Try a lower Quality or a smaller Scale." sentence (a JPG
   over 2 MB) and the emote pack's "in all" total; the sentence is pinned in the unit test.
+
+## Dispositions — T-129 (Reframe layout "Facecam over gameplay")
+
+- **Video 4k ReframePanel - "Facecam over gameplay" button (NEW):** video-pipelines.spec.ts 'reframe: "Facecam
+  over gameplay" stacks the two boxes…' (`aria-pressed`, the boxes appear, Center hides them and choosing the
+  layout again brings them back where they were). The export writes `<source>_<clip>_vertical_stacked.mp4`;
+  the test reads red from its top third and green below. media.spec.ts "Reframe stacks the facecam over the
+  gameplay".
+- **Video 4a Player - Facecam and Gameplay boxes, drag and resize (NEW):** same E2E, real mouse: both boxes are
+  dragged (the exported pixels prove it), one drag is one undo and redo step, and a corner resize of the Facecam
+  box keeps the slot's shape. Resizing the Gameplay box shares the code and has no drag of its own. Like the
+  crop rectangle, the boxes are pointer-only.
+- **Video 4k Output preview - stacked picture and its sentence (changed):** same E2E reads the canvas (red over
+  green) and, on YouTube, the line that says to pick a vertical platform. Platform exports and Clip Kit do not
+  use this layout, which the preview's sentence says.

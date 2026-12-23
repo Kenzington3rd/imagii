@@ -57,6 +57,23 @@ the file size…" (nudge, Use JPG, written file within 10% of the readout).
 **Lesson.** **If the destination has a limit, say where the file stands before it is written.** And a
 value read off a canvas goes stale without the document changing: listen for what actually repaints it.
 
+## 2026-12-22 — T-129: every 9:16 strip cut the webcam in half, so a gaming clip needs two pictures, not one
+
+**Symptoms.** A streamer with a corner webcam could not make a vertical clip that kept both their face and the game:
+Left, Center and Right each take one full-height strip.
+
+**Fix.** A fourth Reframe layout, "Facecam over gameplay". Two boxes on the player, held to their slot shapes, are
+stored on the clip (`reframeLayout`; absent means a strip, and choosing a strip keeps the boxes). `buildStackedFilter`
+cuts, scales and `vstack`s them into 1080x1920, then hands the stacked frame to `buildVideoFilter`, so text and the
+watermark keep their place on the output and colour, speed and effects cover both halves.
+
+**Test.** `media.spec.ts` "Reframe stacks the facecam over the gameplay" (red on the strip path:
+`red at 8,8: expected 0 to be greater than 200`), `reframe.test.ts`, `reframeLayout.test.ts`, and the
+`video-pipelines.spec.ts` T-129 case, which drags both boxes and reads the exported pixels.
+
+**Lesson.** **Composite first, decorate second.** Running the clip's recipe on the composed frame reused the one
+builder; running it on the source would have cropped the text the user had placed for the output.
+
 ---
 
 ## 2026-12-22 — T-103: the template's own stand-in words shipped without a word, and there was no way to say what exports
