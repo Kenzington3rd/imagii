@@ -374,6 +374,46 @@ export function buildVideoFilter(
   return parts.join(',')
 }
 
+/**
+ * T-129 — the facecam in the top third, the game below it, both cut from the
+ * same frame. Reframe and, for 9:16 files, platform export (T-138) use it. Each box is cut to its slot's shape before it is scaled, so
+ * nothing is stretched or letterboxed. The clip's recipe then runs on the
+ * stacked frame through `buildVideoFilter`: text and the watermark keep their
+ * place on the 9:16 output, and colour, speed and effects cover both halves.
+ * The clip's manual crop is not used; the two boxes are the framing.
+ */
+export function buildStackedFilter(
+  clip: ClipRecipe & Pick<Clip, 'name'>,
+  preset: PlatformPreset,
+  source: SourceDimensions,
+  boxes: { facecam: CropRect; gameplay: CropRect },
+  watermark?: WatermarkSpec | null,
+  textFile?: TextFileFor,
+  captions?: { srtPath: string; forceStyle: string }
+): string {
+  const { width, height } = preset
+  const topHeight = even(height / 3)
+  const slot = (rect: CropRect, h: number): string =>
+    [...cropToFrame(rect, source, width / h), `scale=${width}:${h}:flags=lanczos`, 'setsar=1'].join(
+      ','
+    )
+  const recipe = buildVideoFilter(
+    { ...clip, cropRect: null },
+    preset,
+    { width, height },
+    watermark,
+    textFile,
+    'center',
+    captions
+  )
+  return [
+    'split=2[cam][game]',
+    `[cam]${slot(boxes.facecam, topHeight)}[top]`,
+    `[game]${slot(boxes.gameplay, height - topHeight)}[bottom]`,
+    `[top][bottom]vstack,${recipe}`
+  ].join(';')
+}
+
 export function buildAudioSpeedFilter(speed: number): string {
   if (!Number.isFinite(speed) || speed <= 0 || speed === 1) return ''
   // atempo accepts 0.5-2.0; chain for larger ratios

@@ -2357,8 +2357,19 @@ per page; one filled button per view) are read from the source by `inputClass.te
   box keeps the slot's shape. Resizing the Gameplay box shares the code and has no drag of its own. Like the
   crop rectangle, the boxes are pointer-only.
 - **Video 4k Output preview - stacked picture and its sentence (changed):** same E2E reads the canvas (red over
-  green) and, on YouTube, the line that says to pick a vertical platform. Platform exports and Clip Kit do not
-  use this layout, which the preview's sentence says.
+  green) and, on YouTube, the line that says to pick a vertical platform. Since T-138 the
+  9:16 platform exports and Clip Kit use this layout too (below).
+
+## Dispositions — T-138 (stacked layout in platform exports)
+
+- **Video 4t ExportPanel - Export button, stacked clip (changed):** the video-pipelines.spec.ts "Facecam over
+  gameplay" case ticks TikTok, sees no "Wrong shape" on the grid, presses "Export 1 file" and reads red in the
+  top third and green below from the written file. media.spec.ts "Platform exports keep the stacked layout".
+- **Video 4p Clip Kit button, stacked clip (changed):** no new control; media.spec.ts runs the six jobs
+  `buildKitQueue` builds and reads which are stacked. The button's own run is the existing Clip Kit E2E.
+- **Video 4k Output preview sentence (changed):** read by the same facecam E2E.
+- **Video - Export pre-flight and grid verdicts (changed):** `ExportPanel.test.ts` and `presets.test.ts`
+  "stacked layout" cases; the grid's also in the E2E above. No E2E opens the pre-flight on a stacked clip.
 
 ## Dispositions — T-133 (platform UI safe zones)
 

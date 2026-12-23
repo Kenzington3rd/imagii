@@ -3281,7 +3281,7 @@ test.describe('single-output panels', () => {
     const studio = await launchWithVideo('facecam', src)
     const { app, window, outDir } = studio
     try {
-      await stubDialogs(app, { open: [outDir] })
+      await stubDialogs(app, { open: [outDir, outDir] })
       await stubShellReveal(app)
       const card = reframeCard(window)
       const cam = window.locator('.reframe-box-facecam')
@@ -3360,10 +3360,10 @@ test.describe('single-output panels', () => {
       await expectRevealToast(window, app, output)
       const v = videoStream(await ffprobeJson(output))
       expect([v.width, v.height]).toEqual([1080, 1920])
-      const pixel = async (x: number, y: number): Promise<number[]> => {
+      const pixel = async (x: number, y: number, file = output): Promise<number[]> => {
         const rgb = path.join(root, `px-${x}-${y}.rgb`)
         await ffmpeg([
-          '-y', '-ss', '0.5', '-i', output, '-frames:v', '1',
+          '-y', '-ss', '0.5', '-i', file, '-frames:v', '1',
           '-vf', `crop=2:2:${x}:${y}`, '-f', 'rawvideo', '-pix_fmt', 'rgb24', rgb
         ])
         return [...readFileSync(rgb).subarray(0, 3)]
@@ -3377,6 +3377,25 @@ test.describe('single-output panels', () => {
         expect([gr! > 200, r! < 80], `green gameplay at ${x},${y}`).toEqual([true, true])
       }
       await window.screenshot({ path: path.join(SCREENSHOTS, 'pipelines-facecam-stacked.png') })
+
+      // ── T-138: the Export panel's TikTok file is the same stack ──
+      const panel = exportCard(window)
+      await presetBox(window, 'TikTok').check()
+      await presetBox(window, 'YouTube').uncheck()
+      // Nothing is cut to a strip, so the grid must not say it is.
+      await expect(panel.getByText('Wrong shape', { exact: true })).toHaveCount(0)
+      await panel.getByRole('button', { name: 'Choose folder…' }).click()
+      await panel.getByRole('button', { name: 'Export 1 file' }).click()
+      const tiktok = path.join(outDir, 'facecam_Clip 1_tiktok.mp4')
+      // The file is there before it is finished; wait for the job to end.
+      await expect.poll(() => existsSync(tiktok), { timeout: 120_000 }).toBe(true)
+      await expect(panel.getByRole('button', { name: 'Export 1 file' })).toBeEnabled({
+        timeout: 120_000
+      })
+      const [topR, topG] = await pixel(540, 320, tiktok)
+      expect([topR! > 200, topG! < 80], 'red facecam in the top third').toEqual([true, true])
+      const [lowR, lowG] = await pixel(540, 1280, tiktok)
+      expect([lowG! > 200, lowR! < 80], 'green gameplay below it').toEqual([true, true])
     } finally {
       await app.close()
     }

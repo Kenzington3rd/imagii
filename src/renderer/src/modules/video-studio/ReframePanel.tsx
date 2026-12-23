@@ -83,7 +83,7 @@ export function ReframePanel(): JSX.Element | null {
   const cropNote = !frame
     ? null
     : stacked
-      ? 'The two boxes decide what is kept. The crop you drew for this clip is not used here.'
+      ? 'The two boxes decide what is kept. The crop you drew for this clip is not used for vertical files.'
       : frame.w / frame.h - 9 / 16 >= 0.01
       ? 'The strip is cut from the crop you drew for this clip.'
       : 'Your crop is already 9:16 or narrower, so Left, Center and Right give the same result.'
@@ -188,7 +188,8 @@ export function ReframePanel(): JSX.Element | null {
       {stacked ? (
         <p className="text-xs text-ink-muted">
           Your webcam on top, the game below. On the player, drag the Facecam box onto your
-          webcam and the Gameplay box onto the game. Drag a corner to resize.
+          webcam and the Gameplay box onto the game. Drag a corner to resize. Export and Clip Kit
+          use this layout for vertical files too.
         </p>
       ) : null}
       <div className="flex items-center gap-2">

@@ -411,3 +411,34 @@ describe('resolveEvenVolume (T-131)', () => {
     expect(resolveEvenVolume(true, [clip('youtube')])).toBe(true)
   })
 })
+
+// T-138: the grid judged a centre strip that a stacked clip is never cut to.
+describe('evaluateSuccess — a stacked layout (T-138)', () => {
+  const stacked: JudgedClip = {
+    ...clip(25),
+    reframeLayout: {
+      stacked: true,
+      facecam: { x: 0, y: 0, w: 0.25, h: 0.25 },
+      gameplay: { x: 0.25, y: 0, w: 0.5, h: 1 }
+    }
+  }
+
+  it('is not judged by the strip a 9:16 platform would otherwise cut', () => {
+    expect(evaluateSuccess(tiktok, stacked, W, H)).toMatchObject({ level: 'green', label: 'Great' })
+    // Even with a manual crop, which the stack does not use.
+    const cropped = { ...stacked, cropRect: { x: 0, y: 0, w: 0.5, h: 0.5 } }
+    expect(evaluateSuccess(tiktok, cropped, W, H).level).toBe('green')
+  })
+
+  it('says it will look soft when the gameplay box is smaller than its slot', () => {
+    expect(evaluateSuccess(tiktok, stacked, 1280, 720).reasons).toEqual([
+      'The picture is smaller than this output — it will be scaled up and look soft'
+    ])
+  })
+
+  it('leaves a wide platform judged as before', () => {
+    expect(evaluateSuccess(youtube, stacked, W, H)).toEqual(
+      evaluateSuccess(youtube, clip(25), W, H)
+    )
+  })
+})

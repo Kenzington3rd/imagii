@@ -58,3 +58,12 @@ export function reframeBoxes(
 export function isStacked(clip: Pick<Clip, 'reframeLayout'> | null | undefined): boolean {
   return clip?.reframeLayout?.stacked === true
 }
+
+/** T-138: is a file of this shape (width over height) made from the two boxes?
+ *  The stack is a 9:16 picture; other shapes keep the clip's crop. */
+export function usesStackedLayout(
+  clip: Pick<Clip, 'reframeLayout'> | null | undefined,
+  aspectRatio: number
+): boolean {
+  return isStacked(clip) && Math.abs(aspectRatio - 9 / 16) < 0.01
+}

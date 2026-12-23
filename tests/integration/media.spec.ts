@@ -4801,6 +4801,88 @@ describe('Reframe stacks the facecam over the gameplay (real ffmpeg, T-129)', ()
   })
 })
 
+// T-138: the layout held only in Reframe; the TikTok button cut a strip.
+describe('Platform exports keep the stacked layout (real ffmpeg, T-138)', () => {
+  // The T-129 source: blue game, red "webcam" in the top-left corner.
+  const stackedJob = async (
+    name: string,
+    preset: PlatformId
+  ): Promise<ExportJobSpec> => {
+    const dir = await mkdtemp(path.join(workDir, 't138-'))
+    const src = path.join(dir, 'cam.mp4')
+    await ff([
+      '-y',
+      '-f', 'lavfi',
+      '-i', 'color=c=blue:s=1280x720:r=30:d=1,drawbox=x=0:y=0:w=320:h=200:color=red:t=fill',
+      '-c:v', 'libx264', '-preset', 'ultrafast', '-pix_fmt', 'yuv420p', src
+    ])
+    const clip = makeClip({
+      id: name,
+      startSec: 0,
+      endSec: 1,
+      reframeLayout: {
+        stacked: true,
+        facecam: { x: 0, y: 0, w: 0.25, h: 200 / 720 },
+        gameplay: { x: 0.2625, y: 0, w: 0.475, h: 1 }
+      }
+    })
+    return { ...makeJob(src, preset, clip, name), outDir: dir }
+  }
+
+  it('a TikTok export has the webcam on top and the game below', async () => {
+    const { outputPath } = await runExportJob(await stackedJob('t138-tiktok', 'tiktok'), () => {})
+    const v = (await ffprobeJson(outputPath)).streams.find((s) => s.codec_type === 'video')!
+    expect([v.width, v.height, v.sample_aspect_ratio]).toEqual([1080, 1920, '1:1'])
+    for (const [x, y] of [[8, 8], [1070, 630]]) {
+      const [r, , b] = await meanRgb(outputPath, 0.5, x!, y!)
+      expect(r, `red at ${x},${y}`).toBeGreaterThan(200)
+      expect(b, `no blue at ${x},${y}`).toBeLessThan(60)
+    }
+    for (const [x, y] of [[8, 650], [1070, 1910]]) {
+      const [r, , b] = await meanRgb(outputPath, 0.5, x!, y!)
+      expect(b, `blue at ${x},${y}`).toBeGreaterThan(200)
+      expect(r, `no red at ${x},${y}`).toBeLessThan(60)
+    }
+  }, 120_000)
+
+  it('the Clip Kit stacks its three vertical files and leaves the three wide ones', async () => {
+    const base = await stackedJob('t138-kit', 'tiktok')
+    let n = 0
+    const jobs = buildKitQueue({
+      source: { filePath: base.sourcePath, width: 1280, height: 720 },
+      clip: base.clip,
+      kitDir: base.outDir,
+      safeName: 'Kit',
+      watermark: null,
+      newJobId: () => `job-t138-kit-${n++}`
+    })
+    const seen: Record<string, string> = {}
+    for (const job of jobs) {
+      const { outputPath } = await runExportJob(job, () => {})
+      const v = (await ffprobeJson(outputPath)).streams.find((s) => s.codec_type === 'video')!
+      // The top edge right of centre: game in the whole picture, webcam in the stack.
+      const [r] = await meanRgb(outputPath, 0.5, v.width! - 20, 8)
+      seen[job.preset] = r > 200 ? 'stacked' : 'whole'
+    }
+    expect(seen).toEqual({
+      youtube: 'whole',
+      'youtube-shorts': 'stacked',
+      reels: 'stacked',
+      tiktok: 'stacked',
+      twitter: 'whole',
+      facebook: 'whole'
+    })
+  }, 300_000)
+
+  it('a YouTube export of the same clip is the whole picture, not the stack', async () => {
+    const { outputPath } = await runExportJob(await stackedJob('t138-youtube', 'youtube'), () => {})
+    const [r] = await meanRgb(outputPath, 0.5, 8, 8)
+    const [, , b] = await meanRgb(outputPath, 0.5, 1900, 8)
+    expect(r, 'webcam still in its corner').toBeGreaterThan(200)
+    expect(b, 'game to the right of it').toBeGreaterThan(200)
+  }, 120_000)
+})
+
 // T-124: the GIF built its own chain (crop, speed, scale), so a graded or
 // captioned clip came out as a plain GIF.
 describe('a GIF runs the clip the user built (real ffmpeg, T-124)', () => {

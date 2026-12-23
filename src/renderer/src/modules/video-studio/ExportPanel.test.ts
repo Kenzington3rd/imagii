@@ -195,3 +195,19 @@ describe('findSafeZoneIssues: text under app buttons (T-133)', () => {
     expect(covered({ ...withText([]), customPresetIds: ['small'] }, [preset])).toHaveLength(1)
   })
 })
+
+// T-138: a stacked 9:16 file is not a centre cut, so nothing is "cut down" for it.
+describe('findSafeZoneIssues — a stacked layout (T-138)', () => {
+  const stacked: Clip = {
+    ...clip(['youtube', 'tiktok']),
+    reframeLayout: {
+      stacked: true,
+      facecam: { x: 0, y: 0, w: 0.25, h: 0.25 },
+      gameplay: { x: 0.25, y: 0, w: 0.5, h: 1 }
+    }
+  }
+
+  it('does not warn that the stacked TikTok file and the YouTube file cut each other down', () => {
+    expect(findSafeZoneIssues([stacked], 1920, 1080)).toEqual([])
+  })
+})

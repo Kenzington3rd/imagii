@@ -6,7 +6,8 @@ import {
   FACECAM_SLOT_ASPECT,
   GAMEPLAY_SLOT_ASPECT,
   isStacked,
-  reframeBoxes
+  reframeBoxes,
+  usesStackedLayout
 } from '@shared/reframeLayout'
 import { useVideoStore } from './store/videoStore'
 import { ALL_PLATFORM_IDS, PLATFORM_INFO } from './presets'
@@ -19,10 +20,6 @@ const PREVIEW_MAX_DIM = 240
 /** A seek lands within a frame of where it was asked to; the text's time
  *  window is judged with that much slack. */
 const WINDOW_SLACK_SEC = 0.05
-
-/** The stacked layout (T-129) is a 9:16 picture; other shapes do not have it. */
-const isVertical = (id: PlatformId): boolean =>
-  Math.abs(PLATFORM_INFO[id].aspectRatio - 9 / 16) < 0.01
 
 function previewScaleFor(width: number, height: number): number {
   return Math.min(PREVIEW_MAX_DIM / width, PREVIEW_MAX_DIM / height)
@@ -66,7 +63,7 @@ export function OutputPreview({ videoElement }: OutputPreviewProps): JSX.Element
     ctx.fillStyle = BG_BASE
     ctx.fillRect(0, 0, canvas.width, canvas.height)
     try {
-      if (clip && isStacked(clip) && isVertical(previewPlatform)) {
+      if (clip && usesStackedLayout(clip, platform.aspectRatio)) {
         const { width, height } = source.probe
         const boxes = reframeBoxes(clip, width, height)
         const topHeight = Math.round(canvas.height / 3)
@@ -135,7 +132,9 @@ export function OutputPreview({ videoElement }: OutputPreviewProps): JSX.Element
   // The preview does the same, scaled down.
   const { width, height } = PLATFORM_INFO[previewPlatform]
   const textScale = previewScaleFor(width, height)
-  const stacked = isStacked(clips.find((c) => c.id === selectedClipId))
+  const selected = clips.find((c) => c.id === selectedClipId)
+  const stacked = isStacked(selected)
+  const showingStack = usesStackedLayout(selected, PLATFORM_INFO[previewPlatform].aspectRatio)
   const shownText = (clips.find((c) => c.id === selectedClipId)?.textOverlays ?? []).filter(
     (o) =>
       currentTime >= o.startSec - WINDOW_SLACK_SEC && currentTime <= o.endSec + WINDOW_SLACK_SEC
@@ -185,11 +184,11 @@ export function OutputPreview({ videoElement }: OutputPreviewProps): JSX.Element
         </div>
       </div>
       <p className="text-xs text-ink-dim">
-        {stacked && isVertical(previewPlatform)
-          ? 'This is what Reframe to 9:16 makes: your facecam over your gameplay, with your text on top. The files from the Export panel do not use this layout.'
+        {showingStack
+          ? 'This is your vertical file: your facecam over your gameplay, with your text on top. Export, Clip Kit and Reframe to 9:16 all use this layout.'
           : "Live snapshot at the playhead position: your crop first, then this platform's shape cut from it, with your text on top. Move the playhead to see different moments."}
-        {stacked && !isVertical(previewPlatform)
-          ? ' Pick a vertical platform above to see your facecam over gameplay.'
+        {stacked && !showingStack
+          ? ' This shape does not use your stacked layout. Pick a vertical platform above to see your facecam over gameplay.'
           : ''}
       </p>
     </div>

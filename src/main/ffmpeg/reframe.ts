@@ -2,15 +2,8 @@ import { spawn, type ChildProcess } from 'node:child_process'
 import path from 'node:path'
 import { ffmpegPath, uniqueOutputPath } from './paths'
 import { probeVideo } from './probe'
-import {
-  buildExportAudioFilter,
-  buildVideoFilter,
-  cropToFrame,
-  even,
-  type SourceDimensions,
-  type TextFileFor
-} from './filters'
-import { encodeRate, PLATFORM_PRESETS, type PlatformPreset } from './presets'
+import { buildExportAudioFilter, buildStackedFilter, buildVideoFilter, even } from './filters'
+import { encodeRate, PLATFORM_PRESETS } from './presets'
 import { safeFileBase } from './export'
 import { createTextFiles } from './textFiles'
 import { cancelledOr, killAsCancelled } from './cancelMark'
@@ -74,43 +67,6 @@ function durationFromTimemark(t: string): number {
   const m = t.match(/(\d+):(\d+):(\d+(?:\.\d+)?)/)
   if (!m) return 0
   return Number(m[1]) * 3600 + Number(m[2]) * 60 + Number(m[3])
-}
-
-/**
- * T-129 — the facecam in the top third, the game below it, both cut from the
- * same frame. Each box is cut to its slot's shape before it is scaled, so
- * nothing is stretched or letterboxed. The clip's recipe then runs on the
- * stacked frame through `buildVideoFilter`: text and the watermark keep their
- * place on the 9:16 output, and colour, speed and effects cover both halves.
- * The clip's manual crop is not used; the two boxes are the framing.
- */
-export function buildStackedFilter(
-  clip: ClipRecipe & Pick<Clip, 'name'>,
-  preset: PlatformPreset,
-  source: SourceDimensions,
-  boxes: { facecam: CropRect; gameplay: CropRect },
-  watermark?: WatermarkSpec | null,
-  textFile?: TextFileFor
-): string {
-  const { width, height } = preset
-  const topHeight = even(height / 3)
-  const slot = (rect: CropRect, h: number): string =>
-    [...cropToFrame(rect, source, width / h), `scale=${width}:${h}:flags=lanczos`, 'setsar=1'].join(
-      ','
-    )
-  const recipe = buildVideoFilter(
-    { ...clip, cropRect: null },
-    preset,
-    { width, height },
-    watermark,
-    textFile
-  )
-  return [
-    'split=2[cam][game]',
-    `[cam]${slot(boxes.facecam, topHeight)}[top]`,
-    `[game]${slot(boxes.gameplay, height - topHeight)}[bottom]`,
-    `[top][bottom]vstack,${recipe}`
-  ].join(';')
 }
 
 export async function runReframe(

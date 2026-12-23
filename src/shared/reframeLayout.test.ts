@@ -4,7 +4,8 @@ import {
   FACECAM_SLOT_ASPECT,
   GAMEPLAY_SLOT_ASPECT,
   isStacked,
-  reframeBoxes
+  reframeBoxes,
+  usesStackedLayout
 } from './reframeLayout'
 
 describe('reframe layout boxes (T-129)', () => {
@@ -36,5 +37,17 @@ describe('reframe layout boxes (T-129)', () => {
     expect(isStacked({})).toBe(false)
     expect(isStacked({ reframeLayout: { stacked: false, ...boxes } })).toBe(false)
     expect(isStacked({ reframeLayout: { stacked: true, ...boxes } })).toBe(true)
+  })
+})
+
+describe('usesStackedLayout (T-138)', () => {
+  const on = { reframeLayout: { stacked: true, ...defaultReframeBoxes(1920, 1080) } }
+
+  it('is the chosen layout on a 9:16 shape, and nothing else', () => {
+    expect(usesStackedLayout(on, 1080 / 1920)).toBe(true)
+    expect(usesStackedLayout(on, 16 / 9)).toBe(false)
+    expect(usesStackedLayout(on, 4 / 5)).toBe(false)
+    expect(usesStackedLayout({}, 9 / 16)).toBe(false)
+    expect(usesStackedLayout(undefined, 9 / 16)).toBe(false)
   })
 })

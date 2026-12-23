@@ -1,6 +1,7 @@
 import { clipSpeed, PLATFORM_IDS, type Clip, type PlatformId } from '@shared/clip'
 import type { CustomPreset } from '@shared/customPresets'
 import { cropFrameSize } from '@shared/safeZone'
+import { reframeBoxes, usesStackedLayout } from '@shared/reframeLayout'
 
 export interface PlatformInfo {
   id: PlatformId
@@ -171,8 +172,12 @@ export function spanAdjective(sec: number): string {
   return `${minutes}-minute`
 }
 
-/** The parts of a clip an export is judged on: its range, its speed, its crop. */
-export type JudgedClip = Pick<Clip, 'startSec' | 'endSec' | 'speedMultiplier' | 'cropRect'>
+/** The parts of a clip an export is judged on: its range, its speed, its crop
+ *  and its stacked layout. */
+export type JudgedClip = Pick<
+  Clip,
+  'startSec' | 'endSec' | 'speedMultiplier' | 'cropRect' | 'reframeLayout'
+>
 
 /**
  * How long the exported file runs (T-97): the clip's source range divided by
@@ -255,7 +260,18 @@ export function evaluateSuccess(
       100
   )
   const axis = effectiveAspect > platform.aspectRatio ? 'width' : 'height'
-  if (aspectDiff > 0.5) {
+  // T-138: a stacked file is filled by the two boxes, so there is no strip to
+  // report and the crop does not count. The gameplay box is what can look soft.
+  const stacked = usesStackedLayout(clip, platform.aspectRatio)
+  const game = stacked ? reframeBoxes(clip, sourceWidth, sourceHeight).gameplay : null
+  const soft = game
+    ? Math.round(game.w * sourceWidth) < platform.width ||
+      Math.round(game.h * sourceHeight) < Math.round((platform.height * 2) / 3)
+    : Math.round(frame.w) < platform.width || Math.round(frame.h) < platform.height
+
+  if (stacked) {
+    // Nothing is trimmed to reach this shape.
+  } else if (aspectDiff > 0.5) {
     reasons.push(`Only the middle ${keptPct}% of the picture's ${axis} fits this shape`)
     redLabels.push('Wrong shape')
     level = 'red'
@@ -267,7 +283,7 @@ export function evaluateSuccess(
   // The FRAME, not the file (T-97): a quarter-frame crop of a 4K recording is
   // 1080p of picture, and exporting it at 1080p scales it up 2x. Whole pixels,
   // since a crop drawn as a fraction of the frame is rarely a whole number.
-  if (Math.round(frame.w) < platform.width || Math.round(frame.h) < platform.height) {
+  if (soft) {
     reasons.push('The picture is smaller than this output — it will be scaled up and look soft')
     if (level === 'green') level = 'yellow'
   }

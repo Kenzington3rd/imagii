@@ -21,6 +21,7 @@ import {
   shortFormPlatforms,
   type ShortFormPlatform
 } from '@shared/safeZone'
+import { usesStackedLayout } from '@shared/reframeLayout'
 import { overlayFontFor } from '@shared/fonts'
 import { assertDefined } from '@shared/assert'
 import { WATERMARK_POSITIONS, buildWatermark, isWatermarkPosition } from '@shared/watermark'
@@ -166,9 +167,12 @@ export function findSafeZoneIssues(
     // crop of the frame, then check whether any of the OTHER selected
     // targets' safe zones would fall outside that crop.
     const clippedSet = new Set<string>()
-    for (const preset of selected) {
+    // T-138: a stacked 9:16 file is not a centre cut of the frame, so it
+    // neither loses anything to another shape nor costs another shape anything.
+    const framed = selected.filter((p) => !usesStackedLayout(clip, p.aspectRatio))
+    for (const preset of framed) {
       const userCrop = computeCropBox(frame.w, frame.h, preset.aspectRatio)
-      const others = selected
+      const others = framed
         .filter((p) => p !== preset)
         .map((p) => ({ label: p.label, aspect: p.aspectRatio }))
       for (const lost of findClippedSafeZones(frame.w, frame.h, userCrop, others)) {

@@ -6,11 +6,17 @@ import { tmpdir } from 'node:os'
 import { nanoid } from 'nanoid'
 import { ffmpegPath, uniqueOutputPath } from './paths'
 import { encodeRate, keepShapeVariant, resolveExportPreset } from './presets'
-import { buildVideoFilter, buildExportAudioFilter } from './filters'
+import {
+  buildVideoFilter,
+  buildStackedFilter,
+  buildExportAudioFilter,
+  type TextFileFor
+} from './filters'
 import { probeVideo } from './probe'
 import { cancelledOr, killAsCancelled } from './cancelMark'
 import { guardOutput } from './partialOutput'
 import { CancelledError } from '../../shared/cancel'
+import { reframeBoxes, usesStackedLayout } from '../../shared/reframeLayout'
 import {
   CAPTIONS_MISSING_MESSAGE,
   buildForceStyle,
@@ -79,19 +85,23 @@ export async function runExportJob(
     captions = { srtPath, forceStyle: buildForceStyle(job.captions.style, preset) }
   }
   const captionsSkipped = job.captions !== undefined && !cues
-  const filterChain = buildVideoFilter(
-    job.clip,
-    preset,
-    source,
-    job.watermark,
-    (text) => {
-      const file = path.join(textDir, `${nanoid()}.txt`)
-      textFiles.set(file, text)
-      return file
-    },
-    'center',
-    captions
-  )
+  const textFile: TextFileFor = (text) => {
+    const file = path.join(textDir, `${nanoid()}.txt`)
+    textFiles.set(file, text)
+    return file
+  }
+  // T-138: a 9:16 file of a stacked clip is the two boxes, not a centre strip.
+  const filterChain = usesStackedLayout(job.clip, preset.aspectRatio)
+    ? buildStackedFilter(
+        job.clip,
+        preset,
+        source,
+        reframeBoxes(job.clip, source.width, source.height),
+        job.watermark,
+        textFile,
+        captions
+      )
+    : buildVideoFilter(job.clip, preset, source, job.watermark, textFile, 'center', captions)
   // Progress is measured against OUTPUT time (ffmpeg's out_time), and a
   // 2x-speed clip produces half as much output — divide by the speed or
   // the bar stalls at 50% until the job completes (round 18).

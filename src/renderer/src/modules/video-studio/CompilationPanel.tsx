@@ -30,7 +30,10 @@ export function CompilationPanel(): JSX.Element | null {
   const target = PLATFORM_INFO.youtube
   const { width: sourceW, height: sourceH } = source.probe
   const losing = clips.filter(
-    (c) => evaluateSuccess(target, c, sourceW, sourceH, false).level !== 'green'
+    // Compile does not use the stacked layout, so judge the crop it does use.
+    (c) =>
+      evaluateSuccess(target, { ...c, reframeLayout: undefined }, sourceW, sourceH, false)
+        .level !== 'green'
   )
 
   async function pickDir(): Promise<void> {

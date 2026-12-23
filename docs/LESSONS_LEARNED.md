@@ -33,6 +33,30 @@ on Linux against the old corner through a drawtext-capable system ffmpeg (`FFMPE
 
 **Lesson.** **When the app learns where something is hidden, check what the app itself puts there.**
 
+## 2026-12-22 — T-138: the stacked layout was built in Reframe and lost on the TikTok button
+
+**Symptoms.** A clip set to "Facecam over gameplay" exported stacked only from the Reframe panel. Export to
+TikTok, Reels or Shorts, and the Clip Kit's vertical files, cut a centre strip. The export grid also called
+the clip "Wrong shape" for those platforms, and the pre-flight warned the shapes cut each other down.
+
+**Root cause.** The layout is a property of the clip (`reframeLayout`), but only the Reframe job read it.
+
+**Fix.** `usesStackedLayout(clip, aspect)` (`shared/reframeLayout.ts`) is the one answer to "is this file
+the two boxes": the layout is chosen and the shape is 9:16. `buildStackedFilter` moved to `filters.ts` and
+both Reframe and `runExportJob` call it, with captions after the stack. The preview, the grid's verdict
+(which judges the gameplay box for softness) and the pre-flight ask the same helper. Compile does not use
+the layout, so its line still judges the crop.
+
+**Test.** `media.spec.ts` "Platform exports keep the stacked layout" (red on the strip path:
+`red at 8,8: expected 0 to be greater than 200`; the kit's six files), `reframeLayout.test.ts`,
+`reframe.test.ts`, `presets.test.ts`, `ExportPanel.test.ts`, and the `video-pipelines.spec.ts` facecam case,
+which now also presses Export for TikTok and reads the pixels.
+
+**Lesson.** **A choice saved on the clip applies to every button that renders the clip.** When adding one,
+list the renderers and the advice written about them, and give them one predicate.
+
+---
+
 ## 2026-12-22 — T-137: the guides called the top of a Short clear, and under-shaded its bottom
 
 **Symptoms.** A title placed at the top of a Short, inside the area "Crop guides" left clear, ended up under

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { buildStackedFilter } from './reframe'
+import { buildStackedFilter } from './filters'
 import { PLATFORM_PRESETS } from './presets'
 import type { Clip } from '../../shared/clip'
 
@@ -28,6 +28,15 @@ describe('buildStackedFilter (T-129)', () => {
         '[game]crop=960:1080:480:0,crop=910:1080:24:0,scale=1080:1280:flags=lanczos,setsar=1[bottom];' +
         '[top][bottom]vstack,scale=1080:1920:flags=lanczos,setsar=1'
     )
+  })
+
+  // T-138: a platform export burns captions, after the stack like any text.
+  it('draws captions last, on the stacked frame', () => {
+    const graph = buildStackedFilter(clip, preset, source, boxes, null, undefined, {
+      srtPath: '/tmp/cues.srt',
+      forceStyle: 'Fontsize=20'
+    })
+    expect(graph).toMatch(/vstack,.*,subtitles=.*cues\.srt.*:force_style='Fontsize=20'$/)
   })
 
   it('runs the clip recipe on the stacked frame', () => {
