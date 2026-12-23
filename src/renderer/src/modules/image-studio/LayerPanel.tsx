@@ -104,7 +104,9 @@ export function LayerPanel(): JSX.Element {
                 {hintTag(layer) ? (
                   <span className="text-xs text-ink-muted whitespace-nowrap" title="won't export">
                     {hintTag(layer)!.split(' \u2014 ')[0]}
-                    <span className="sr-only"> {'\u2014'} won't export</span>
+                    {hintTag(layer)!.includes(' \u2014 ') ? (
+                      <span className="sr-only"> {'\u2014'} won't export</span>
+                    ) : null}
                   </span>
                 ) : null}
               </span>

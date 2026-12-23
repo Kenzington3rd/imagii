@@ -39,6 +39,11 @@ themselves.** The moment an inferred state gets a control, the inference has to 
 copy raises no notice; pre-round-55 mood-board references carry no `hint` and still export (they cannot be
 told apart from the user's own pictures). No migration; "Include in export" is the way to leave one out.
 
+### Follow-up — the tag on a layer the person excluded
+- The layer list called a user-excluded ordinary layer a "hint" (an image a "reference"), the
+  template vocabulary. `hintTag` reads `hintChosen` and says only "won't export" for those: the
+  person knows what the layer is; the tag's job is the fact.
+
 ## 2026-12-22 — T-128: one field's blur ended another control's drag, so Ctrl+Z gave back half of it
 
 **Symptoms.** In Video Studio, click into the clip-name box, then drag the speed slider: one Ctrl+Z left the speed

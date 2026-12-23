@@ -157,6 +157,9 @@ export function sampleNotice(layers: CanvasLayer[]): string | null {
  */
 export function hintTag(layer: CanvasLayer): string | null {
   if (!layer.hint) return null
+  // T-103: a layer the person excluded themselves is not a "hint" or a
+  // "reference", it is their layer, left out on purpose. Say only the fact.
+  if (layer.hintChosen) return "won't export"
   return layer.type === 'image' ? "reference \u2014 won't export" : "hint \u2014 won't export"
 }
 

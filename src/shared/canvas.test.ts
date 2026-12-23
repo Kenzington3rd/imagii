@@ -47,6 +47,11 @@ describe('hintTag', () => {
     expect(hintTag(asHint(text))).toBe("hint — won't export")
     expect(hintTag(asHint(image))).toBe("reference — won't export")
   })
+
+  it("says only won't export for a layer the person excluded themselves (T-103)", () => {
+    expect(hintTag({ ...rect, hint: true, hintChosen: true })).toBe("won't export")
+    expect(hintTag({ ...image, hint: true, hintChosen: true })).toBe("won't export")
+  })
 })
 
 describe('sample text (T-103)', () => {

@@ -2674,7 +2674,9 @@ test.describe('Image Studio — sample text and Include in export (T-103)', () =
       const include = propsCard(window).getByRole('checkbox', { name: 'Include in export' })
       await expect(include).toBeChecked()
       await include.uncheck({ timeout: 10_000 })
-      await expect(row).toContainText("hint — won't export")
+      // T-103: the person excluded it, so the tag is the fact alone, not "hint".
+      await expect(row).toContainText("won't export")
+      await expect(row).not.toContainText('hint')
 
       await exportPanel.getByRole('button', { name: /^Export( anyway)?$/ }).click()
       const [png] = await waitForDownloads(studio, 1)
