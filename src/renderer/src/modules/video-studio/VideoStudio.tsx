@@ -28,7 +28,7 @@ import { useTutorial } from '../../hooks/useTutorial'
 import { useUndoRedoHotkeys } from '../../hooks/useUndoRedoHotkeys'
 import { reportFailure } from '../../lib/reportFailure'
 import { confirmReplaceWork } from '../../lib/replaceWork'
-import { isModalOpen } from '../../components/Modal'
+import { hasDialogClaim } from '../../hooks/useFocusTrap'
 import { videoTutorial } from '../../tutorials/videoTutorial'
 
 type TransportAction = 'toggle' | 'in' | 'out' | 'back' | 'forward'
@@ -77,7 +77,7 @@ export function transportIntent(e: {
 }
 
 /** Space, I, O, `,` and `.` for the loaded video, wherever focus is. */
-function useTransportKeys(video: HTMLVideoElement | null, tourOpen: boolean): void {
+function useTransportKeys(video: HTMLVideoElement | null): void {
   useEffect(() => {
     if (!video) return
     const v = video
@@ -92,7 +92,7 @@ function useTransportKeys(video: HTMLVideoElement | null, tourOpen: boolean): vo
         tagName: target?.tagName ?? '',
         inputType: target instanceof HTMLInputElement ? target.type : null,
         isContentEditable: target?.isContentEditable ?? false,
-        blocked: tourOpen || isModalOpen()
+        blocked: hasDialogClaim()
       })
       if (!action) return
       e.preventDefault()
@@ -103,7 +103,7 @@ function useTransportKeys(video: HTMLVideoElement | null, tourOpen: boolean): vo
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [video, tourOpen])
+  }, [video])
 }
 
 export function VideoStudio(): JSX.Element {
@@ -132,7 +132,7 @@ export function VideoStudio(): JSX.Element {
   // exposed no way to reach it — trims, clip removal, and color grades were
   // un-undoable in place. Same binding as Audio Studio and Stream Graphics.
   useUndoRedoHotkeys(undo, redo)
-  useTransportKeys(videoEl, tutorial.active)
+  useTransportKeys(videoEl)
 
   function handleClose(): void {
     // UX round 18: clearSource() silently wiped every clip and its edits.

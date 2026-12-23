@@ -177,7 +177,9 @@ Repeated UI is a component, not copy-paste:
   `isTopmost()` predicate the caller's own key handler must consult, so
   one Escape closes one dialog (T-73). `Modal` and the tutorial
   coachmark both call it; a third copy of a trap is a bug. Its pure
-  `isTopmostClaim` half is what the unit test drives.
+  `isTopmostClaim` half is what the unit test drives. A window-level
+  studio hotkey returns early on `hasDialogClaim()` from the same file, so
+  it is inert under a dialog or a coachmark (T-75).
 - **`useTutorial(def, ready)`** (`hooks/useTutorial.ts`) — drives a studio's
   coachmark tour (T-86). `ready` is "the studio has content for a tour to
   describe" (a loaded video or audio file, a layer on the canvas): until it

@@ -25,11 +25,11 @@ import { useCallback, useEffect, useRef, type RefObject } from 'react'
  * opened; releasing by identity is right whichever one goes first.
  *
  * This is deliberately NOT `Modal.openModalCount()`. That count answers a
- * different question — "does a <Modal> own the window", the guard T-68 put on
- * the studios' bare-letter hotkeys and T-72 taught the `?` overlay to exempt
- * itself from — and the coachmark stays out of it so `?` can still be pressed
- * while a tutorial is up. The two questions have different answers and each
- * one has its own reader.
+ * different question — "does a <Modal> own the window", which the `?` overlay
+ * asks (T-72) — and the coachmark stays out of it so `?` can still be pressed
+ * while a tutorial is up. The studios' own hotkeys ask the claim stack,
+ * through `hasDialogClaim` (T-75). The two questions have different answers
+ * and each one has its own reader.
  */
 const FOCUSABLE_SELECTOR = [
   'a[href]',
@@ -68,6 +68,15 @@ export function releaseDialogClaim(id: number): void {
 /** Read at event time by a dialog's own key handler. */
 export function isTopDialogClaim(id: number | null): boolean {
   return isTopmostClaim(claims, id)
+}
+
+/**
+ * Is any dialog open, coachmark included? The studios' hotkey guard (T-75):
+ * a coachmark is a scrim over the canvas like any Modal. `?` does not ask
+ * this — it must stay pressable during a tour (T-72).
+ */
+export function hasDialogClaim(): boolean {
+  return claims.length > 0
 }
 
 /**

@@ -1328,6 +1328,57 @@ test.describe('Image Studio — selection', () => {
       await closeStudio(studio)
     }
   })
+  test('T-75: studio hotkeys are inert under an open tutorial coachmark, and work again after it closes', async () => {
+    test.setTimeout(120_000)
+    const studio = await openStudio('coachmark-hotkeys')
+    const { window } = studio
+    try {
+      await startBlank(window)
+      const toolbar = window.locator(TOOLBAR)
+      await toolbar.getByRole('button', { name: 'Rectangle' }).click()
+      await dragOnStage(window, { x: 200, y: 200 }, { x: 400, y: 350 })
+      await toolbar.getByRole('button', { name: 'Select' }).click()
+      await window.locator(LAYERS).getByText('Rectangle', { exact: true }).first().click()
+      await expect(propsCard(window)).toBeVisible()
+      const names = await layerNames(window)
+
+      await window.getByRole('button', { name: 'Show tutorial' }).click()
+      const coachmark = window.locator('[role="dialog"][aria-label*="tutorial"]')
+      await expect(coachmark).toBeVisible()
+
+      // The canvas behind the scrim must not hear any of these.
+      await window.keyboard.press('Delete')
+      await expectLayerCount(window, 2)
+      await window.keyboard.press('Backspace')
+      await expectLayerCount(window, 2)
+      for (const key of ['r', 'o', 'l', 'p']) {
+        await window.keyboard.press(key)
+        await expect(window.getByText('Tool: Select')).toBeVisible()
+      }
+      await window.keyboard.press('Control+z')
+      await expectLayerCount(window, 2)
+      expect(await layerNames(window)).toEqual(names)
+
+      // `?` stays live during a tour (T-72).
+      await window.keyboard.press('?')
+      await expect(window.getByText('Press Esc or ? to close.')).toBeVisible()
+      await window.keyboard.press('?')
+      await expect(window.getByText('Press Esc or ? to close.')).toHaveCount(0)
+      await expect(coachmark).toBeVisible()
+
+      // Tour closed: the same keys reach their real end states.
+      await window.keyboard.press('Escape')
+      await expect(coachmark).toHaveCount(0)
+      await window.keyboard.press('r')
+      await expect(window.getByText('Tool: Rectangle')).toBeVisible()
+      await window.keyboard.press('Delete')
+      await expectLayerCount(window, 1)
+      await window.keyboard.press('Control+z')
+      await expectLayerCount(window, 2)
+    } finally {
+      await closeStudio(studio)
+    }
+  })
 })
 
 test.describe('Image Studio — layer panel', () => {

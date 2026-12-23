@@ -2276,3 +2276,10 @@ per page; one filled button per view) are read from the source by `inputClass.te
   opacity slider is one undo step, and two drags are two" (Ctrl+Z, then the header Undo button).
 - **All studios - Ctrl+Z / Ctrl+Y from a focused slider, tick box or radio ([T-78], changed):** now undoes and
   redoes; typed fields still keep their own. `useUndoRedoHotkeys.test.ts`; driven by the two specs above.
+
+
+- **Image / Video / Audio / References - studio hotkeys under a tutorial coachmark ([T-75]):** image.spec.ts
+  "T-75: studio hotkeys are inert under an open tutorial coachmark" drives Delete, Backspace, R/O/L/P and
+  Ctrl+Z under the tour (canvas and tool unchanged), `?` still toggling the shortcut list, then the same keys
+  after the tour closes. Video transport keys and the other studios' Ctrl+Z share the same
+  `hasDialogClaim()` reader; no test of their own.

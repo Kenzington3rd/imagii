@@ -73,7 +73,7 @@ export const SHORTCUTS_BY_ROUTE: Record<string, Shortcut[]> = {
  * typing (a `?` belongs in the textarea, not in a modal that steals focus),
  * and never while a dialog that isn't this overlay owns the window.
  *
- * T-72: that last clause cannot be a bare `isModalOpen()`. This overlay
+ * T-72: that last clause cannot be a bare "is any modal open". This overlay
  * renders its OWN Modal, so the moment it is up it is itself one of the open
  * modals and a blanket guard would trap it open — `?` could no longer close
  * the thing `?` opened, and the panel's own "Press ? again to close." would

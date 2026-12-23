@@ -53,6 +53,23 @@ Received "26") and `image.spec.ts` "one drag of the opacity slider is one undo s
 **Lesson.** A gesture ends when its own control is released, not when some other control loses focus. Test
 coalescing by dragging one control right after another, not each on a fresh panel.
 
+## 2026-12-22 — T-75: studio hotkeys reached the canvas under a tutorial coachmark
+
+**Symptoms.** With a tour open over Stream Graphics, Delete removed the selected layer behind the scrim,
+R/O/L/P switched the tool and Ctrl+Z rolled the document back.
+
+**Root cause.** The T-68 guard asked `isModalOpen()`, and the coachmark is deliberately not a `Modal` so that
+`?` stays live during a tour (T-72). One count was answering two questions.
+
+**Fix.** `hasDialogClaim()` in `hooks/useFocusTrap.ts` reads the claim stack, which includes the coachmark.
+The three studios' key handlers and `useUndoRedoHotkeys` ask it. `?` keeps its own rule.
+
+**Test.** `tests/e2e/image.spec.ts` "T-75: studio hotkeys are inert under an open tutorial coachmark". Red before
+the fix: `Layers (1)` where the test wanted `Layers (2)`.
+
+**Lesson.** An exemption made for one key should not be inherited by every other reader of the same guard.
+When a new kind of dialog is added, the question to ask is which claim each window handler reads.
+
 ## 2026-12-22 — T-124: the GIF still ignored the clip's colour grade and text
 
 **Symptoms.** A graded or captioned clip exported as a plain GIF. Auto zoom, hype shake and the watermark were

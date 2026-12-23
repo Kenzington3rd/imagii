@@ -5,7 +5,7 @@ import { useNavigate } from 'react-router-dom'
 import { create } from 'zustand'
 import { HomeLink } from '../../components/HomeLink'
 import { Icon } from '../../components/Icon'
-import { isModalOpen } from '../../components/Modal'
+import { hasDialogClaim } from '../../hooks/useFocusTrap'
 import { PanelHeader } from '../../components/PanelHeader'
 import { useRecentFiles } from '../../hooks/useRecentFiles'
 import { confirmReplaceWork } from '../../lib/replaceWork'
@@ -162,12 +162,12 @@ export function RecordStudio(): JSX.Element {
   // HotkeyOverlay — a Modal, reachable mid-take. Escape then reached BOTH
   // handlers: the overlay closed and the recording ended, so checking the
   // shortcut list cost the user their take. Escape belongs to the topmost
-  // claim on the window, and a Modal is exactly that claim (T-68).
+  // claim on the window, and any open dialog is that claim (T-68, T-75).
   useEffect(() => {
     if (phase !== 'recording') return
     function onKey(e: KeyboardEvent): void {
       if (e.key !== 'Escape') return
-      if (isModalOpen()) return
+      if (hasDialogClaim()) return
       e.preventDefault()
       stopRecording()
     }

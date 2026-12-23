@@ -1,6 +1,6 @@
 import { useEffect } from 'react'
 import { NON_TEXT_INPUT_TYPES } from '@shared/undoHistory'
-import { isModalOpen } from '../components/Modal'
+import { hasDialogClaim } from './useFocusTrap'
 
 /** The subset of a KeyboardEvent the undo/redo decision needs. */
 export interface UndoRedoKey {
@@ -12,7 +12,7 @@ export interface UndoRedoKey {
   tagName: string
   /** An INPUT's `type`; missing reads as a text field. */
   inputType?: string
-  /** Is a `<Modal>` open? A dialog is a claim over the window (T-68). */
+  /** Is a dialog or coachmark open? Either is a claim over the window (T-68, T-75). */
   modalOpen: boolean
 }
 
@@ -58,7 +58,7 @@ export function useUndoRedoHotkeys(undo: () => void, redo: () => void): void {
         shiftKey: e.shiftKey,
         tagName: (e.target as HTMLElement | null)?.tagName ?? '',
         inputType: (e.target as HTMLInputElement | null)?.type,
-        modalOpen: isModalOpen()
+        modalOpen: hasDialogClaim()
       })
       if (!intent) return
       e.preventDefault()
