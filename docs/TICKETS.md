@@ -2885,6 +2885,25 @@ IMG-PREC.
   line under T-131.
 - **Status:** open
 
+## T-142 — the crop guides draw a centre strip on a stacked clip
+
+- **Spec:** T-138 worker finding, 2026-12-23. With "Facecam over
+  gameplay" set, the player's Crop guides still draw the centre 9:16
+  strip with the app-UI shading inside it. Since T-138 that strip is
+  not what any vertical export produces; the two boxes are.
+- **Acceptance criteria:** when the selected clip's layout is
+  stacked, the 9:16 guide and the short-form UI shading are drawn on
+  the two boxes' stacked result instead (the facecam box as the top
+  third, the gameplay box below, each with its slot's shading: the
+  top band on the facecam, the bottom and right bands on the
+  gameplay), and the other ratio guides are hidden with the overlay
+  legend saying "Guides follow the Facecam over gameplay layout"; the
+  pre-flight's text check judges text against the stacked frame too;
+  unit test on the stacked-frame guide math; E2E: set the layout,
+  turn guides on, assert the centre-strip rect is gone and the two
+  box outlines carry the shading; red first; LESSONS, ledger row.
+- **Status:** open
+
 ---
 
 ## Done
