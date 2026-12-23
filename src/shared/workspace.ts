@@ -83,6 +83,17 @@ export interface RecordingSource {
  * protocol (begin → appendChunk* → finalize). Bytes travel per-chunk via
  * `recording:appendChunk`.
  */
+/** T-132: a global hotkey as main set it up; `ok` false means it is off. */
+export interface RecordingHotkey {
+  key: string
+  ok: boolean
+}
+
+export interface RecordingHotkeys {
+  stop: RecordingHotkey
+  marker: RecordingHotkey
+}
+
 export interface RecordingFinalizeSpec {
   filename: string
   durationMs?: number
@@ -110,4 +121,6 @@ export interface RecordingResult {
   sizeBytes: number
   format: 'webm' | 'mp4'
   durationMs: number
+  /** T-132: marker times that could not be written beside the file. */
+  lostMarkers?: number[]
 }

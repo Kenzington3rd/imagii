@@ -113,6 +113,17 @@ and webcam if you want them. Game and desktop sound are not captured.
    without asking, named `recording_<date>_<time>`; a name already taken gets
    ` (2)`.
 
+**Without leaving your game**, two keys work while a recording runs:
+**Ctrl+Shift+F9** stops it, and **Ctrl+Shift+F8** drops a marker when something
+good happens. If another app already uses one of them, the recording screen
+says which one is off. Open the recording in Video Studio and, above the clip
+list, click **Make clips from 3 markers** (the number is yours): each clip runs
+from 15 seconds before its marker to 5 seconds after, and markers close together
+share one clip. Ctrl+Z takes them all back. The marker times are kept in a small
+`.markers.json` file beside the recording. **Rename…** and **Save as…** in
+imagii bring it along; if you move or rename the video yourself, move or rename
+that file to match.
+
 The **Recording saved** card then offers **Open in Video Studio**, **Show in
 folder**, **Rename…** (which never replaces another file) and **Save as…**
 (moves the file wherever you want it). Start the next take whenever you like.

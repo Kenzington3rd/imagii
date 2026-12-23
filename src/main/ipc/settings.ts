@@ -24,6 +24,8 @@ const KNOWN_SETTINGS_KEYS: readonly SettingsKey[] = [
   'record.webcamCorner',
   'record.convertToMp4',
   'recordings.outputDir',
+  'hotkeys.stopRecording',
+  'hotkeys.marker',
   'export.lastOutputDir',
   'export.evenVolume',
   'clipKit.lastOutputDir',

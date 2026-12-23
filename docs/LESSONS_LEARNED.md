@@ -57,6 +57,25 @@ list the renderers and the advice written about them, and give them one predicat
 
 ---
 
+## 2026-12-22 — T-132: stopping a take or saving a moment meant leaving the game
+
+**Symptom.** Stop lived in a window that was behind the game, and there was no way to say "that was good"
+until the take was over and had to be scrubbed from the start.
+
+**Fix.** Main holds two global shortcuts for exactly as long as a recorder runs. The renderer owns the
+MediaRecorder, so the stop key only asks it to stop, and it tells main when the recorder has ended
+(`recording:ended`), which covers every way a take can end. Marker times stay with the take and are written
+to `<file>.markers.json` on save. The sidecar follows Rename and "Save as…", and a save with no markers
+deletes any leftover one. Video Studio offers clips for the markers no clip holds yet (`shared/markers.ts`).
+
+**Tests.** `markers.test.ts`, "recording hotkeys and markers (T-132)" in `recordingStream.test.ts`, the
+sidecar cases in `recordings.test.ts`, "addMarkerClips" in `videoStore.test.ts`, two E2E in
+`record.spec.ts`.
+
+**Lesson.** **A file kept beside another file is part of it.** Every place that renames, moves or replaces
+the first has to do the same to the second, or an old sidecar attaches itself to a new recording that
+reuses the name.
+
 ## 2026-12-22 — T-137: the guides called the top of a Short clear, and under-shaded its bottom
 
 **Symptoms.** A title placed at the top of a Short, inside the area "Crop guides" left clear, ended up under

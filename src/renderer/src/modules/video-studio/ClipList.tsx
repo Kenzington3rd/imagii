@@ -1,6 +1,7 @@
 import { handleGestureEndPointerUp, historyKeys, useVideoStore } from './store/videoStore'
 import { ClipKitButton } from './ClipKitButton'
 import { HookIndicator } from './HookIndicator'
+import { MarkerOffer } from './MarkerOffer'
 import { Icon } from '../../components/Icon'
 import { PanelHeader } from '../../components/PanelHeader'
 
@@ -45,6 +46,7 @@ export function ClipList(): JSX.Element {
       >
         Clips ({clips.length})
       </PanelHeader>
+      <MarkerOffer />
       {selected ? (
         <div className="flex flex-col gap-1.5 px-1 py-1.5 bg-bg-hover rounded">
           <div className="flex items-center gap-2 text-xs">

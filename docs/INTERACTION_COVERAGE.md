@@ -2424,3 +2424,16 @@ All in `tests/e2e/record.spec.ts` against real files; only the OS dialogs are st
   "Reframe with Even volume ..." (ebur128). That the Reframe button sends the box's value is
   video-pipelines.spec.ts "reframe: the three positions ..." (the file comes out at 48 kHz). IPC refusal of a
   non-boolean: `videoCropPayload.test.ts`.
+
+## T-132 — global hotkeys and markers
+
+`tests/e2e/record.spec.ts` "... (T-132)", two tests. Registration is the real one; the callbacks are captured
+in main because Playwright cannot press a global shortcut.
+
+| Element | End state covered |
+|---|---|
+| Global Ctrl+Shift+F9 (stop) | **HL: the OS key press.** Its callback stops the take and the file is saved; registered only while recording (`isRegistered`). IPC half: `recordingStream.test.ts` "the stop key asks the renderer to stop" |
+| Global Ctrl+Shift+F8 (marker) | **HL: the OS key press.** Its callback raises the on-screen count and the saved `.markers.json` holds two times. IPC half: `recordingStream.test.ts` "writes the marker times beside the saved file" |
+| "Hotkey is off" notice | a key reported as taken is named while recording |
+| Video Studio "Make clips from N markers" | two clips; the offer goes away; one Undo removes both and brings it back |
+

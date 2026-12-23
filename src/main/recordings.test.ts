@@ -10,9 +10,8 @@ vi.mock('./ffmpeg/probe', () => ({
   }
 }))
 
-const { moveRecording, newestRecording, recordingFile, renameRecording } = await import(
-  './recordings'
-)
+const { moveRecording, newestRecording, readMarkers, recordingFile, renameRecording } =
+  await import('./recordings')
 
 let dir = ''
 beforeEach(() => {
@@ -96,5 +95,25 @@ describe('moveRecording', () => {
       `It is still at ${a}.`
     )
     expect(existsSync(a)).toBe(true)
+  })
+})
+
+describe('the markers sidecar follows its recording (T-132)', () => {
+  const sidecar = '{"version":1,"markers":[4]}'
+
+  it('moves with a rename and with "Save as…"', async () => {
+    const a = put('a.mp4', 0)
+    put('a.mp4.markers.json', 0, sidecar)
+    const renamed = await renameRecording(a, 'b')
+    expect(await readMarkers(renamed)).toEqual([4])
+    const moved = await moveRecording(renamed, path.join(dir, 'c.mp4'))
+    expect(await readMarkers(moved)).toEqual([4])
+    expect(existsSync(`${renamed}.markers.json`)).toBe(false)
+  })
+
+  it('a recording without markers does not pick up a leftover one', async () => {
+    const a = put('a.mp4', 0)
+    put('b.mp4.markers.json', 0, sidecar)
+    expect(await readMarkers(await renameRecording(a, 'b'))).toEqual([])
   })
 })

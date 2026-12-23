@@ -17,6 +17,8 @@ interface SettingsSchema {
   'record.webcamCorner'?: 'top-left' | 'top-right' | 'bottom-left' | 'bottom-right'
   'record.convertToMp4'?: boolean
   'recordings.outputDir'?: string
+  'hotkeys.stopRecording'?: string
+  'hotkeys.marker'?: string
   'export.lastOutputDir'?: string
   'export.evenVolume'?: boolean
   'clipKit.lastOutputDir'?: string
@@ -65,6 +67,8 @@ const schema = {
   },
   'record.convertToMp4': { type: 'boolean' },
   'recordings.outputDir': { type: 'string' },
+  'hotkeys.stopRecording': { type: 'string', maxLength: 40 },
+  'hotkeys.marker': { type: 'string', maxLength: 40 },
   'export.lastOutputDir': { type: 'string' },
   'export.evenVolume': { type: 'boolean' },
   'clipKit.lastOutputDir': { type: 'string' },

@@ -206,6 +206,18 @@ const api: ImagiiApi = {
     // Round 18 H1: streaming save protocol — chunks cross the bridge one
     // at a time instead of as one recording-sized ArrayBuffer.
     begin: () => ipcRenderer.invoke('recording:begin'),
+    ended: (id: string) => ipcRenderer.invoke('recording:ended', id),
+    markers: (filePath: string) => ipcRenderer.invoke('recording:markers', filePath),
+    onHotkeyStop: (handler: () => void) => {
+      const listener = (): void => handler()
+      ipcRenderer.on('recording:hotkeyStop', listener)
+      return () => ipcRenderer.removeListener('recording:hotkeyStop', listener)
+    },
+    onMarkerAdded: (handler: (count: number) => void) => {
+      const listener = (_e: unknown, count: number): void => handler(count)
+      ipcRenderer.on('recording:markerAdded', listener)
+      return () => ipcRenderer.removeListener('recording:markerAdded', listener)
+    },
     appendChunk: (id: string, chunk: ArrayBuffer) =>
       ipcRenderer.invoke('recording:appendChunk', id, chunk),
     finalize: (id: string, spec: RecordingFinalizeSpec) =>

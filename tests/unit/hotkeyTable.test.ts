@@ -38,7 +38,10 @@ const KEYBOARD_EVIDENCE: Record<string, RegExp> = {
   L: /setTool\('line'\)/,
   P: /setTool\('pencil'\)/,
   Esc: /e\.key !== 'Escape'/,
-  'Enter (search bar)': /e\.key === 'Enter'/
+  'Enter (search bar)': /e\.key === 'Enter'/,
+  // T-132: global keys, registered in main and heard through these.
+  'Ctrl+Shift+F9': /onHotkeyStop\(/,
+  'Ctrl+Shift+F8': /onMarkerAdded\(/
 }
 
 /** Rows that document a pointer affordance rather than a key binding. */

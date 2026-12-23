@@ -1,7 +1,17 @@
-import { access, copyFile, readdir, rename, stat, unlink } from 'node:fs/promises'
+import {
+  access,
+  copyFile,
+  readFile,
+  readdir,
+  rename,
+  stat,
+  unlink,
+  writeFile
+} from 'node:fs/promises'
 import path from 'node:path'
 import { uniqueOutputPath } from './ffmpeg/paths'
 import { probeVideo } from './ffmpeg/probe'
+import { markersPath, parseMarkers, serializeMarkers } from '../shared/markers'
 import type { RecordingFile } from '../shared/workspace'
 
 /**
@@ -20,6 +30,36 @@ const exists = (p: string): Promise<boolean> =>
     () => true,
     () => false
   )
+
+/** T-132: the marker times saved beside a recording. */
+export async function readMarkers(videoPath: string): Promise<number[]> {
+  return readFile(markersPath(videoPath), 'utf8').then(parseMarkers, () => [])
+}
+
+/** No markers removes the sidecar, so an old one never attaches to a new file. */
+export async function writeMarkers(videoPath: string, markers: number[]): Promise<void> {
+  if (markers.length) await writeFile(markersPath(videoPath), serializeMarkers(markers))
+  else await unlink(markersPath(videoPath)).catch(() => undefined)
+}
+
+/** The sidecar goes where its recording went. The recording has already moved. */
+async function moveMarkers(from: string, to: string): Promise<void> {
+  const source = markersPath(from)
+  const target = markersPath(to)
+  try {
+    await rename(source, target)
+  } catch (err) {
+    const code = (err as NodeJS.ErrnoException).code
+    if (code === 'ENOENT') {
+      await unlink(target).catch(() => undefined)
+    } else if (code === 'EXDEV') {
+      await copyFile(source, target)
+      await unlink(source)
+    } else {
+      console.warn('[recording] markers stayed behind:', err)
+    }
+  }
+}
 
 /** A recording as the card shows it, or null if it is gone (or empty). */
 export async function recordingFile(filePath: string): Promise<RecordingFile | null> {
@@ -72,6 +112,7 @@ export async function renameRecording(filePath: string, newName: string): Promis
   await rename(filePath, target).catch((err) => {
     throw new Error(`Couldn't rename it (${fileProblem(err)}). It is still at ${filePath}.`)
   })
+  await moveMarkers(filePath, target)
   return target
 }
 
@@ -103,6 +144,9 @@ export async function moveRecording(filePath: string, chosen: string): Promise<s
     }
     await unlink(filePath).catch(() => undefined)
   }
+  await moveMarkers(filePath, target).catch((err) =>
+    console.warn('[recording] markers stayed behind:', err)
+  )
   return target
 }
 

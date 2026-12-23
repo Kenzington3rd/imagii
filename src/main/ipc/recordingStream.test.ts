@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
-import { mkdtempSync, rmSync, existsSync, readFileSync, writeFileSync } from 'node:fs'
+import { mkdtempSync, mkdirSync, rmSync, existsSync, readFileSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 import { tmpdir } from 'node:os'
 
@@ -37,7 +37,19 @@ vi.mock('../ffmpeg/remux', async () => {
 let outputDirSetting: string | undefined
 vi.mock('../store', () => ({ getSetting: () => outputDirSetting }))
 
+/** T-132: the global shortcuts this process holds. */
+const shortcuts = new Map<string, () => void>()
+let takenKey: string | null = null
+
 vi.mock('electron', () => ({
+  globalShortcut: {
+    register: (key: string, action: () => void) => {
+      if (key === takenKey) return false
+      shortcuts.set(key, action)
+      return true
+    },
+    unregister: (key: string) => void shortcuts.delete(key)
+  },
   ipcMain: {
     handle: (channel: string, fn: (...args: unknown[]) => unknown) => {
       handlers.set(channel, fn)
@@ -85,6 +97,7 @@ beforeEach(() => {
   messageBox.mockClear()
   outputDirSetting = undefined
   fakeWin.webContents.send.mockClear()
+  takenKey = null
 })
 afterEach(() => {
   abandonAllRecordingStreams()
@@ -370,5 +383,90 @@ describe('saving into the recordings folder (T-130)', () => {
     abandonAllRecordingStreams()
     expect(existsSync(half)).toBe(false)
     remuxHold = false
+  })
+})
+
+describe('recording hotkeys and markers (T-132)', () => {
+  const F9 = 'Ctrl+Shift+F9'
+  const F8 = 'Ctrl+Shift+F8'
+  const start = async (): Promise<{ id: string; hotkeys: unknown }> => {
+    const begun = await invoke<{ id: string; hotkeys: unknown }>('recording:begin')
+    await invoke('recording:appendChunk', begun.id, bytes('data'))
+    return begun
+  }
+  const save = (id: string): Promise<{ outputPath: string }> =>
+    invoke('recording:finalize', id, { filename: 'a.webm', convertToMp4: false, mode: 'auto' })
+
+  afterEach(() => vi.useRealTimers())
+
+  it('holds the two keys only while the recording runs', async () => {
+    expect(shortcuts.size).toBe(0)
+    const { id, hotkeys } = await start()
+    expect([...shortcuts.keys()]).toEqual([F9, F8])
+    expect(hotkeys).toEqual({ stop: { key: F9, ok: true }, marker: { key: F8, ok: true } })
+    await invoke('recording:ended', id)
+    expect(shortcuts.size).toBe(0)
+  })
+
+  it('lets go of them on discard, save, and quit', async () => {
+    const a = await start()
+    await invoke('recording:abandon', a.id)
+    expect(shortcuts.size).toBe(0)
+    const b = await start()
+    await save(b.id)
+    expect(shortcuts.size).toBe(0)
+    await start()
+    abandonAllRecordingStreams()
+    expect(shortcuts.size).toBe(0)
+  })
+
+  it('says which key another app holds', async () => {
+    takenKey = F9
+    const { hotkeys } = await start()
+    expect(hotkeys).toEqual({ stop: { key: F9, ok: false }, marker: { key: F8, ok: true } })
+  })
+
+  it('the stop key asks the renderer to stop', async () => {
+    await start()
+    shortcuts.get(F9)?.()
+    expect(fakeWin.webContents.send).toHaveBeenCalledWith('recording:hotkeyStop')
+  })
+
+  it('writes the marker times beside the saved file', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    vi.setSystemTime(1_000_000)
+    const { id } = await start()
+    vi.setSystemTime(1_012_000)
+    shortcuts.get(F8)?.()
+    // A held key repeats: still one marker.
+    vi.setSystemTime(1_012_300)
+    shortcuts.get(F8)?.()
+    vi.setSystemTime(1_040_500)
+    shortcuts.get(F8)?.()
+    expect(fakeWin.webContents.send).toHaveBeenLastCalledWith('recording:markerAdded', 2)
+    const { outputPath } = await save(id)
+    expect(JSON.parse(readFileSync(`${outputPath}.markers.json`, 'utf8'))).toEqual({
+      version: 1,
+      markers: [12, 40.5]
+    })
+    expect(await invoke('recording:markers', outputPath)).toEqual([12, 40.5])
+  })
+
+  it('a take without markers leaves no sidecar, not even an old one', async () => {
+    outputDirSetting = path.join(TMP, 'out')
+    mkdirSync(outputDirSetting)
+    const stale = path.join(outputDirSetting, 'a.webm.markers.json')
+    writeFileSync(stale, '{"version":1,"markers":[9]}')
+    const { id } = await start()
+    await save(id)
+    expect(existsSync(stale)).toBe(false)
+  })
+
+  it('a renderer crash leaves the markers beside the kept take', async () => {
+    await start()
+    shortcuts.get(F8)?.()
+    const [kept] = releaseRecordingStreams()
+    expect(existsSync(`${kept}.markers.json`)).toBe(true)
+    expect(shortcuts.size).toBe(0)
   })
 })

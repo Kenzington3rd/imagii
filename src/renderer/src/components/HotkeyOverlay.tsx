@@ -49,6 +49,8 @@ export const SHORTCUTS_BY_ROUTE: Record<string, Shortcut[]> = {
   '/record': [
     { keys: 'Click thumbnail', description: 'Pick screen / window' },
     { keys: 'Esc', description: 'Stop recording (when running)' },
+    { keys: 'Ctrl+Shift+F9', description: 'Stop recording from any app (when running)' },
+    { keys: 'Ctrl+Shift+F8', description: 'Drop a marker from any app (when running)' },
     { keys: '?', description: 'Toggle this overlay' }
   ],
   '/references': [

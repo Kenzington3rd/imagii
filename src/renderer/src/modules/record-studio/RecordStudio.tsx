@@ -12,7 +12,9 @@ import { PanelHeader } from '../../components/PanelHeader'
 import { useRecentFiles } from '../../hooks/useRecentFiles'
 import { confirmReplaceWork } from '../../lib/replaceWork'
 import { useVideoStore } from '../video-studio/store/videoStore'
-import type { RecordingSource } from '@shared/workspace'
+import type { RecordingHotkeys, RecordingSource } from '@shared/workspace'
+import { DEFAULT_HOTKEYS } from '@shared/markers'
+import { countOf } from '@shared/plural'
 import { isCancelledError } from '@shared/cancel'
 import { recordingBitrate } from '@shared/recordingBitrate'
 import { ipcErrorMessage } from '@shared/ipcError'
@@ -88,6 +90,10 @@ export function RecordStudio(): JSX.Element {
   const saved = useTakeStore((s) => s.saved)
   const [outputDir, setOutputDir] = useState('')
   const onPageRef = useRef(true)
+  // T-132: the global keys as set, then as main could actually set them up.
+  const [keys, setKeys] = useState<{ stop: string; marker: string }>(DEFAULT_HOTKEYS)
+  const [hotkeys, setHotkeys] = useState<RecordingHotkeys | null>(null)
+  const [markerCount, setMarkerCount] = useState(0)
 
   // M6 fix (round 15): surface webm→mp4 progress + give the user an abort button.
   const [savePercent, setSavePercent] = useState(0)
@@ -144,6 +150,13 @@ export function RecordStudio(): JSX.Element {
     void refreshDevices()
     onPageRef.current = true
     let cancelled = false
+    void Promise.all([
+      window.api.settings.get<string>('hotkeys.stopRecording'),
+      window.api.settings.get<string>('hotkeys.marker')
+    ]).then(([stop, marker]) => {
+      if (cancelled) return
+      setKeys({ stop: stop || DEFAULT_HOTKEYS.stop, marker: marker || DEFAULT_HOTKEYS.marker })
+    })
     void window.api.recording.outputDir().then((dir) => {
       if (!cancelled) setOutputDir(dir)
     })
@@ -170,6 +183,16 @@ export function RecordStudio(): JSX.Element {
       setSavePercent(info.percent)
     })
     return off
+  }, [])
+
+  // T-132: the global keys reach us through main, from whatever has focus.
+  useEffect(() => {
+    const offStop = window.api.recording.onHotkeyStop(() => stopRecording())
+    const offMarker = window.api.recording.onMarkerAdded(setMarkerCount)
+    return () => {
+      offStop()
+      offMarker()
+    }
   }, [])
 
   // Round 18 C: the `?` HotkeyOverlay has documented "Esc: Stop recording"
@@ -387,7 +410,10 @@ export function RecordStudio(): JSX.Element {
       // the IPC bridge as one recording-sized ArrayBuffer at stop time —
       // an OOM/freeze risk on long recordings. Now each ~1 s timeslice
       // chunk is appended to a temp .webm as it arrives.
-      const { id: sessionId, path: keptPath } = await window.api.recording.begin()
+      const begun = await window.api.recording.begin()
+      const { id: sessionId, path: keptPath } = begun
+      setHotkeys(begun.hotkeys)
+      setMarkerCount(0)
       sessionIdRef.current = sessionId
       keptPathRef.current = keptPath
       capturedRef.current = false
@@ -418,6 +444,7 @@ export function RecordStudio(): JSX.Element {
           })
       }
       recorder.onstop = () => {
+        void window.api.recording.ended(sessionId).catch(() => undefined)
         void finalizeRecording()
       }
       recorder.start(1000)
@@ -554,6 +581,13 @@ export function RecordStudio(): JSX.Element {
       } else {
         setSaved(result.outputPath)
         setTake(null)
+        if (result.lostMarkers) {
+          const times = result.lostMarkers.map((s) => formatElapsed(s * 1000)).join(', ')
+          toast.error(
+            `Saved the recording, but couldn't save its markers. Note these times: ${times}.`,
+            { duration: ERROR_TOAST_MS }
+          )
+        }
         // Round 18 D: recordings join the same recent-videos bucket the
         // Video Studio Importer reads, closing the record → clip loop.
         void pushRecentVideo(result.outputPath)
@@ -881,6 +915,10 @@ export function RecordStudio(): JSX.Element {
               </div>
               <p className="text-xs text-ink-dim break-all">{outputDir}</p>
               <p className="text-xs text-ink-dim">Stop saves the recording here.</p>
+              <p className="text-xs text-ink-dim">
+                Hotkeys while recording, even from your game: {keys.stop} stops, {keys.marker}{' '}
+                drops a marker to clip later.
+              </p>
               {mp4Checkbox}
               <p className="text-xs text-ink-dim">
                 Off = save as WebM (instant, but some apps don't accept WebM).
@@ -899,6 +937,28 @@ export function RecordStudio(): JSX.Element {
               </p>
             ) : null}
           </div>
+        </div>
+      ) : null}
+
+      {phase === 'recording' && hotkeys ? (
+        <div className="text-xs text-ink-muted flex flex-col gap-1">
+          <p>
+            Hotkeys, even from your game: {hotkeys.stop.key} stops, {hotkeys.marker.key} drops a
+            marker.
+            {markerCount > 0 ? ` ${countOf(markerCount, 'marker')} so far.` : ''}
+          </p>
+          {hotkeys.stop.ok ? null : (
+            <p className="text-warn" role="alert">
+              {hotkeys.stop.key} is taken by another app, so the stop hotkey is off. Use the Stop
+              button.
+            </p>
+          )}
+          {hotkeys.marker.ok ? null : (
+            <p className="text-warn" role="alert">
+              {hotkeys.marker.key} is taken by another app, so the marker hotkey is off. Close that
+              app before your next recording.
+            </p>
+          )}
         </div>
       ) : null}
 

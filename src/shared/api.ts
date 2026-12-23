@@ -31,6 +31,7 @@ import type {
   RecordingFile,
   RecordingSaveCancelled,
   RecordingFinalizeSpec,
+  RecordingHotkeys,
   RecordingResult
 } from './workspace'
 import type { CustomPreset } from './customPresets'
@@ -57,6 +58,9 @@ export type SettingsKey =
   | 'record.convertToMp4'
   // T-130: where Stop saves recordings. Unset means Videos/imagii.
   | 'recordings.outputDir'
+  // T-132: global keys held while recording. Unset means the defaults.
+  | 'hotkeys.stopRecording'
+  | 'hotkeys.marker'
   // INIT-E (round 15): persist the last-used output folders so a user
   // exporting many clips doesn't have to re-pick on every batch.
   | 'export.lastOutputDir'
@@ -313,7 +317,13 @@ export interface ImagiiApi {
     // arrives (call order = byte order); finalize closes the stream and
     // runs the save dialog + convert/remux. T-108: a failed or cancelled save
     // keeps the take (finalize can be called again); abandon is the Discard.
-    begin(): Promise<{ id: string; path: string }>
+    begin(): Promise<{ id: string; path: string; hotkeys: RecordingHotkeys }>
+    /** T-132: the recorder has stopped; main gives the global keys back. */
+    ended(id: string): Promise<void>
+    /** T-132: marker times saved beside a recording; empty when none. */
+    markers(filePath: string): Promise<number[]>
+    onHotkeyStop(handler: () => void): Unsubscribe
+    onMarkerAdded(handler: (count: number) => void): Unsubscribe
     appendChunk(id: string, chunk: ArrayBuffer): Promise<void>
     finalize(
       id: string,

@@ -16,7 +16,8 @@ import {
   registerRecordingIpc,
   abandonAllRecordingStreams,
   confirmDiscardForQuit,
-  releaseRecordingStreams
+  releaseRecordingStreams,
+  releaseRecordingHotkeys
 } from './ipc/recording'
 import { smokeTestFfmpeg } from './ffmpeg/smoke'
 import { registerPrivilegedSchemes, registerFileProtocol } from './protocol'
@@ -378,6 +379,8 @@ app.whenReady().then(async () => {
 })
 
 app.on('window-all-closed', () => {
+  // T-132: macOS keeps running with no window; the global keys must not.
+  releaseRecordingHotkeys()
   if (process.platform !== 'darwin') app.quit()
 })
 

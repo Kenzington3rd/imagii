@@ -1,6 +1,6 @@
-import { ipcMain, desktopCapturer, dialog, BrowserWindow, app } from 'electron'
+import { ipcMain, desktopCapturer, dialog, BrowserWindow, app, globalShortcut } from 'electron'
 import { mkdir, stat, unlink } from 'node:fs/promises'
-import { createWriteStream, unlinkSync, type WriteStream } from 'node:fs'
+import { createWriteStream, unlinkSync, writeFileSync, type WriteStream } from 'node:fs'
 import path from 'node:path'
 import { nanoid } from 'nanoid'
 import {
@@ -15,13 +15,18 @@ import {
   isRecordingName,
   moveRecording,
   newestRecording,
+  readMarkers,
   recordingFile,
-  renameRecording
+  renameRecording,
+  writeMarkers
 } from '../recordings'
 import { getSetting } from '../store'
+import type { SettingsKey } from '../../shared/api'
 import type {
   RecordingFile,
   RecordingFinalizeSpec,
+  RecordingHotkey,
+  RecordingHotkeys,
   RecordingResult,
   RecordingSaveCancelled,
   RecordingSource
@@ -33,6 +38,7 @@ import {
 } from '../../shared/validators'
 import { assertSafeAbsolutePath, isSafeAbsolutePath } from '../../shared/pathSafety'
 import { assert } from '../../shared/assert'
+import { DEFAULT_HOTKEYS, markersPath, serializeMarkers } from '../../shared/markers'
 
 function recordingsDir(): string {
   return path.join(app.getPath('userData'), 'recordings')
@@ -99,6 +105,9 @@ interface RecordingStreamSession {
   saving: boolean
   /** The new file an auto-save is writing, so a quit leaves no half of it. */
   writing?: string
+  /** T-132: when the take began, and the marker times in seconds from it. */
+  startedAt: number
+  markers: number[]
 }
 
 const streamSessions = new Map<string, RecordingStreamSession>()
@@ -122,6 +131,50 @@ function toBuffer(chunk: ArrayBuffer | ArrayBufferView): Buffer {
     : Buffer.from(chunk.buffer, chunk.byteOffset, chunk.byteLength)
 }
 
+/** T-132: the global keys, held only while a recording runs. */
+let armed: { id: string; keys: string[] } | null = null
+
+/** A held key repeats; presses closer together than this are one marker. */
+const MARKER_REPEAT_SEC = 1
+
+/** Give the keys back to the rest of the computer. `id` limits it to one take. */
+export function releaseRecordingHotkeys(id?: string): void {
+  if (!armed || (id !== undefined && armed.id !== id)) return
+  for (const key of armed.keys) globalShortcut.unregister(key)
+  armed = null
+}
+
+function bindHotkeys(id: string, session: RecordingStreamSession): RecordingHotkeys {
+  releaseRecordingHotkeys()
+  const keys: string[] = []
+  const bind = (setting: SettingsKey, fallback: string, action: () => void): RecordingHotkey => {
+    const key = getSetting<string>(setting) || fallback
+    let ok = false
+    try {
+      ok = globalShortcut.register(key, action)
+    } catch (err) {
+      console.warn(`[recording] hotkey ${key} not registered:`, err)
+    }
+    if (ok) keys.push(key)
+    return { key, ok }
+  }
+  const hotkeys = {
+    // The renderer owns the MediaRecorder, so it does the stopping.
+    stop: bind('hotkeys.stopRecording', DEFAULT_HOTKEYS.stop, () => {
+      mainWindow().webContents.send('recording:hotkeyStop')
+    }),
+    marker: bind('hotkeys.marker', DEFAULT_HOTKEYS.marker, () => {
+      const at = Math.round((Date.now() - session.startedAt) / 100) / 10
+      const last = session.markers[session.markers.length - 1]
+      if (session.closed || (last !== undefined && at - last < MARKER_REPEAT_SEC)) return
+      session.markers.push(at)
+      mainWindow().webContents.send('recording:markerAdded', session.markers.length)
+    })
+  }
+  armed = { id, keys }
+  return hotkeys
+}
+
 /**
  * T-108: is there a take that quitting would destroy? A session exists from
  * begin until the take is saved or discarded, so this covers recording,
@@ -137,6 +190,7 @@ export function hasLiveRecording(): boolean {
  * (or there is nothing to reap).
  */
 export function abandonAllRecordingStreams(): void {
+  releaseRecordingHotkeys()
   cancelRecordingConvert()
   cancelRemuxes()
   for (const [, session] of streamSessions) {
@@ -167,6 +221,7 @@ export function abandonAllRecordingStreams(): void {
  * running is left to finish. Returns the paths that hold footage.
  */
 export function releaseRecordingStreams(): string[] {
+  releaseRecordingHotkeys()
   const kept: string[] = []
   for (const [id, session] of streamSessions) {
     if (session.saving) continue
@@ -174,6 +229,13 @@ export function releaseRecordingStreams(): string[] {
     streamSessions.delete(id)
     if (session.bytesWritten > 0) {
       kept.push(session.tempPath)
+      if (session.markers.length) {
+        try {
+          writeFileSync(markersPath(session.tempPath), serializeMarkers(session.markers))
+        } catch (err) {
+          console.warn('[recording] could not keep the markers:', err)
+        }
+      }
       if (!session.ended) session.stream.end()
       continue
     }
@@ -334,6 +396,7 @@ export function cancelRecordingConvert(): boolean {
 
 /** Forget a session and remove its temp file: saved, or thrown away. */
 async function discardSession(id: string, session: RecordingStreamSession): Promise<void> {
+  releaseRecordingHotkeys(id)
   session.closed = true
   streamSessions.delete(id)
   // destroy() discards buffered writes, and the file must be closed before
@@ -370,7 +433,7 @@ export function registerRecordingIpc(): void {
   // Round 18 H1: streaming save protocol — see the comment block above
   // RecordingStreamSession for the why.
   // -------------------------------------------------------------------
-  ipcMain.handle('recording:begin', async (): Promise<{ id: string; path: string }> => {
+  ipcMain.handle('recording:begin', async () => {
     assert(
       streamSessions.size < MAX_STREAM_SESSIONS,
       'recording:begin too many open sessions'
@@ -396,7 +459,9 @@ export function registerRecordingIpc(): void {
       error: null,
       closed: false,
       ended: false,
-      saving: false
+      saving: false,
+      startedAt: Date.now(),
+      markers: []
     }
     // Without a listener, an async fs error ('error' event) would crash
     // the main process. Park it; the next append/finalize surfaces it.
@@ -405,7 +470,7 @@ export function registerRecordingIpc(): void {
     })
     streamSessions.set(id, session)
     // The path is what the post-Stop card offers "Show in folder" on.
-    return { id, path: tempPath }
+    return { id, path: tempPath, hotkeys: bindHotkeys(id, session) }
   })
 
   ipcMain.handle(
@@ -461,6 +526,7 @@ export function registerRecordingIpc(): void {
       if (session.saving) {
         throw new Error('recording:finalize already saving')
       }
+      releaseRecordingHotkeys(id)
       // Gate further appends immediately — a straggler arriving while the
       // save dialog is up must reject, not corrupt the file.
       session.closed = true
@@ -479,6 +545,13 @@ export function registerRecordingIpc(): void {
           throw new Error('recording:finalize recording is empty')
         }
         const result = await promoteTempWebm(mainWindow(), session, spec)
+        if (result && !('canceled' in result)) {
+          // The take is saved either way; say so if the markers were not.
+          await writeMarkers(result.outputPath, session.markers).catch((err) => {
+            console.warn('[recording] could not save the markers:', err)
+            if (session.markers.length) result.lostMarkers = session.markers
+          })
+        }
         if (result === null || !('canceled' in result)) await discardSession(id, session)
         return result
       } catch (err) {
@@ -490,6 +563,17 @@ export function registerRecordingIpc(): void {
       }
     }
   )
+
+  // T-132: the recorder has stopped, however it was stopped.
+  ipcMain.handle('recording:ended', (_e, id: string): void => {
+    assertNonEmptyString(id, 'recording:ended id')
+    releaseRecordingHotkeys(id)
+  })
+
+  ipcMain.handle('recording:markers', async (_e, filePath: string): Promise<number[]> => {
+    assertSafeAbsolutePath(filePath, 'recording:markers path')
+    return isRecordingName(filePath) ? readMarkers(filePath) : []
+  })
 
   ipcMain.handle('recording:abandon', async (_e, id: string): Promise<boolean> => {
     assertNonEmptyString(id, 'recording:abandon id')

@@ -512,6 +512,36 @@ function readDeviceScans(window: Page): Promise<{ gum: string[]; enumerations: n
   )
 }
 
+/**
+ * T-132: Playwright cannot press a global shortcut, so keep the callbacks main
+ * hands to `globalShortcut.register` and call them. The registration itself is
+ * the real one.
+ */
+async function captureHotkeys(app: ElectronApplication, taken: string[] = []): Promise<void> {
+  await app.evaluate(({ globalShortcut }, held) => {
+    const g = globalThis as unknown as { __hotkeys: Record<string, () => void> }
+    g.__hotkeys = {}
+    const real = globalShortcut.register.bind(globalShortcut)
+    globalShortcut.register = (key, action) => {
+      g.__hotkeys[key] = action
+      // A key another app holds: register answers false.
+      return held.includes(key) ? false : real(key, action)
+    }
+  }, taken)
+}
+
+function pressHotkey(app: ElectronApplication, key: string): Promise<void> {
+  return app.evaluate((_electron, k) => {
+    ;(globalThis as unknown as { __hotkeys: Record<string, () => void> }).__hotkeys[k]?.()
+  }, key)
+}
+
+function heldHotkeys(app: ElectronApplication): Promise<boolean[]> {
+  return app.evaluate(({ globalShortcut }) =>
+    ['Ctrl+Shift+F9', 'Ctrl+Shift+F8'].map((k) => globalShortcut.isRegistered(k))
+  )
+}
+
 async function waitForHome(window: Page): Promise<void> {
   await window.waitForLoadState('domcontentloaded')
   await expect(window.locator('h1', { hasText: 'imagii' })).toBeVisible({ timeout: 30_000 })
@@ -2269,6 +2299,95 @@ test.describe('T-27 Record Studio', () => {
       await window.getByRole('button', { name: 'Open in Video Studio' }).click()
       await expect(window.locator('h1', { hasText: 'Video Studio' })).toBeVisible({ timeout: 30_000 })
       await expect(window.getByText(path.basename(saved)).first()).toBeVisible({ timeout: 20_000 })
+    } finally {
+      await app.close()
+      cleanup(root)
+    }
+  })
+
+  test('global keys drop markers and stop the take; Video Studio makes the clips (T-132)', async () => {
+    test.setTimeout(240_000)
+    ensureScreenshots()
+    const root = makeRoot('hotkeys')
+    const userDataDir = path.join(root, 'userData')
+    seedUserData(userDataDir, SEED)
+
+    const app = await launchApp(userDataDir)
+    try {
+      const window = await app.firstWindow()
+      await captureHotkeys(app)
+      await gotoRecordFromHome(window)
+      await expect(window.getByText(/Ctrl\+Shift\+F9 stops, Ctrl\+Shift\+F8 drops/)).toBeVisible()
+      expect(await heldHotkeys(app)).toEqual([false, false])
+
+      await startScreenTake(window)
+      expect(await heldHotkeys(app)).toEqual([true, true])
+      await expect(window.getByRole('alert')).toHaveCount(0)
+      await pressHotkey(app, 'Ctrl+Shift+F8')
+      await expect(window.getByText('1 marker so far.', { exact: false })).toBeVisible()
+      // Far enough apart that the two clips do not overlap.
+      await expect(window.getByText(/REC 00:23/)).toBeVisible({ timeout: 40_000 })
+      await pressHotkey(app, 'Ctrl+Shift+F8')
+      await expect(window.getByText('2 markers so far.', { exact: false })).toBeVisible()
+      await window.screenshot({ path: path.join(SCREENSHOTS, 'record-19-markers.png') })
+      await pressHotkey(app, 'Ctrl+Shift+F9')
+
+      const card = window.locator('div.card', { hasText: 'Recording saved' })
+      await expect(card).toBeVisible({ timeout: 120_000 })
+      expect(await heldHotkeys(app)).toEqual([false, false])
+      const files = savedRecordings(userDataDir)
+      const video = files.find((f) => f.endsWith('.mp4')) as string
+      expect(files).toEqual([video, `${video}.markers.json`])
+      const sidecar = JSON.parse(
+        readFileSync(path.join(libraryDir(userDataDir), `${video}.markers.json`), 'utf8')
+      ) as { version: number; markers: number[] }
+      expect(sidecar.version).toBe(1)
+      expect(sidecar.markers).toHaveLength(2)
+      expect((sidecar.markers[1] as number) - (sidecar.markers[0] as number)).toBeGreaterThan(20)
+
+      await card.getByRole('button', { name: 'Open in Video Studio' }).click()
+      const offer = window.getByRole('button', { name: 'Make clips from 2 markers' })
+      await expect(offer).toBeVisible({ timeout: 30_000 })
+      await window.screenshot({ path: path.join(SCREENSHOTS, 'record-20-offer.png') })
+      await offer.click()
+      await expect(window.getByRole('heading', { name: 'Clips (2)', exact: true })).toBeVisible()
+      await expect(window.getByRole('textbox', { name: 'Rename clip Marker 1' })).toBeVisible()
+      await expect(window.getByRole('textbox', { name: 'Rename clip Marker 2' })).toBeVisible()
+      await expect(offer).toHaveCount(0)
+
+      // One undo step takes both away and brings the offer back.
+      await window.getByRole('button', { name: 'Undo' }).click()
+      await expect(window.getByRole('heading', { name: 'Clips (1)', exact: true })).toBeVisible()
+      await expect(window.getByRole('textbox', { name: 'Rename clip Clip 1' })).toBeVisible()
+      await expect(offer).toBeVisible()
+    } finally {
+      await app.close()
+      cleanup(root)
+    }
+  })
+
+  test('a hotkey another app holds is named while recording, and the other is freed on Stop (T-132)', async () => {
+    test.setTimeout(180_000)
+    const root = makeRoot('taken')
+    const userDataDir = path.join(root, 'userData')
+    seedBlockedFolder(root, userDataDir)
+
+    const app = await launchApp(userDataDir)
+    try {
+      const window = await app.firstWindow()
+      // Ends with a kept take: this also answers the native quit confirm.
+      await stubSaveDialog(app, null)
+      await captureHotkeys(app, ['Ctrl+Shift+F9'])
+      await gotoRecordFromHome(window)
+      await startScreenTake(window)
+      await expect(window.getByRole('alert')).toHaveText(
+        'Ctrl+Shift+F9 is taken by another app, so the stop hotkey is off. Use the Stop button.'
+      )
+      expect(await heldHotkeys(app)).toEqual([false, true])
+      await window.getByRole('button', { name: 'Stop' }).click()
+      // The save fails here, so the take is kept, and the key is already free.
+      await expect(window.getByText(NOT_SAVED)).toBeVisible({ timeout: 90_000 })
+      expect(await heldHotkeys(app)).toEqual([false, false])
     } finally {
       await app.close()
       cleanup(root)

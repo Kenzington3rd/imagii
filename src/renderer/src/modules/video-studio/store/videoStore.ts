@@ -110,6 +110,11 @@ interface VideoStudioState {
     endSec: number,
     peakSec?: number
   ) => ScannedClipResult
+  /** T-132 — one clip per range, all in one undo step. Like a highlight, it
+   *  retires the untouched whole-video clip and nothing else. */
+  addMarkerClips: (
+    ranges: ReadonlyArray<{ startSec: number; endSec: number }>
+  ) => ScannedClipResult
   removeClip: (id: string) => void
   selectClip: (id: string) => void
   renameClip: (id: string, name: string) => void
@@ -401,6 +406,26 @@ export const useVideoStore = create<VideoStudioState>((set, get) => {
         ...snapshot(null),
         clips: [...kept, next],
         selectedClipId: next.id
+      })
+      return kept.length < clips.length ? 'added-dropped-whole-video' : 'added'
+    },
+    addMarkerClips: (ranges) => {
+      const { source, clips } = get()
+      if (!source || ranges.length === 0) return 'refused'
+      const duration = source.probe.duration
+      const kept = clips.filter(
+        (c) => handAddedIds.has(c.id) || !isPristineWholeVideoClip(c, duration)
+      )
+      let n = 0
+      const added = ranges.map(({ startSec, endSec }): Clip => {
+        do n++
+        while (kept.some((c) => c.name === `Marker ${n}`))
+        return { ...makeDefaultClip(duration, `Marker ${n}`), startSec, endSec }
+      })
+      set({
+        ...snapshot(null),
+        clips: [...kept, ...added],
+        selectedClipId: added[0]!.id
       })
       return kept.length < clips.length ? 'added-dropped-whole-video' : 'added'
     },

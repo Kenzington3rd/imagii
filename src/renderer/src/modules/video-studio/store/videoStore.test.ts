@@ -1017,3 +1017,45 @@ describe('typed text-overlay fields (T-126)', () => {
     expect(overlay().text).toBe('Intro')
   })
 })
+
+describe('addMarkerClips (T-132)', () => {
+  const whole: Clip = {
+    id: 'whole',
+    name: 'Clip 1',
+    startSec: 0,
+    endSec: 60,
+    cropRect: null,
+    textOverlays: [],
+    selectedPresets: ['youtube']
+  }
+  beforeEach(() => {
+    useVideoStore.setState({
+      source: { ...FAKE_SOURCE, probe: { ...FAKE_SOURCE.probe, duration: 60 } },
+      clips: [whole],
+      selectedClipId: 'whole',
+      history: { past: [], future: [] },
+      historyKey: null
+    })
+  })
+
+  it('adds every range as one undo step and retires the untouched whole-video clip', () => {
+    const result = useVideoStore.getState().addMarkerClips([
+      { startSec: 0, endSec: 8 },
+      { startSec: 25, endSec: 45 }
+    ])
+    expect(result).toBe('added-dropped-whole-video')
+    expect(useVideoStore.getState().clips.map((c) => [c.name, c.startSec, c.endSec])).toEqual([
+      ['Marker 1', 0, 8],
+      ['Marker 2', 25, 45]
+    ])
+    useVideoStore.getState().undo()
+    expect(useVideoStore.getState().clips).toEqual([whole])
+  })
+
+  it('keeps the clips already made and numbers past them', () => {
+    const mine = { ...whole, id: 'mine', name: 'Marker 1', endSec: 8 }
+    useVideoStore.setState({ clips: [mine] })
+    expect(useVideoStore.getState().addMarkerClips([{ startSec: 25, endSec: 45 }])).toBe('added')
+    expect(useVideoStore.getState().clips.map((c) => c.name)).toEqual(['Marker 1', 'Marker 2'])
+  })
+})
