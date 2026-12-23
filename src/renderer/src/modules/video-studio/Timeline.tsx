@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { KeyboardEvent as ReactKeyboardEvent, MouseEvent as ReactMouseEvent } from 'react'
-import { playableDuration, useVideoStore } from './store/videoStore'
+import { historyKeys, playableDuration, useVideoStore } from './store/videoStore'
 
 function formatShort(seconds: number): string {
   if (!Number.isFinite(seconds) || seconds < 0) return '0:00.0'
@@ -160,8 +160,10 @@ export function Timeline(): JSX.Element | null {
         }}
         onKeyDown={(e) => onTrimKey(which, e)}
         // A held arrow is one edit; letting go ends it (T-40).
-        onKeyUp={endGesture}
-        onBlur={endGesture}
+        onKeyUp={() => endGesture()}
+        onBlur={() => {
+          if (clip) endGesture(historyKeys.range(clip.id))
+        }}
         className={`absolute top-0 bottom-0 w-4 -ml-2 cursor-ew-resize bg-accent hover:bg-accent-muted focus:outline-none focus:ring-2 focus:ring-ink-base ${
           which === 'start' ? 'rounded-l' : 'rounded-r'
         }`}

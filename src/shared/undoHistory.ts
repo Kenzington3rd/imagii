@@ -16,8 +16,8 @@ export const HISTORY_LIMIT = 50
  * `key` null = a discrete action: always one new step, and it closes any open
  * gesture. A non-null key marks a run of high-frequency changes (a slider
  * drag): only the first records `prev`, the rest return nothing. The store's
- * `endGesture` sets `historyKey` back to null, so the next drag of the same
- * slider is a new step.
+ * `endGesture` (see `endGestureFor`) sets `historyKey` back to null, so the
+ * next drag of the same slider is a new step.
  */
 export function recordStep<T>(
   state: { history: UndoHistory<T>; historyKey: string | null },
@@ -29,6 +29,22 @@ export function recordStep<T>(
     history: { past: [...state.history.past, prev].slice(-HISTORY_LIMIT), future: [] },
     historyKey: key
   }
+}
+
+/**
+ * The write that ends the open gesture, or null when there is nothing to end.
+ *
+ * A control that ends on leaving (blur, Enter) passes its own `key`: the next
+ * slider fires its first `input` BEFORE the focused control's blur, so an
+ * unscoped end there splits that drag in two (T-128). No `key` means "whatever
+ * is open is over", which is what a pointer or key release means.
+ */
+export function endGestureFor(
+  state: { historyKey: string | null },
+  key?: string
+): { historyKey: null } | null {
+  if (state.historyKey === null || (key !== undefined && key !== state.historyKey)) return null
+  return { historyKey: null }
 }
 
 /**

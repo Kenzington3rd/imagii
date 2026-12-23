@@ -4,7 +4,7 @@ import type { PointerEvent as ReactPointerEvent } from 'react'
 import type { VideoProbe } from '@shared/api'
 import type { ChatSpike } from '@shared/chatLog'
 import { DEFAULT_COLOR_GRADE, nextClipName } from '@shared/clip'
-import { NON_TEXT_INPUT_TYPES, recordStep } from '@shared/undoHistory'
+import { NON_TEXT_INPUT_TYPES, endGestureFor, recordStep } from '@shared/undoHistory'
 import type { Clip, ColorGrade, CropRect, PlatformId, TextOverlay } from '@shared/clip'
 import { DEFAULT_CAPTION_STYLE } from '@shared/captions'
 import type {
@@ -139,7 +139,7 @@ interface VideoStudioState {
    *  Timeline's mouseup, the crop rectangle's drag/resize stop, a slider
    *  release or blur, an in/out marker press — so the next mutation starts a
    *  fresh step even though it carries the same key. */
-  endGesture: () => void
+  endGesture: (historyKey?: string) => void
 
   undo: () => void
   redo: () => void
@@ -235,6 +235,15 @@ export function isPristineWholeVideoClip(clip: Clip, durationSec: number): boole
     clip.selectedPresets[0] === 'youtube' &&
     (clip.customPresetIds ?? []).length === 0
   )
+}
+
+/** The coalescing keys that a control also needs, to end only its own gesture. */
+export const historyKeys = {
+  rename: (clipId: string): string => `rename:${clipId}`,
+  range: (clipId: string): string => `range:${clipId}`,
+  speed: (clipId: string): string => `speed:${clipId}`,
+  overlay: (clipId: string, overlayId: string, field: string): string =>
+    `overlay:${clipId}:${overlayId}:${field}`
 }
 
 const EMPTY_HISTORY: History = { past: [], future: [] }
@@ -412,12 +421,12 @@ export const useVideoStore = create<VideoStudioState>((set, get) => {
     renameClip: (id, name) =>
       // Fired per keystroke by the inline name input — coalesce.
       set({
-        ...snapshot(`rename:${id}`),
+        ...snapshot(historyKeys.rename(id)),
         clips: get().clips.map((c) => (c.id === id ? { ...c, name } : c))
       }),
     // Fired per mousemove while dragging a timeline handle — coalesce so
     // one drag equals one undo step.
-    setClipRange: (id, startSec, endSec) => applyRange(id, startSec, endSec, `range:${id}`),
+    setClipRange: (id, startSec, endSec) => applyRange(id, startSec, endSec, historyKeys.range(id)),
     setClipStart: (id, startSec) => {
       const clip = get().clips.find((c) => c.id === id)
       if (!clip) return
@@ -481,7 +490,7 @@ export const useVideoStore = create<VideoStudioState>((set, get) => {
     setClipSpeed: (id, speedMultiplier) =>
       // Fired continuously by the speed slider — coalesce.
       set({
-        ...snapshot(`speed:${id}`),
+        ...snapshot(historyKeys.speed(id)),
         clips: get().clips.map((c) =>
           c.id === id
             ? {
@@ -529,7 +538,7 @@ export const useVideoStore = create<VideoStudioState>((set, get) => {
       // Fired per keystroke / per drag-move by the overlay editor — coalesce,
       // per field: a new field is a new edit even if no blur came between.
       set({
-        ...snapshot(`overlay:${clipId}:${overlayId}:${Object.keys(patch).join()}`),
+        ...snapshot(historyKeys.overlay(clipId, overlayId, Object.keys(patch).join())),
         clips: get().clips.map((c) =>
           c.id === clipId
             ? {
@@ -551,12 +560,12 @@ export const useVideoStore = create<VideoStudioState>((set, get) => {
         )
       }),
 
-    endGesture: () => {
-      // Cheap no-op when no window is open: gesture ends are frequent (every
+    endGesture: (historyKey) => {
+      // No write when there is nothing to end: gesture ends are frequent (every
       // pointerup in the studio reaches one) and writing the same null back
       // would notify every subscriber for nothing.
-      if (get().historyKey === null) return
-      set({ historyKey: null })
+      const end = endGestureFor(get(), historyKey)
+      if (end) set(end)
     },
 
     undo: () => {
@@ -601,9 +610,9 @@ export const useVideoStore = create<VideoStudioState>((set, get) => {
  * bubbles, though, and a click inside a text field you are already typing in
  * bubbles exactly the same event: repositioning the caret mid-caption, or
  * double-clicking a word to replace it, ended the edit and split one rename
- * into several undo steps. For a text field the gesture ends on BLUR — the
- * panels keep `onBlur={endGesture}` — so a release inside the focused one is
- * not an end at all.
+ * into several undo steps. For a text field the gesture ends on BLUR — each
+ * field ends its own key there (`endGesture(historyKeys...)`, T-128) — so a
+ * release inside the focused one is not an end at all.
  *
  * Focus is half the question: only the field the user is typing in is
  * mid-edit. A release over a text input that is NOT focused (a slider drag

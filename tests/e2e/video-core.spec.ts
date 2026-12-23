@@ -1335,6 +1335,55 @@ test.describe('Video Studio core editing surface', () => {
     }
   })
 
+  /**
+   * T-128 — the rename field's blur used to end whatever gesture was open,
+   * including the slider drag that had just started and taken focus from it.
+   */
+  test('clip list: a speed drag begun from the name field is one undo step (T-128)', async () => {
+    test.setTimeout(90_000)
+    const { app, window } = await launchWithVideo('keyed-blur')
+    try {
+      const clipCard = clipListCard(window)
+      const field = clipCard.locator('li').first().getByRole('textbox')
+      const slider = window.getByRole('slider', { name: 'Clip playback speed' })
+      const readout = clipCard.locator('span.font-mono.w-10')
+
+      await field.click()
+      await field.press('Control+a')
+      await field.pressSequentially('HOOK')
+      await expect(field).toBeFocused()
+
+      // Press the track well away from the thumb, so the first input fires
+      // before the field's blur does.
+      const box = (await slider.boundingBox())!
+      const at = (ratio: number): { x: number; y: number } => ({
+        x: box.x + box.width * ratio,
+        y: box.y + box.height / 2
+      })
+      await dragThrough(window, at(0.6), [at(0.75), at(0.9)])
+      await expect.poll(async () => parseFloat(await readout.innerText())).toBeGreaterThan(3)
+
+      await window.keyboard.press('Control+z')
+      await expect(readout).toHaveText('1.00×')
+      await expect(field).toHaveValue('HOOK')
+
+      // Reset from the keyboard is its own step: an arrow press after it does
+      // not merge into it.
+      await slider.fill('2')
+      const reset = clipCard.getByRole('button', { name: 'Reset speed to 1×' })
+      await reset.focus()
+      await window.keyboard.press('Enter')
+      await expect(readout).toHaveText('1.00×')
+      await slider.focus()
+      await window.keyboard.press('ArrowRight')
+      await expect(readout).toHaveText('1.05×')
+      await window.keyboard.press('Control+z')
+      await expect(readout).toHaveText('1.00×')
+    } finally {
+      await app.close()
+    }
+  })
+
   test('clip list: remove asks first — dismissing keeps the clip, accepting removes it', async () => {
     test.setTimeout(90_000)
     const { app, window } = await launchWithVideo('remove')

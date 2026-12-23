@@ -14,6 +14,27 @@ Entries are grouped by date. Most recent first.
 
 ---
 
+## 2026-12-22 — T-128: one field's blur ended another control's drag, so Ctrl+Z gave back half of it
+
+**Symptoms.** In Video Studio, click into the clip-name box, then drag the speed slider: one Ctrl+Z left the speed
+part-way through the drag (2.55x, not 1x).
+
+**Cause.** `endGesture` cleared the one `historyKey` whoever called it. A slider fires its first `input` before the
+focused control blurs, so that blur ended the drag that had just started. T-78 and T-125 moved single panels off
+blur; the clip list, timeline and text overlay editor still had it.
+
+**Fix.** `endGestureFor` in `src/shared/undoHistory.ts` ends a gesture only when the caller's key matches, and all
+three stores' `endGesture` go through it. Each blur and Enter names its own key (`historyKeys` in `videoStore.ts`).
+A call with no key still ends anything: that is a pointer or key release. Because the store now takes an argument,
+release handlers are written `() => endGesture()`; passing `endGesture` straight to a handler would hand it the
+event as a key, and the release would end nothing.
+
+**Test.** `undoHistory.test.ts` and `videoStore.test.ts` (T-128), `video-core.spec.ts` "a speed drag begun from the
+name field is one undo step"; red first.
+
+**Lesson.** When a shared function is called by many controls, make the caller say which one it is. Fixing the call
+sites one at a time left the next one broken.
+
 ## 2026-12-22 — T-126: typing a layer name took one Ctrl+Z per letter
 
 **Symptoms.** In Stream Graphics, typing "Intro" into the layer name left five undo steps. Every typed field in the

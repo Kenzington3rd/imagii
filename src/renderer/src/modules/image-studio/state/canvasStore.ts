@@ -11,7 +11,7 @@ import type {
   TextLayer
 } from '@shared/canvas'
 import { inkForBackground, surfaceColorAt } from '@shared/canvas'
-import { recordStep, type UndoHistory } from '@shared/undoHistory'
+import { endGestureFor, recordStep, type UndoHistory } from '@shared/undoHistory'
 
 export type Tool = 'select' | 'rect' | 'ellipse' | 'line' | 'pencil'
 
@@ -37,10 +37,9 @@ interface CanvasState {
   addLayer: (layer: CanvasLayer) => void
   /** `historyKey` names the slider being dragged; leave it out for a discrete edit. */
   updateLayer: (id: string, patch: Partial<CanvasLayer>, historyKey?: string) => void
-  /** A slider was let go: the next change is a new undo step. */
-  endGesture: () => void
-  /** A typed field was left: ends the edit only if it is still that field's. */
-  endFieldGesture: (historyKey: string) => void
+  /** The next change is a new undo step. A typed field passes its own key, so
+   *  leaving it cannot end another control's gesture. */
+  endGesture: (historyKey?: string) => void
   removeLayer: (id: string) => void
   reorderLayers: (orderedIds: string[]) => void
   toggleVisible: (id: string) => void
@@ -133,12 +132,9 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
       ...recordStep(get(), null, prev)
     })
   },
-  endGesture: () => {
-    if (get().historyKey !== null) set({ historyKey: null })
-  },
-  endFieldGesture: (historyKey) => {
-    // Scoped, because a blur can arrive after the next slider's first input (T-78).
-    if (get().historyKey === historyKey) set({ historyKey: null })
+  endGesture: (historyKey) => {
+    const end = endGestureFor(get(), historyKey)
+    if (end) set(end)
   },
   updateLayer: (id, patch, historyKey) => {
     const prev = get().doc

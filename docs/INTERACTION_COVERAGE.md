@@ -2289,6 +2289,11 @@ per page; one filled button per view) are read from the source by `inputClass.te
   and have no undo test of their own.
 - **Video Studio - text overlay fields ([T-126], undo behavior changed):** one field edit is one step; Enter ends
   it. video-core.spec.ts "a typed caption is one undo step, and Enter ends it"; `videoStore.test.ts`.
+- **Video Studio - clip name, speed slider and Reset, trim handles, text overlay fields ([T-128], undo behavior
+  changed):** leaving a control ends only its own undo step, so a slider drag begun while another control has focus
+  is one step. video-core.spec.ts "a speed drag begun from the name field is one undo step" drives the name box,
+  a real speed drag, Ctrl+Z, then keyboard Reset and an arrow press as two steps. The trim handles and overlay
+  fields share the keyed end; no drag-from-focus test of their own.
 
 
 - **Image / Video / Audio / References - studio hotkeys under a tutorial coachmark ([T-75]):** image.spec.ts

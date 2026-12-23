@@ -197,7 +197,7 @@ describe('typed fields on a layer (T-126)', () => {
     const id = start()
     type(id, ['I', 'In', 'Int', 'Intr', 'Intro'])
     expect(store().history.past).toHaveLength(2) // the add, then the name
-    store().endFieldGesture(`${id}:name`)
+    store().endGesture(`${id}:name`)
     type(id, ['Intro!'])
     expect(store().history.past).toHaveLength(3)
     store().undo()
@@ -210,7 +210,7 @@ describe('typed fields on a layer (T-126)', () => {
     const id = start()
     type(id, ['Intro'])
     store().updateLayer(id, { opacity: 0.8 }, `opacity:${id}`)
-    store().endFieldGesture(`${id}:name`) // the blur arrives after the first input
+    store().endGesture(`${id}:name`) // the blur arrives after the first input
     store().updateLayer(id, { opacity: 0.4 }, `opacity:${id}`)
     expect(store().history.past).toHaveLength(3) // add, name, one drag
   })

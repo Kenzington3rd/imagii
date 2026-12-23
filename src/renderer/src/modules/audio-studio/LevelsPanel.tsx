@@ -154,8 +154,8 @@ export function LevelsPanel(): JSX.Element {
           onChange={(e) => patchChain({ gainDb: Number(e.target.value) }, 'gain')}
           // No onBlur: the slider losing focus blurs AFTER this one's first input,
           // which split the next drag into two steps (T-78).
-          onPointerUp={endGesture}
-          onKeyUp={endGesture}
+          onPointerUp={() => endGesture()}
+          onKeyUp={() => endGesture()}
           className="w-full"
           // M11 fix (round 15)
           aria-label="Manual gain in decibels"

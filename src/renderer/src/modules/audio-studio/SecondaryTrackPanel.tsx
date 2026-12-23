@@ -120,8 +120,8 @@ export function SecondaryTrackPanel(): JSX.Element {
               onChange={(e) => update({ gainDb: Number(e.target.value) }, 'secondary:gain')}
               // No onBlur: the slider losing focus blurs AFTER this one's first input,
               // which split the next drag into two steps (T-78).
-              onPointerUp={endGesture}
-              onKeyUp={endGesture}
+              onPointerUp={() => endGesture()}
+              onKeyUp={() => endGesture()}
               className="flex-1"
               // M11 fix (round 15)
               aria-label="Secondary track gain in decibels"
@@ -159,7 +159,7 @@ export function SecondaryTrackPanel(): JSX.Element {
                 step={1}
                 value={secondary.duckParams?.thresholdDb ?? DEFAULT_DUCK_PARAMS.thresholdDb}
                 onChange={(thresholdDb) => updateDuck({ thresholdDb })}
-                onGestureEnd={endGesture}
+                onGestureEnd={() => endGesture()}
                 hint="How loud your voice has to be before this track starts to dip."
               />
               <DuckSlider
@@ -170,7 +170,7 @@ export function SecondaryTrackPanel(): JSX.Element {
                 step={0.5}
                 value={secondary.duckParams?.ratio ?? DEFAULT_DUCK_PARAMS.ratio}
                 onChange={(ratio) => updateDuck({ ratio })}
-                onGestureEnd={endGesture}
+                onGestureEnd={() => endGesture()}
                 hint="How far this track dips (8:1 is a strong dip)."
               />
               <DuckSlider
@@ -181,7 +181,7 @@ export function SecondaryTrackPanel(): JSX.Element {
                 step={1}
                 value={secondary.duckParams?.attackMs ?? DEFAULT_DUCK_PARAMS.attackMs}
                 onChange={(attackMs) => updateDuck({ attackMs })}
-                onGestureEnd={endGesture}
+                onGestureEnd={() => endGesture()}
                 hint="How fast this track dips once you start talking."
               />
               <DuckSlider
@@ -192,7 +192,7 @@ export function SecondaryTrackPanel(): JSX.Element {
                 step={10}
                 value={secondary.duckParams?.releaseMs ?? DEFAULT_DUCK_PARAMS.releaseMs}
                 onChange={(releaseMs) => updateDuck({ releaseMs })}
-                onGestureEnd={endGesture}
+                onGestureEnd={() => endGesture()}
                 hint="How fast this track comes back up once you stop talking."
               />
             </div>

@@ -16,7 +16,7 @@ function endsOnLeave(key: string): {
   onBlur: () => void
   onKeyDown: (e: KeyboardEvent) => void
 } {
-  const end = (): void => useCanvasStore.getState().endFieldGesture(key)
+  const end = (): void => useCanvasStore.getState().endGesture(key)
   return {
     onBlur: end,
     onKeyDown: (e) => {
@@ -130,8 +130,8 @@ export function PropertiesPanel(): JSX.Element | null {
           }
           // No onBlur: the slider losing focus blurs AFTER this one's first input,
           // which split the next drag into two steps (T-78).
-          onPointerUp={endGesture}
-          onKeyUp={endGesture}
+          onPointerUp={() => endGesture()}
+          onKeyUp={() => endGesture()}
           className="flex-1"
           // M11 fix (round 15)
           aria-label="Layer opacity"

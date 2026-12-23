@@ -1,8 +1,8 @@
 import { useMemo, useState } from 'react'
-import type { InputHTMLAttributes } from 'react'
+import type { InputHTMLAttributes, KeyboardEvent } from 'react'
 import { clampDraft } from '@shared/clampDraft'
 import { OVERLAY_FONTS, overlayFontFor } from '@shared/fonts'
-import { handleGestureEndPointerUp, useVideoStore } from './store/videoStore'
+import { handleGestureEndPointerUp, historyKeys, useVideoStore } from './store/videoStore'
 import { PanelHeader } from '../../components/PanelHeader'
 
 type DraftNumberProps = Omit<
@@ -29,6 +29,8 @@ export function DraftNumberInput({
   max,
   onCommit,
   format = String,
+  onBlur,
+  onKeyDown,
   ...rest
 }: DraftNumberProps): JSX.Element {
   const [draft, setDraft] = useState<string | null>(null)
@@ -52,12 +54,14 @@ export function DraftNumberInput({
         if ('inputType' in e.nativeEvent) setDraft(e.target.value)
         else commit(e.target.value)
       }}
-      onBlur={() => {
+      onBlur={(e) => {
         if (draft !== null) commit(draft)
+        onBlur?.(e)
       }}
       onKeyDown={(e) => {
         if (e.key === 'Enter' && draft !== null) commit(draft)
         if (e.key === 'Escape') setDraft(null)
+        onKeyDown?.(e)
       }}
     />
   )
@@ -81,6 +85,20 @@ export function TextOverlayEditor(): JSX.Element | null {
 
   if (!source || !clip) return null
 
+  /** Leaving a field, or Enter, ends that field's edit and no other (T-126, T-128). */
+  function endsOnLeave(
+    overlayId: string,
+    field: string
+  ): { onBlur: () => void; onKeyDown: (e: KeyboardEvent) => void } {
+    const key = historyKeys.overlay(clip!.id, overlayId, field)
+    return {
+      onBlur: () => endGesture(key),
+      onKeyDown: (e) => {
+        if (e.key === 'Enter') endGesture(key)
+      }
+    }
+  }
+
   function addOverlay(): void {
     if (!clip) return
     addTextOverlay(clip.id, {
@@ -96,23 +114,14 @@ export function TextOverlayEditor(): JSX.Element | null {
   }
 
   return (
-    // T-40: one overlay's every field shares a coalescing key, so typing a
-    // caption and later retyping its colour were one undo step. Leaving a
-    // field (focusout) or releasing a control ends that edit; both bubble, so
-    // one pair here covers every input in every overlay row.
+    // T-40: releasing a control ends its edit; pointerup bubbles, so one
+    // handler here covers every input in every overlay row.
     // T-80: a click INSIDE the caption or a number field being edited bubbles
     // that same pointerup — `handleGestureEndPointerUp` lets it through, so
-    // moving the caret mid-caption no longer starts a new undo step. Leaving
-    // the field still ends the edit.
-    <div
-      className="card p-4 flex flex-col gap-3"
-      onPointerUp={handleGestureEndPointerUp}
-      onBlur={endGesture}
-      // Enter commits a field, so the next change is a new step (T-126).
-      onKeyDown={(e) => {
-        if (e.key === 'Enter') endGesture()
-      }}
-    >
+    // moving the caret mid-caption no longer starts a new undo step.
+    // T-128: blur and Enter are per field (`endsOnLeave`), each naming its own
+    // key, so leaving one cannot split a drag that started elsewhere.
+    <div className="card p-4 flex flex-col gap-3" onPointerUp={handleGestureEndPointerUp}>
       <PanelHeader
         icon="text"
         actions={
@@ -142,6 +151,7 @@ export function TextOverlayEditor(): JSX.Element | null {
               onChange={(e) =>
                 updateTextOverlay(clip.id, overlay.id, { text: e.target.value })
               }
+              {...endsOnLeave(overlay.id, 'text')}
               className="input px-2 py-1 text-sm"
               aria-label="Overlay text"
               placeholder="Caption"
@@ -155,6 +165,7 @@ export function TextOverlayEditor(): JSX.Element | null {
                   onChange={(e) =>
                     updateTextOverlay(clip.id, overlay.id, { font: e.target.value })
                   }
+                  {...endsOnLeave(overlay.id, 'font')}
                   className="input px-1 py-0.5 flex-1 min-w-0"
                 >
                   {OVERLAY_FONTS.map((f) => (
@@ -174,6 +185,7 @@ export function TextOverlayEditor(): JSX.Element | null {
                     updateTextOverlay(clip.id, overlay.id, { sizePx: Math.round(n) })
                   }
                   className="bg-bg-base rounded px-1 py-0.5 flex-1 min-w-0"
+                  {...endsOnLeave(overlay.id, 'sizePx')}
                   aria-label="Text size"
                 />
               </label>
@@ -186,6 +198,7 @@ export function TextOverlayEditor(): JSX.Element | null {
                     updateTextOverlay(clip.id, overlay.id, { colorHex: e.target.value })
                   }
                   className="bg-bg-base rounded h-6 flex-1 cursor-pointer"
+                  {...endsOnLeave(overlay.id, 'colorHex')}
                   aria-label="Text color"
                 />
               </label>
@@ -198,6 +211,7 @@ export function TextOverlayEditor(): JSX.Element | null {
                   value={overlay.x}
                   onCommit={(x) => updateTextOverlay(clip.id, overlay.id, { x })}
                   className="bg-bg-base rounded px-1 py-0.5 flex-1 min-w-0"
+                  {...endsOnLeave(overlay.id, 'x')}
                   aria-label="Text position across, 0 to 1"
                 />
                 <DraftNumberInput
@@ -207,6 +221,7 @@ export function TextOverlayEditor(): JSX.Element | null {
                   value={overlay.y}
                   onCommit={(y) => updateTextOverlay(clip.id, overlay.id, { y })}
                   className="bg-bg-base rounded px-1 py-0.5 flex-1 min-w-0"
+                  {...endsOnLeave(overlay.id, 'y')}
                   aria-label="Text position down, 0 to 1"
                 />
               </label>
@@ -226,6 +241,7 @@ export function TextOverlayEditor(): JSX.Element | null {
                       updateTextOverlay(clip.id, overlay.id, { startSec })
                     }
                     className="bg-bg-base rounded px-1 py-0.5 w-16"
+                    {...endsOnLeave(overlay.id, 'startSec')}
                     aria-label="Overlay start second"
                   />
                 </label>
@@ -238,6 +254,7 @@ export function TextOverlayEditor(): JSX.Element | null {
                   format={seconds}
                   onCommit={(endSec) => updateTextOverlay(clip.id, overlay.id, { endSec })}
                   className="bg-bg-base rounded px-1 py-0.5 flex-1 min-w-0"
+                  {...endsOnLeave(overlay.id, 'endSec')}
                   aria-label="Overlay end second"
                 />
                 <span className="text-ink-dim">s</span>

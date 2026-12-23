@@ -26,8 +26,8 @@ export function ColorGradePanel(): JSX.Element | null {
     // that drag into two steps (T-125).
     <div
       className="card p-3 flex flex-col gap-3 text-sm"
-      onPointerUp={endGesture}
-      onKeyUp={endGesture}
+      onPointerUp={() => endGesture()}
+      onKeyUp={() => endGesture()}
     >
       <PanelHeader icon="palette">Color & motion</PanelHeader>
       {/* T-92: the player shows the source as it was imported; the grade is

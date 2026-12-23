@@ -1,4 +1,4 @@
-import { handleGestureEndPointerUp, useVideoStore } from './store/videoStore'
+import { handleGestureEndPointerUp, historyKeys, useVideoStore } from './store/videoStore'
 import { ClipKitButton } from './ClipKitButton'
 import { HookIndicator } from './HookIndicator'
 import { Icon } from '../../components/Icon'
@@ -27,18 +27,14 @@ export function ClipList(): JSX.Element {
   return (
     // T-40: the speed slider and each rename field coalesce their own stream
     // of events into one undo step, and only a gesture END can tell that
-    // stream from the next one. pointerup and focusout bubble, so one pair
-    // here closes the window for the slider, its Reset button and every
-    // rename input in the list.
+    // stream from the next one. pointerup bubbles, so one handler here closes
+    // the window for the slider, its Reset button and every rename input.
     // T-80: every pointerup — including the click that moves the caret inside
     // a rename field mid-edit. `handleGestureEndPointerUp` lets that one
-    // through; a text field's gesture ends on blur, which is the other half
-    // of this pair.
-    <div
-      className="card p-4 flex flex-col gap-3"
-      onPointerUp={handleGestureEndPointerUp}
-      onBlur={endGesture}
-    >
+    // through; a text field's gesture ends on blur.
+    // T-128: blur is per control and names its own key. A panel-wide blur
+    // ended the slider drag that had just taken focus away from a field.
+    <div className="card p-4 flex flex-col gap-3" onPointerUp={handleGestureEndPointerUp}>
       <PanelHeader
         icon="film"
         actions={
@@ -60,6 +56,7 @@ export function ClipList(): JSX.Element {
               step={0.05}
               value={selectedSpeed}
               onChange={(e) => setClipSpeed(selected.id, Number(e.target.value))}
+              onBlur={() => endGesture(historyKeys.speed(selected.id))}
               className="flex-1"
               // M11 fix (round 15)
               aria-label="Clip playback speed"
@@ -68,7 +65,11 @@ export function ClipList(): JSX.Element {
             <span className="font-mono w-10 text-right">{selectedSpeed.toFixed(2)}×</span>
             <button
               className="text-ink-dim hover:text-ink-base flex"
-              onClick={() => setClipSpeed(selected.id, 1)}
+              // A click is a whole edit, keyboard or mouse.
+              onClick={() => {
+                setClipSpeed(selected.id, 1)
+                endGesture(historyKeys.speed(selected.id))
+              }}
               title="Reset to 1×"
               aria-label="Reset speed to 1×"
             >
@@ -116,6 +117,7 @@ export function ClipList(): JSX.Element {
                 type="text"
                 value={clip.name}
                 onChange={(e) => renameClip(clip.id, e.target.value)}
+                onBlur={() => endGesture(historyKeys.rename(clip.id))}
                 className="input bg-transparent flex-1 min-w-0 focus:bg-bg-base px-1 text-sm"
                 aria-label={`Rename clip ${clip.name}`}
               />

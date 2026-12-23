@@ -78,7 +78,7 @@ export function CleanupPanel(): JSX.Element {
             step={1}
             value={Math.min(-20, params.noiseFloorDb)}
             onChange={(noiseFloorDb) => updateParam({ noiseFloorDb })}
-            onGestureEnd={endGesture}
+            onGestureEnd={() => endGesture()}
             hint="Set the level below which signal is treated as noise. -25 ≈ Light preset."
           />
           <ParamSlider
@@ -89,7 +89,7 @@ export function CleanupPanel(): JSX.Element {
             step={1}
             value={Math.max(1, params.reductionDb)}
             onChange={(reductionDb) => updateParam({ reductionDb })}
-            onGestureEnd={endGesture}
+            onGestureEnd={() => endGesture()}
             hint="How much noise to actually remove. Higher = harsher but quieter result."
           />
         </div>

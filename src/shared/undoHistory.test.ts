@@ -1,5 +1,11 @@
 import { describe, it, expect } from 'vitest'
-import { HISTORY_LIMIT, NON_TEXT_INPUT_TYPES, recordStep, type UndoHistory } from './undoHistory'
+import {
+  HISTORY_LIMIT,
+  NON_TEXT_INPUT_TYPES,
+  endGestureFor,
+  recordStep,
+  type UndoHistory
+} from './undoHistory'
 
 const empty: UndoHistory<number> = { past: [], future: [] }
 
@@ -38,5 +44,30 @@ describe('NON_TEXT_INPUT_TYPES', () => {
     expect(NON_TEXT_INPUT_TYPES.has('checkbox')).toBe(true)
     expect(NON_TEXT_INPUT_TYPES.has('text')).toBe(false)
     expect(NON_TEXT_INPUT_TYPES.has('number')).toBe(false)
+  })
+})
+
+describe('endGestureFor (T-128)', () => {
+  /** Patch under `A`, end `endKey`, patch under `A` again: how many steps? */
+  function steps(endKey?: string): number {
+    let state = { history: empty, historyKey: null as string | null }
+    state = { ...state, ...recordStep(state, 'A', 0) }
+    state = { ...state, ...endGestureFor(state, endKey) }
+    state = { ...state, ...recordStep(state, 'A', 1) }
+    return state.history.past.length
+  }
+
+  it("ignores a stale end carrying another control's key", () => {
+    expect(steps('B')).toBe(1)
+  })
+
+  it('ends the gesture for its own key, or for no key at all', () => {
+    expect(steps('A')).toBe(2)
+    expect(steps()).toBe(2)
+  })
+
+  it('writes nothing when there is nothing to end', () => {
+    expect(endGestureFor({ historyKey: null })).toBeNull()
+    expect(endGestureFor({ historyKey: 'A' }, 'B')).toBeNull()
   })
 })

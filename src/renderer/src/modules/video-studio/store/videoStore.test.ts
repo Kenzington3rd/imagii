@@ -484,6 +484,21 @@ describe('clip history — undo/redo (UX round 18)', () => {
     expect(useVideoStore.getState().clips[0]?.colorGrade).toEqual(flat)
   })
 
+  it("a stale end for another control leaves the open gesture alone (T-128)", () => {
+    useVideoStore.getState().addScannedClip('keyed', 0, 30)
+    const id = useVideoStore.getState().clips[0]!.id
+    const before = useVideoStore.getState().history.past.length
+
+    useVideoStore.getState().setClipSpeed(id, 1.5)
+    useVideoStore.getState().endGesture(`rename:${id}`)
+    useVideoStore.getState().setClipSpeed(id, 2)
+    expect(useVideoStore.getState().history.past.length).toBe(before + 1)
+
+    useVideoStore.getState().endGesture(`speed:${id}`)
+    useVideoStore.getState().setClipSpeed(id, 2.5)
+    expect(useVideoStore.getState().history.past.length).toBe(before + 2)
+  })
+
   it('is a no-op with no gesture open, so it cannot swallow a step', () => {
     useVideoStore.getState().addScannedClip('idle', 0, 30)
     const id = useVideoStore.getState().clips[0]!.id

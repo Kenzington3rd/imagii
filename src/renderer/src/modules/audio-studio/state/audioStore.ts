@@ -7,7 +7,7 @@ import type {
   SecondaryTrack
 } from '@shared/audio'
 import { DEFAULT_CHAIN_SPEC } from '@shared/audio'
-import { recordStep, type UndoHistory } from '@shared/undoHistory'
+import { endGestureFor, recordStep, type UndoHistory } from '@shared/undoHistory'
 
 export interface AudioSource {
   filePath: string
@@ -38,7 +38,7 @@ interface AudioStudioState {
   updateCutRegion: (index: number, region: CutRegion) => void
   setSecondaryTrack: (track: SecondaryTrack | null, historyKey?: string) => void
   /** A slider was let go: the next change is a new undo step. */
-  endGesture: () => void
+  endGesture: (historyKey?: string) => void
 
   undo: () => void
   redo: () => void
@@ -133,8 +133,9 @@ export const useAudioStore = create<AudioStudioState>((set, get) => ({
       ...recordStep(get(), historyKey ?? null, prev)
     })
   },
-  endGesture: () => {
-    if (get().historyKey !== null) set({ historyKey: null })
+  endGesture: (historyKey) => {
+    const end = endGestureFor(get(), historyKey)
+    if (end) set(end)
   },
 
   undo: () => {
