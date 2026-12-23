@@ -2867,6 +2867,24 @@ IMG-PREC.
   T-131.
 - **Status:** open
 
+## T-141 — Reframe levels by default: it only ever makes a short-form file
+
+- **Spec:** T-139/T-140 worker finding, 2026-12-23. With no saved
+  Even volume choice, the box defaults from the ticked platforms; a
+  new clip ticks YouTube, so Reframe's vertical file, which is only
+  ever for TikTok, Reels or Shorts, goes out at stream level. The
+  person did not choose that; the default did.
+- **Acceptance criteria:** `readEvenVolume` takes what the export is
+  for: Reframe asks as short-form, so an unset choice reads on; an
+  explicit saved choice (the box ticked or unticked by hand) is
+  honoured everywhere; the Reframe panel says in one line "Sound is
+  levelled to what TikTok, Reels and Shorts expect. Turn Even volume
+  off in Export to keep the original."; unit test on the three cases
+  (unset+short-form = on, saved off = off, saved on = on); the T-140
+  Reframe E2E asserts 48 kHz without ticking the box first; LESSONS
+  line under T-131.
+- **Status:** open
+
 ---
 
 ## Done
