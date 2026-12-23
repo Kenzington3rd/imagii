@@ -1913,7 +1913,33 @@ IMG-PREC.
 - **Acceptance criteria:** owner rules each edge; whatever is ruled
   gets the hint-table treatment (flag + tag + templateTruth row +
   pixel E2E) or a documented disposition.
-- **Status:** open (needs owner ruling)
+- **Owner ruling (2026-12-23, "do what makes the most sense to an end
+  user"):** (1) sample copy stays in the export, but never silently:
+  a template's design-copy text layers ("YOUR TITLE HERE", "Your
+  Name", "TUTORIAL", the schedule line) carry `sample: true` the way
+  hints carry `hint`, editing the words clears it (the T-91 retype
+  rule), and the image Export dialog, when any layer still holds its
+  sample text, lists those layers by name with "still has the
+  template's sample text" and its primary button reads "Export
+  anyway" (the user can go back and edit, or ship it knowingly).
+  (2) Every layer gets an "Include in export" checkbox in Properties
+  (checked = not a hint); the LayerPanel tag stays as the indicator,
+  so a safe-area frame or a reference can be kept on purpose and an
+  ordinary layer can be left out. (3) pre-round-55 mood-board
+  references: documented disposition, no migration.
+- **Acceptance criteria (as ruled):** `sample` flag on BaseLayer,
+  set by the template data, cleared on retype, round-trips through
+  save/load; `templateTruth.test.ts` row: every design-copy text in
+  every template is `sample`, every hint is `hint`, nothing is both;
+  Export dialog names the sample layers and reads "Export anyway"
+  only when one remains (red-first E2E: a fresh template export shows
+  the notice and the button text, retyping the title clears both);
+  "Include in export" checkbox on every layer, unit-pinned on the
+  store, E2E: untick an ordinary layer and its pixels are absent from
+  the export, tick a hint and its pixels are present (red first);
+  ledger rows; LESSONS; the disposition for (3) restated in the
+  ledger.
+- **Status:** open (ruled, ready to build)
 
 ## T-104 — raw palette hex in the highlight bars and safe-zone overlays
 
