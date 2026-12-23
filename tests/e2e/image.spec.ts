@@ -1379,6 +1379,60 @@ test.describe('Image Studio — selection', () => {
       await closeStudio(studio)
     }
   })
+
+  test('T-127: Ctrl+V adds no layer under a tutorial coachmark or dialog, and pastes once it closes', async () => {
+    test.setTimeout(120_000)
+    const studio = await openStudio('coachmark-paste')
+    const { window } = studio
+    try {
+      await startBlank(window)
+      const png = readFileSync(studio.fixturePng).toString('base64')
+      await studio.app.evaluate(async ({ clipboard, nativeImage }, dataUrl) => {
+        clipboard.writeImage(nativeImage.createFromDataURL(dataUrl))
+      }, `data:image/png;base64,${png}`)
+      // Counts the image pastes that reach the window, so "no layer" below
+      // cannot pass just because Ctrl+V never fired under the scrim.
+      await window.evaluate(() => {
+        const w = globalThis as unknown as { imagePastes: number }
+        w.imagePastes = 0
+        globalThis.addEventListener('paste', (e) => {
+          const items = Array.from((e as ClipboardEvent).clipboardData?.items ?? [])
+          if (items.some((item) => item.type.startsWith('image/'))) w.imagePastes += 1
+        })
+      })
+      const imagePastes = (): Promise<number> =>
+        window.evaluate(() => (globalThis as unknown as { imagePastes: number }).imagePastes)
+      async function pasteIsIgnored(sent: number, layers: number): Promise<void> {
+        await window.keyboard.press('Control+v')
+        await expect.poll(imagePastes).toBe(sent)
+        // Import is async (read, decode, add); give a wrong one time to land.
+        await window.waitForTimeout(1_500)
+        await expectLayerCount(window, layers)
+      }
+
+      await window.getByRole('button', { name: 'Show tutorial' }).click()
+      const coachmark = window.locator('[role="dialog"][aria-label*="tutorial"]')
+      await expect(coachmark).toBeVisible()
+      await pasteIsIgnored(1, 1)
+
+      await window.keyboard.press('Escape')
+      await expect(coachmark).toHaveCount(0)
+      await window.keyboard.press('Control+v')
+      await expectLayerCount(window, 2)
+
+      // A Modal holds the same claim.
+      await window.locator(IMPORT).getByRole('button', { name: 'Blank canvas' }).click()
+      await expect(window.locator('[role="dialog"]')).toBeVisible()
+      await pasteIsIgnored(3, 2)
+
+      await window.keyboard.press('Escape')
+      await expect(window.locator('[role="dialog"]')).toHaveCount(0)
+      await window.keyboard.press('Control+v')
+      await expectLayerCount(window, 3)
+    } finally {
+      await closeStudio(studio)
+    }
+  })
 })
 
 test.describe('Image Studio — layer panel', () => {

@@ -11,6 +11,7 @@ import {
   type CanvasTemplate,
   type TemplateCategory
 } from './templates'
+import { hasDialogClaim } from '../../hooks/useFocusTrap'
 import { Icon } from '../../components/Icon'
 import { PanelHeader } from '../../components/PanelHeader'
 import { reportFailure } from '../../lib/reportFailure'
@@ -102,6 +103,8 @@ export function ImportPanel(): JSX.Element {
 
   useEffect(() => {
     function onPaste(e: ClipboardEvent): void {
+      // A dialog or coachmark owns the window; no layer behind its scrim (T-127).
+      if (hasDialogClaim()) return
       const items = e.clipboardData?.items
       if (!items) return
       for (const item of Array.from(items)) {

@@ -53,6 +53,23 @@ Received "26") and `image.spec.ts` "one drag of the opacity slider is one undo s
 **Lesson.** A gesture ends when its own control is released, not when some other control loses focus. Test
 coalescing by dragging one control right after another, not each on a fresh panel.
 
+## 2026-12-22 — T-127: Ctrl+V still added a layer behind a dialog or coachmark
+
+**Symptoms.** With a tour or a dialog open over Stream Graphics, pasting a picture dropped a new layer on the
+canvas behind the scrim.
+
+**Root cause.** The T-68 and T-75 guards went on the `keydown` handlers. Paste arrives as a `paste` event, on
+its own window listener in `ImportPanel.tsx`, which asked nothing.
+
+**Fix.** The listener returns early when `hasDialogClaim()` is true, before it reads the clipboard, so pasting
+text into a dialog's own field still works.
+
+**Test.** `tests/e2e/image.spec.ts` "T-127: Ctrl+V adds no layer under a tutorial coachmark or dialog, and
+pastes once it closes". Red before the fix: `Layers (2)image.pngText` where the test wanted `Layers (1)`.
+
+**Lesson.** A guard on keyboard shortcuts does not cover the other events a key can raise. When guarding a
+studio against dialogs, check every window-level listener (`paste`, `drop`), not only `keydown`.
+
 ## 2026-12-22 — T-75: studio hotkeys reached the canvas under a tutorial coachmark
 
 **Symptoms.** With a tour open over Stream Graphics, Delete removed the selected layer behind the scrim,

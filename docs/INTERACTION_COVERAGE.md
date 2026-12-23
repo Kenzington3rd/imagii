@@ -2283,3 +2283,7 @@ per page; one filled button per view) are read from the source by `inputClass.te
   Ctrl+Z under the tour (canvas and tool unchanged), `?` still toggling the shortcut list, then the same keys
   after the tour closes. Video transport keys and the other studios' Ctrl+Z share the same
   `hasDialogClaim()` reader; no test of their own.
+- **Stream Graphics - Ctrl+V paste under a tutorial coachmark or dialog ([T-127], changed):** adds no layer
+  while either is open, and pastes once it closes. image.spec.ts "T-127: Ctrl+V adds no layer under a
+  tutorial coachmark or dialog, and pastes once it closes" (real Electron clipboard image and a real Ctrl+V;
+  coachmark and Blank canvas dialog).
