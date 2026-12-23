@@ -32,6 +32,25 @@ decides it under the board's write lock, so two quick clicks cannot both read as
 **Lesson.** **A call that may decline to write has to say so.** A "no-op" return shaped like success turns
 every message and undo step downstream into a false claim.
 
+## 2026-12-22 — T-125: a colour slider drag split into two undo steps, so Ctrl+Z gave back half of it
+
+**Symptoms.** In Video Studio, drag Brightness, then click-drag Contrast: one Ctrl+Z left Contrast part-way through
+the drag.
+
+**Cause.** The grade panel ended the gesture on `onBlur`. The second slider fires its first `input` before the
+focused one blurs. T-78 fixed this for audio and images and left the video panel. The blur was also hiding a second
+fault: all four sliders and "Reset color" shared the key `grade:<clip>`.
+
+**Fix.** The panel ends a gesture on pointer-up and key-up only. Each slider has its own key and Reset has none, so
+neither can be merged into a neighbour's step when no release reaches the panel.
+
+**Test.** `video-core.spec.ts` "dragging one grade slider right after another, or after Reset, is one undo step
+(T-125)" (red against the blur version: Contrast Expected "1", Received "1.17"); `videoStore.test.ts` "gives each
+grade slider its own step, and Reset another" (red: expected 2 to be 3).
+
+**Lesson.** A drag test must press the track away from the thumb. A press on the thumb changes nothing until after
+focus has moved, and the test passes against the broken code.
+
 ## 2026-12-22 — T-78: one slider drag filled the undo stack, and Ctrl+Z after it did nothing
 
 **Symptoms.** In Audio Studio and Stream Graphics, one drag of a slider recorded a step per input event, so Ctrl+Z

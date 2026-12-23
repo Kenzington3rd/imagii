@@ -120,7 +120,9 @@ interface VideoStudioState {
    *  deleted preset stop being an export target on every clip at once. */
   pruneCustomPresets: (existingIds: ReadonlyArray<string>) => void
   setClipSpeed: (id: string, speedMultiplier: number) => void
-  setClipColorGrade: (id: string, grade: ColorGrade) => void
+  /** `slider` names the control being dragged, so its input events coalesce;
+   *  leave it out for a one-off change (Reset), which is its own undo step. */
+  setClipColorGrade: (id: string, grade: ColorGrade, slider?: keyof ColorGrade) => void
   setClipAutoZoom: (id: string, on: boolean) => void
   setClipHypeShake: (id: string, on: boolean) => void
   setClipCrop: (id: string, cropRect: CropRect | null) => void
@@ -492,10 +494,10 @@ export const useVideoStore = create<VideoStudioState>((set, get) => {
             : c
         )
       }),
-    setClipColorGrade: (id, grade) =>
-      // Fired continuously by the grade sliders — coalesce.
+    setClipColorGrade: (id, grade, slider) =>
+      // Fired continuously by the grade sliders — coalesce, per slider (T-125).
       set({
-        ...snapshot(`grade:${id}`),
+        ...snapshot(slider ? `grade:${id}:${slider}` : null),
         clips: get().clips.map((c) => (c.id === id ? { ...c, colorGrade: grade } : c))
       }),
     setClipAutoZoom: (id, on) =>

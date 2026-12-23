@@ -1338,6 +1338,12 @@ existing control's end state is allowed to be.
 - **Video 4i ColorGradePanel ([T-80], verified not changed):** sliders,
   two checkboxes and a button only — no text entry — so its bare
   `onPointerUp={endGesture}` is already correct and was left alone.
+- **Video 4i ColorGradePanel sliders and Reset color ([T-125]):** E2E.
+  video-core.spec.ts "dragging one grade slider right after another, or
+  after Reset, is one undo step" drags Brightness then Contrast with real
+  presses, one Ctrl+Z restores Contrast alone, then Reset, drag, Ctrl+Z
+  keeps the Reset. The key-up end of the gesture has no E2E of its own;
+  the per-slider key is unit-tested in videoStore.test.ts.
 
 
 ## Dispositions — round 49 (T-81 + T-82: two ffmpeg exports that were valid and wrong)

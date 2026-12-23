@@ -1669,6 +1669,48 @@ test.describe('Video Studio core editing surface', () => {
     }
   })
 
+  test('dragging one grade slider right after another, or after Reset, is one undo step (T-125)', async () => {
+    test.setTimeout(90_000)
+    const { app, window } = await launchWithVideo('grade-drag')
+    try {
+      const gradeCard = window.locator('.card').filter({ hasText: 'Color & motion' })
+      const brightness = gradeCard.getByRole('slider', { name: 'Brightness' })
+      const contrast = gradeCard.getByRole('slider', { name: 'Contrast' })
+      // A real drag that presses the TRACK away from the thumb, so the first
+      // `input` fires on mouse-down, before the focused control blurs. A press
+      // on the thumb changes nothing until after the blur and hides the fault.
+      const drag = async (slider: typeof brightness, from: number, to: number): Promise<void> => {
+        await slider.scrollIntoViewIfNeeded()
+        const box = (await slider.boundingBox())!
+        const at = (f: number): { x: number; y: number } => ({
+          x: box.x + box.width * f,
+          y: box.y + box.height / 2
+        })
+        await dragThrough(window, at(from), [at((from + to) / 2), at(to)])
+      }
+
+      // Brightness keeps focus after its drag, which is the whole fault.
+      await drag(brightness, 0.65, 0.8)
+      const brightened = await brightness.inputValue()
+      expect(brightened).not.toBe('0')
+      await drag(contrast, 0.65, 0.85)
+      await expect(contrast).not.toHaveValue('1')
+      await window.keyboard.press('Control+z')
+      await expect(contrast, 'one Ctrl+Z takes the whole Contrast drag back').toHaveValue('1')
+      await expect(brightness, 'the Brightness drag stands').toHaveValue(brightened)
+
+      // Reset, then a drag: two steps, so one Ctrl+Z keeps the Reset.
+      await gradeCard.getByRole('button', { name: 'Reset color' }).click()
+      await expect(brightness).toHaveValue('0')
+      await drag(brightness, 0.35, 0.2)
+      await expect(brightness).not.toHaveValue('0')
+      await window.keyboard.press('Control+z')
+      await expect(brightness, 'Ctrl+Z undoes the drag, not the Reset with it').toHaveValue('0')
+    } finally {
+      await app.close()
+    }
+  })
+
   test('the preview stays in view while the side panels scroll, and Export stays reachable (T-116)', async () => {
     test.setTimeout(120_000)
     const { app, window } = await launchWithVideo('sticky')

@@ -445,9 +445,9 @@ describe('clip history — undo/redo (UX round 18)', () => {
   })
 
   it('closes the window for a slider and for the Reset that follows it', () => {
-    // The colour sliders and "Reset color" all carry `grade:<id>`: without a
-    // gesture end, four slider drags plus the reset were ONE step, and undo
-    // jumped past every one of them.
+    // The colour sliders and "Reset color" once all carried `grade:<id>`:
+    // without a gesture end, four slider drags plus the reset were ONE step,
+    // and undo jumped past every one of them.
     useVideoStore.getState().addScannedClip('grade', 0, 30)
     const id = useVideoStore.getState().clips[0]!.id
     const graded = { brightness: 0.25, contrast: 1.2, saturation: 1.5, temperature: -0.5 }
@@ -461,6 +461,27 @@ describe('clip history — undo/redo (UX round 18)', () => {
 
     useVideoStore.getState().undo()
     expect(useVideoStore.getState().clips[0]?.colorGrade).toEqual(graded)
+  })
+
+  it('gives each grade slider its own step, and Reset another (T-125)', () => {
+    // No endGesture anywhere: a release the panel never hears about must not
+    // let one control's edit be swallowed into another's step.
+    useVideoStore.getState().addScannedClip('grade keys', 0, 30)
+    const id = useVideoStore.getState().clips[0]!.id
+    const flat = { brightness: 0, contrast: 1, saturation: 1, temperature: 0 }
+    const set = useVideoStore.getState().setClipColorGrade
+    const depth = useVideoStore.getState().history.past.length
+
+    set(id, { ...flat, brightness: 0.1 }, 'brightness')
+    set(id, { ...flat, brightness: 0.2 }, 'brightness')
+    set(id, { ...flat, brightness: 0.2, contrast: 1.2 }, 'contrast')
+    expect(useVideoStore.getState().history.past.length).toBe(depth + 2)
+
+    set(id, flat)
+    set(id, { ...flat, brightness: -0.2 }, 'brightness')
+    expect(useVideoStore.getState().history.past.length).toBe(depth + 4)
+    useVideoStore.getState().undo()
+    expect(useVideoStore.getState().clips[0]?.colorGrade).toEqual(flat)
   })
 
   it('is a no-op with no gesture open, so it cannot swallow a step', () => {
