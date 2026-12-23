@@ -2545,6 +2545,40 @@ IMG-PREC.
   coloured control); existing GIF tests green; LESSONS.
 - **Status:** done (9b7c5bc)
 
+## T-125 — video colour sliders split one drag into two undo steps when another slider has focus
+
+- **Spec:** T-78 worker finding, 2026-12-23. `ColorGradePanel.tsx`
+  ends the gesture with `onBlur={endGesture}` on the panel. Dragging
+  slider B while slider A still has focus fires B's first `input`
+  before A's `blur`, so B's drag records two steps (the audio sliders
+  showed exactly this: `Expected "12" Received "26"` until blur was
+  dropped). The video panel keeps the fault.
+- **Acceptance criteria:** the grade sliders end a gesture on
+  pointer-up and key-up only, as the T-78 audio and image sliders now
+  do; E2E drags Brightness then Contrast back to back, presses Ctrl+Z
+  once, and Contrast alone returns to its pre-drag value (red first
+  against the blur version); existing colour-grade undo coverage
+  green; LESSONS.
+- **Status:** open
+
+## T-126 — typed fields record an undo step per keystroke
+
+- **Spec:** T-78 worker finding, 2026-12-23. Stream Graphics' layer
+  Name, x/y, W/H, rotation, stroke px, text and colour fields (and the
+  Video Studio text-overlay fields) call the store on every change
+  with no history key, so typing "Intro" is five undo steps; Ctrl+Z is
+  ignored while the field has focus (T-78 kept typed fields out of the
+  hotkey) and afterwards walks back one character at a time. One edit
+  should be one step.
+- **Acceptance criteria:** a typed field passes a per-field history
+  key and ends the gesture on blur or Enter (blur is right here: a
+  typed field cannot be "dragged into" while another has focus); unit
+  tests on the canvas store and the video store for a typed sequence
+  = one step; E2E types a layer name, tabs away, presses Ctrl+Z once
+  and the name is back to what it was; existing coverage green;
+  LESSONS.
+- **Status:** open
+
 ---
 
 ## Done
