@@ -219,6 +219,11 @@ audio. Compile levels each segment before its fades. Reframe and GIF are unchang
 **T-140 (follow-up).** Reframe writes a vertical file with sound and was left at stream level. It now builds
 the same `-af` from the same box. A feature that says "every export" needs a list of every writer of sound.
 Test: the same describe block, "Reframe with Even volume ..." (red: -30.7 LUFS).
+**T-141 (follow-up).** With no saved choice the box follows the ticked platforms, and a new clip ticks
+YouTube, so Reframe's short-form-only file went out at stream level. `readEvenVolume` now takes what the
+file is for; a saved choice still wins. The panel's line follows the box, because "turn it off" cannot be
+done to a box that already looks off. **A shared default has to ask what each writer makes.** Tests:
+`readEvenVolume.test.ts`, video-pipelines.spec.ts "reframe: the three positions ..." (red: 44100 Hz).
 
 **Test.** `tests/integration/media.spec.ts` "Even volume on video export (real ffmpeg, T-131)" measures a
 -30 LUFS tone through export, a 2x export, a Clip Kit job and Compile. `filters.test.ts`,

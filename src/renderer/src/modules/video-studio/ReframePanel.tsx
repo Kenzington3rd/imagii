@@ -7,7 +7,7 @@ import { PanelHeader } from '../../components/PanelHeader'
 import { reportFailure } from '../../lib/reportFailure'
 import { toastSaved } from '../../lib/savedToast'
 import { buildWatermark } from '@shared/watermark'
-import { readEvenVolume } from './readEvenVolume'
+import { readEvenVolume, useEvenVolumeBox } from './readEvenVolume'
 import { cropFrameSize } from '@shared/safeZone'
 import { isStacked, reframeBoxes } from '@shared/reframeLayout'
 
@@ -42,6 +42,22 @@ export function reframePhaseLabel(phase: string): string {
   return 'Starting…'
 }
 
+/**
+ * T-141: what happens to the sound, and how to change it from where the Export
+ * box stands. With no saved choice the box can show unticked while this file is
+ * still levelled, and "turn it off" alone could not be followed.
+ */
+export function soundNote({ saved, ticked }: { saved?: boolean; ticked: boolean }): string {
+  if (saved === false) {
+    return 'Even volume is off in Export, so the original sound is kept. Tick it to level the sound.'
+  }
+  const levelled =
+    'Sound is levelled to what TikTok, Reels and Shorts expect. Turn Even volume off in Export to keep the original.'
+  return saved === undefined && !ticked
+    ? `${levelled} It already looks off there, so tick it once, then untick it.`
+    : levelled
+}
+
 export function ReframePanel(): JSX.Element | null {
   const source = useVideoStore((s) => s.source)
   const clips = useVideoStore((s) => s.clips)
@@ -50,6 +66,7 @@ export function ReframePanel(): JSX.Element | null {
   const endGesture = useVideoStore((s) => s.endGesture)
   const [position, setPosition] = useState<ReframePosition>('center')
   const [outDir, setOutDir] = useState<string | null>(null)
+  const evenVolume = useEvenVolumeBox()
   // T-112: the running job (and the id its Cancel targets) outlives the panel.
   const { running, percent: progress, phase, jobId: runningId } = useVideoJobs((s) => s.reframe)
 
@@ -125,7 +142,7 @@ export function ReframePanel(): JSX.Element | null {
           await window.api.settings.get<string>('streamerHandle'),
           await window.api.settings.get<string>('watermarkPosition')
         ),
-        evenVolume: await readEvenVolume(clips),
+        evenVolume: await readEvenVolume(clips, { shortForm: true }),
         targetWidth: 1080,
         targetHeight: 1920
       })
@@ -160,6 +177,7 @@ export function ReframePanel(): JSX.Element | null {
           ? "It stacks the two boxes you place; they stay put and do not track faces or action. It keeps the clip's speed, color, text and effects, plus your watermark."
           : "It takes a fixed strip — it does not track faces or action. It keeps the clip's speed, crop, color, text and effects, plus your watermark."}
       </p>
+      <p className="text-xs text-ink-muted">{soundNote(evenVolume)}</p>
       {cropNote ? <p className="text-xs text-ink-muted">{cropNote}</p> : null}
       <div className="grid grid-cols-3 gap-1.5">
         {POSITIONS.map((p) => (

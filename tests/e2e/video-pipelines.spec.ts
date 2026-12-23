@@ -3237,8 +3237,10 @@ test.describe('single-output panels', () => {
       }
       // Land on Left so the output filename carries the chosen position.
       await posButton('Left').click()
-      // T-140: the Export panel's Even volume box reaches this file too.
-      await exportCard(window).getByRole('checkbox', { name: 'Even volume' }).check()
+      // T-141: nobody has touched Even volume and the new clip ticks YouTube, so
+      // the box is unticked; this file is short-form and is levelled anyway.
+      const even = exportCard(window).getByRole('checkbox', { name: 'Even volume' })
+      await expect(even).not.toBeChecked()
 
       await card.getByRole('button', { name: 'Choose folder…' }).click()
       await card.getByRole('button', { name: 'Reframe to 9:16' }).click()
@@ -3260,6 +3262,15 @@ test.describe('single-output panels', () => {
       expect(v.sample_aspect_ratio).toBe('1:1')
       expect(v.display_aspect_ratio).toBe('9:16')
       await expect(card.getByRole('button', { name: 'Reframe to 9:16' })).toBeEnabled()
+      // The line says so, and its way to keep the original sound works.
+      const levelled = card.getByText('Sound is levelled to what TikTok', { exact: false })
+      await expect(levelled).toContainText('tick it once, then untick it')
+      await even.check()
+      await expect(levelled).not.toContainText('tick it once')
+      await even.uncheck()
+      await expect(card.getByText('the original sound is kept', { exact: false })).toBeVisible()
+      await even.check()
+      await expect(levelled).toBeVisible()
     } finally {
       await app.close()
     }

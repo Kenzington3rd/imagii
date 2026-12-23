@@ -39,6 +39,7 @@ import {
   resolveEvenVolume,
   type PlatformInfo
 } from './presets'
+import { useEvenVolumeBox } from './readEvenVolume'
 import { SuccessIndicator } from './SuccessIndicator'
 import { CustomPresetManager } from './CustomPresetManager'
 import { SafeZoneWarningModal } from './SafeZoneWarningModal'
@@ -218,7 +219,7 @@ export function ExportPanel(): JSX.Element | null {
   const [filenameTemplate, setFilenameTemplate] = useState('{source}_{clip}_{preset}')
   // T-131: undefined until the user ticks or unticks it themselves; until
   // then the box follows the platforms that are ticked.
-  const [savedEvenVolume, setSavedEvenVolume] = useState<boolean | undefined>(undefined)
+  const savedEvenVolume = useEvenVolumeBox((s) => s.saved)
   const [showPresetManager, setShowPresetManager] = useState(false)
   const [pendingSafeZoneRows, setPendingSafeZoneRows] = useState<SafeZoneRow[] | null>(null)
   // INIT-I (round 16): show a confirm before cancelling when >=2 jobs are
@@ -246,7 +247,7 @@ export function ExportPanel(): JSX.Element | null {
     })
     window.api.settings.get<boolean>('export.evenVolume').then((saved) => {
       if (cancelled) return
-      if (typeof saved === 'boolean') setSavedEvenVolume(saved)
+      if (typeof saved === 'boolean') useEvenVolumeBox.setState({ saved })
     })
     // INIT-E (round 15): seed the output dir from the last successful export
     // so a power user doing back-to-back batches doesn't re-pick every time.
@@ -277,10 +278,14 @@ export function ExportPanel(): JSX.Element | null {
     ensureVideoJobListeners()
   }, [])
 
+  const evenVolume = resolveEvenVolume(savedEvenVolume, clips, customPresets)
+  useEffect(() => {
+    useEvenVolumeBox.setState({ ticked: evenVolume })
+  }, [evenVolume])
+
   if (!source) return null
 
   const selectedClip = clips.find((c) => c.id === selectedClipId)
-  const evenVolume = resolveEvenVolume(savedEvenVolume, clips, customPresets)
 
   async function pickOutDir(): Promise<void> {
     const picked = await window.api.video.pickOutputDir()
@@ -531,7 +536,7 @@ export function ExportPanel(): JSX.Element | null {
             checked={evenVolume}
             aria-describedby="export-even-volume-hint"
             onChange={(e) => {
-              setSavedEvenVolume(e.target.checked)
+              useEvenVolumeBox.setState({ saved: e.target.checked })
               void window.api.settings.set('export.evenVolume', e.target.checked)
             }}
           />

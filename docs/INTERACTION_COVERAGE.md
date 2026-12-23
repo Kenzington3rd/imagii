@@ -2437,3 +2437,12 @@ in main because Playwright cannot press a global shortcut.
 | "Hotkey is off" notice | a key reported as taken is named while recording |
 | Video Studio "Make clips from N markers" | two clips; the offer goes away; one Undo removes both and brings it back |
 
+
+## Dispositions — T-141 (Reframe levels by default)
+
+- **Video - Reframe panel - "Reframe to 9:16" (changed: levels unless Even volume was switched off):**
+  video-pipelines.spec.ts "reframe: the three positions ..." leaves the box unticked and unset and gets a
+  48 kHz file. A saved off or on is `readEvenVolume.test.ts`; the levelled audio itself is media.spec.ts
+  "Reframe with Even volume ...".
+- **Video - Reframe panel - sound line (NEW, copy that follows the Export box):** the same E2E reads it in
+  all three states and ticks and unticks the box as it says.
