@@ -2593,6 +2593,26 @@ IMG-PREC.
   and a ledger row.
 - **Status:** open
 
+## T-128 — one control's blur ends another control's gesture
+
+- **Spec:** T-125 worker finding, 2026-12-23; root cause of T-78's
+  and T-125's "two steps" symptom. `endGesture` clears the store's
+  single `historyKey` whoever calls it. `ClipList.tsx:40`,
+  `Timeline.tsx:164` and `TextOverlayEditor.tsx:110` still end on
+  blur, so a slider drag begun while the clip-name field or the
+  timeline has focus records its first notch, is reset by that blur,
+  and records the rest as a second step. Dropping blur per site (T-125)
+  treats the symptom; the shared function is the fix.
+- **Acceptance criteria:** `recordStep`/`endGesture` in
+  `src/shared/undoHistory.ts` take the caller's key and clear the
+  history key only when it matches (a stale blur is a no-op); every
+  caller in the three stores passes its key; unit test: patch with key
+  A, endGesture(B), patch with key A again = still one step; E2E:
+  focus the clip-name field, drag the speed slider, Ctrl+Z once, the
+  whole drag is undone and the name is untouched (red first);
+  existing undo coverage green; LESSONS.
+- **Status:** open
+
 ---
 
 ## Done
