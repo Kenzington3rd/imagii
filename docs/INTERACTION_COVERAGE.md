@@ -2341,7 +2341,8 @@ per page; one filled button per view) are read from the source by `inputClass.te
   "T-134: the dialog says the file size, and offers JPG when a thumbnail PNG is over 2 MB" fills a template
   with a noise picture, reads the size and the sentence, clicks Use JPG (format reads JPG, quality 90%,
   focus moves to the format select, the sentence goes), exports, and the written JPG is within 10% of the
-  readout; the quality slider then changes the readout. Unit: `ExportDialog.test.ts` (byte count, KB/MB
-  wording, the 2,000,000 threshold, shape). Red-first: no readout element, none of the functions.
+  readout; the quality slider then changes the readout. Unit: `ExportDialog.test.ts` (blob bytes, the
+  stale-result guard since T-136,
+  KB/MB wording, the 2,000,000 threshold, shape). Red-first: no readout element, none of the functions.
 - **DISPOSITION, not driven end to end:** the "Try a lower Quality or a smaller Scale." sentence (a JPG
   over 2 MB) and the emote pack's "in all" total; the sentence is pinned in the unit test.

@@ -87,13 +87,6 @@ const NUDGE_QUALITY = 0.9
 /** How long the canvas has to sit still before it is encoded for its size. */
 const MEASURE_DELAY_MS = 300
 
-/** How many bytes a base64 data URL writes to disk; 0 for an empty capture. */
-export function dataUrlBytes(dataUrl: string): number {
-  const base64 = dataUrl.slice(dataUrl.indexOf(',') + 1)
-  const padding = base64.endsWith('==') ? 2 : base64.endsWith('=') ? 1 : 0
-  return Math.floor((base64.length * 3) / 4) - padding
-}
-
 function megabytes(bytes: number): string {
   return `${Math.max(0.1, bytes / 1_000_000).toFixed(1)} MB`
 }
@@ -160,6 +153,8 @@ export interface ExportStage {
     width?: number
     height?: number
   }) => string
+  /** The same render as a canvas, for the size readout's `toBlob` (T-136). */
+  toCanvas: (opts: { pixelRatio: number; width: number; height: number }) => HTMLCanvasElement
 }
 
 /**
@@ -214,6 +209,11 @@ export function captureDocument(
   height: number,
   opts: { mimeType: string; quality: number; pixelRatio: number }
 ): string {
+  return asDocument(stage, () => stage.toDataURL({ ...opts, width, height }))
+}
+
+/** Run one synchronous capture with the zoom, the chrome and the hints off. */
+function asDocument<T>(stage: ExportStage, capture: () => T): T {
   const scaleX = stage.scaleX()
   const scaleY = stage.scaleY()
   const hidden: ExportNode[] = [
@@ -224,7 +224,7 @@ export function captureDocument(
   try {
     stage.scale({ x: 1, y: 1 })
     for (const { node } of priorFlags) node.visible(false)
-    return stage.toDataURL({ ...opts, width, height })
+    return capture()
   } finally {
     for (const { node, visible } of priorFlags) node.visible(visible)
     stage.scale({ x: scaleX, y: scaleY })
@@ -246,31 +246,74 @@ interface FileSize {
 }
 
 /**
+ * Runs one job at a time, in the order asked. A job that a newer one (or its
+ * own cancel) has replaced is never started if it is still waiting, and its
+ * result is dropped if it had already begun. Returns that cancel.
+ */
+export function latestOnly(): <T>(
+  job: (current: () => boolean) => Promise<T>,
+  done: (result: T) => void
+) => () => void {
+  let latest = 0
+  let queue: Promise<void> = Promise.resolve()
+  return (job, done) => {
+    const id = ++latest
+    const current = (): boolean => id === latest
+    queue = queue
+      .then(async () => {
+        if (!current()) return
+        const result = await job(current)
+        if (current()) done(result)
+      })
+      .catch((err) => console.warn('[export] could not measure the file size', err))
+    return () => {
+      if (current()) latest++
+    }
+  }
+}
+
+/** The bytes a canvas encodes to, without holding the UI for it; 0 on failure. */
+function blobBytes(canvas: HTMLCanvasElement, mimeType: string, quality: number): Promise<number> {
+  return new Promise((resolve) => {
+    canvas.toBlob((blob) => resolve(blob?.size ?? 0), mimeType, quality)
+  })
+}
+
+/**
  * Encode what Export would write and count it. `bytes` is the sum for the emote
  * pack. Null when there is no stage or the capture fails: no size is shown
  * rather than a guessed one.
+ *
+ * T-136: the render is synchronous (it has to be, to hide and restore the
+ * editor's layers), the encode is not. Encodes run one after the other, and
+ * both sizes of a thumbnail come off the one render, so they are of the same
+ * picture even if the canvas changes meanwhile.
  */
-function measureExport(
+export async function measureExport(
   doc: { width: number; height: number },
   { format, quality, scale, emotePack }: ExportSettings,
-  thumbnail: boolean
-): Omit<FileSize, 'settings'> | null {
+  thumbnail: boolean,
+  current: () => boolean
+): Promise<Omit<FileSize, 'settings'> | null> {
   const stage = (window as unknown as { __imagiiStage?: ExportStage }).__imagiiStage
   if (!stage) return null
-  const bytesAt = (mimeType: string, q: number, pixelRatio: number): number =>
-    dataUrlBytes(captureDocument(stage, doc.width, doc.height, { mimeType, quality: q, pixelRatio }))
+  const { width, height } = doc
+  const render = (pixelRatio: number): HTMLCanvasElement =>
+    asDocument(stage, () => stage.toCanvas({ pixelRatio, width, height }))
   try {
     if (emotePack) {
-      const bytes = EMOTE_PACK_SIZES.reduce(
-        (sum, size) => sum + bytesAt('image/png', quality, size / doc.width),
-        0
-      )
+      let bytes = 0
+      for (const canvas of EMOTE_PACK_SIZES.map((size) => render(size / width))) {
+        bytes += await blobBytes(canvas, 'image/png', quality)
+      }
       return bytes > 0 ? { bytes, jpgBytes: null } : null
     }
-    const bytes = bytesAt(format === 'png' ? 'image/png' : 'image/jpeg', quality, scale)
+    const canvas = render(scale)
+    const bytes = await blobBytes(canvas, format === 'png' ? 'image/png' : 'image/jpeg', quality)
     if (bytes <= 0) return null
-    const nudge = format === 'png' && thumbnail && bytes > YOUTUBE_MAX_BYTES
-    return { bytes, jpgBytes: nudge ? bytesAt('image/jpeg', NUDGE_QUALITY, scale) : null }
+    const nudge = format === 'png' && thumbnail && bytes > YOUTUBE_MAX_BYTES && current()
+    const jpgBytes = nudge ? await blobBytes(canvas, 'image/jpeg', NUDGE_QUALITY) : 0
+    return { bytes, jpgBytes: jpgBytes || null }
   } catch (err) {
     console.warn('[export] could not measure the file size', err)
     return null
@@ -292,15 +335,23 @@ function useFileSize(settings: ExportSettings, thumbnail: boolean): FileSize | n
     window.addEventListener(PICTURE_READY_EVENT, onPicture)
     return () => window.removeEventListener(PICTURE_READY_EVENT, onPicture)
   }, [])
+  const [run] = useState(latestOnly)
   const { format, quality, scale, emotePack } = settings
   const key = `${format} ${quality} ${scale} ${emotePack}`
   useEffect(() => {
+    let cancel: (() => void) | undefined
     const timer = setTimeout(() => {
-      const size = measureExport(doc, { format, quality, scale, emotePack }, thumbnail)
-      setMeasured(size ? { settings: key, ...size } : null)
+      cancel = run(
+        (current) =>
+          measureExport(doc, { format, quality, scale, emotePack }, thumbnail, current),
+        (size) => setMeasured(size ? { settings: key, ...size } : null)
+      )
     }, MEASURE_DELAY_MS)
-    return () => clearTimeout(timer)
-  }, [doc, format, quality, scale, emotePack, thumbnail, key, pictures])
+    return () => {
+      clearTimeout(timer)
+      cancel?.()
+    }
+  }, [doc, format, quality, scale, emotePack, thumbnail, key, pictures, run])
   // Never show one setting's size beside another's.
   return measured?.settings === key ? measured : null
 }

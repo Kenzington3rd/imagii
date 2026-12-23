@@ -1,13 +1,14 @@
-import { describe, it, expect } from 'vitest'
+import { describe, it, expect, vi, afterEach } from 'vitest'
 import {
   captureDocument,
   defaultExportScale,
   outputPixels,
   thumbnailSizeNote,
-  dataUrlBytes,
   fileSizeText,
   isThumbnailShaped,
-  youTubeLimitNote
+  youTubeLimitNote,
+  latestOnly,
+  measureExport
 } from './ExportDialog'
 
 /**
@@ -174,6 +175,9 @@ describe('captureDocument', () => {
           nodesAtCapture.push(nodes.filter((n) => n.visible()).map((n) => n.label))
           opts.onCapture?.()
           return PNG_1PX
+        },
+        toCanvas: (): HTMLCanvasElement => {
+          throw new Error('the export itself does not render to a canvas')
         }
       }
     }
@@ -400,17 +404,6 @@ describe('thumbnailSizeNote', () => {
 })
 
 /** T-134: the size of the file, and what to do when YouTube would refuse it. */
-describe('dataUrlBytes', () => {
-  it.each([1, 2, 3, 1000, 1001, 1002])('counts the %i decoded bytes, padding and all', (n) => {
-    const url = `data:image/png;base64,${Buffer.alloc(n, 7).toString('base64')}`
-    expect(dataUrlBytes(url)).toBe(n)
-  })
-
-  it('is 0 for the empty data URL a failed capture returns', () => {
-    expect(dataUrlBytes('data:,')).toBe(0)
-  })
-})
-
 describe('fileSizeText', () => {
   it('uses MB with one decimal from 1 MB, and KB under it', () => {
     expect(fileSizeText(2_400_000)).toBe('about 2.4 MB')
@@ -463,5 +456,135 @@ describe('youTubeLimitNote', () => {
 
   it('never invents a JPG size it did not measure', () => {
     expect(youTubeLimitNote({ ...over, jpgBytes: null })).toBeNull()
+  })
+})
+
+/**
+ * T-136 regression. The size was measured with `toDataURL`, which encodes on
+ * the UI thread: a visible hitch on a big document while the person was still
+ * working. It now encodes with `toBlob`, one encode at a time, and a result
+ * that something newer has replaced is dropped.
+ */
+describe('measureExport', () => {
+  afterEach(() => vi.unstubAllGlobals())
+
+  function stubStage(sizes: number[]) {
+    const encodes: { type?: string; quality?: number; finish: () => void }[] = []
+    const canvas = {
+      toBlob: (done: (blob: { size: number }) => void, type?: string, quality?: number) => {
+        const size = sizes[encodes.length] as number
+        encodes.push({ type, quality, finish: () => done({ size }) })
+      }
+    }
+    const stage = {
+      scaleX: () => 1,
+      scaleY: () => 1,
+      scale: () => {},
+      getLayers: () => [],
+      find: () => [],
+      toDataURL: vi.fn(() => 'data:,'),
+      toCanvas: vi.fn(() => canvas)
+    }
+    vi.stubGlobal('window', { __imagiiStage: stage })
+    return { stage, encodes }
+  }
+
+  const doc = { width: 1280, height: 720 }
+  const png = { format: 'png', quality: 0.92, scale: 1, emotePack: false } as const
+  const tick = (): Promise<void> => new Promise((r) => setTimeout(r, 0))
+
+  it('counts blob bytes, one encode after the other, off one capture', async () => {
+    const { stage, encodes } = stubStage([2_700_000, 412_000])
+    const result = Promise.resolve(measureExport(doc, png, true, () => true))
+    await tick()
+    expect(stage.toDataURL).not.toHaveBeenCalled()
+    // The JPG alternative waits for the PNG.
+    expect(encodes).toHaveLength(1)
+    encodes[0]?.finish()
+    await tick()
+    expect(encodes.map((e) => e.type)).toEqual(['image/png', 'image/jpeg'])
+    expect(encodes[1]?.quality).toBe(0.9)
+    encodes[1]?.finish()
+    expect(await result).toEqual({ bytes: 2_700_000, jpgBytes: 412_000 })
+    expect(stage.toCanvas).toHaveBeenCalledTimes(1)
+  })
+
+  it('does not start the JPG alternative for a measurement already replaced', async () => {
+    const { encodes } = stubStage([2_700_000, 412_000])
+    let current = true
+    const result = Promise.resolve(measureExport(doc, png, true, () => current))
+    await tick()
+    current = false
+    encodes[0]?.finish()
+    await result
+    expect(encodes).toHaveLength(1)
+  })
+
+  it('adds up the emote pack', async () => {
+    const { encodes } = stubStage([10, 20, 30])
+    const result = Promise.resolve(
+      measureExport({ width: 112, height: 112 }, { ...png, emotePack: true }, false, () => true)
+    )
+    for (let i = 0; i < 3; i++) {
+      await tick()
+      expect(encodes).toHaveLength(i + 1)
+      encodes[i]?.finish()
+    }
+    expect(await result).toEqual({ bytes: 60, jpgBytes: null })
+  })
+})
+
+describe('latestOnly', () => {
+  const tick = (): Promise<void> => new Promise((r) => setTimeout(r, 0))
+  function deferred<T>() {
+    let resolve!: (value: T) => void
+    const promise = new Promise<T>((r) => (resolve = r))
+    return { promise, resolve }
+  }
+
+  it('drops the result of a job a newer one replaced, and never runs two at once', async () => {
+    const run = latestOnly()
+    const first = deferred<string>()
+    const second = vi.fn(async () => 'new')
+    const seen: string[] = []
+    run(() => first.promise, (r) => seen.push(r))
+    await tick()
+    run(second, (r) => seen.push(r))
+    await tick()
+    expect(second).not.toHaveBeenCalled()
+    first.resolve('old')
+    await tick()
+    expect(seen).toEqual(['new'])
+  })
+
+  it('drops a cancelled result, as when the canvas changed under it', async () => {
+    const run = latestOnly()
+    const job = deferred<string>()
+    const seen: string[] = []
+    const cancel = run(() => job.promise, (r) => seen.push(r))
+    await tick()
+    cancel()
+    job.resolve('old')
+    await tick()
+    expect(seen).toEqual([])
+  })
+
+  it('never starts a job that was replaced while it waited, and survives one that fails', async () => {
+    const run = latestOnly()
+    const first = deferred<string>()
+    const skipped = vi.fn(async () => 'skipped')
+    const seen: string[] = []
+    run(async () => {
+      await first.promise
+      throw new Error('encoder failed')
+    }, () => {})
+    await tick()
+    run(skipped, (r) => seen.push(r))
+    run(async () => 'last', (r) => seen.push(r))
+    vi.spyOn(console, 'warn').mockImplementationOnce(() => {})
+    first.resolve('x')
+    await tick()
+    expect(skipped).not.toHaveBeenCalled()
+    expect(seen).toEqual(['last'])
   })
 })

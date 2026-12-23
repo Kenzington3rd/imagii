@@ -14,6 +14,28 @@ Entries are grouped by date. Most recent first.
 
 ---
 
+## 2026-12-22 — T-136: the file size readout encoded the whole picture on the UI thread
+
+**Symptoms.** On a big document at 2x or 3x, the app stuttered a moment after every edit pause, while the
+person was still working.
+
+**Root cause.** T-134 measured with `toDataURL`, which renders and encodes before it returns, and did it
+twice when the JPG alternative was also measured.
+
+**Fix.** The card renders once with `stage.toCanvas` and encodes with `canvas.toBlob`, reading
+`blob.size`. `latestOnly` runs one measurement at a time and drops any that the canvas or settings have
+replaced; a thumbnail's JPG figure is encoded after its PNG, off the same render. Export itself still uses
+`toDataURL`. The render (not the encode) is still on the UI thread.
+
+**Test.** `ExportDialog.test.ts` "measureExport" (blob bytes, one encode at a time) and "latestOnly"
+(stale, cancelled and failed jobs).
+
+**Lesson.** **Background work nobody asked for must not block the person who is working.** Reach for the
+asynchronous form of an API, and once it is asynchronous, decide what happens to the answer that arrives
+late.
+
+---
+
 ## 2026-12-22 — T-134: the export never said how big the file would be, and YouTube said no afterwards
 
 **Symptoms.** A 1280x720 thumbnail saved as PNG was often over 2 MB. The first anyone heard of it was
