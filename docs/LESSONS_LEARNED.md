@@ -76,6 +76,31 @@ builder; running it on the source would have cropped the text the user had place
 
 ---
 
+## 2026-12-22 — T-133: the app put new text where TikTok covers it, and the crop guides ignored the crop
+
+**Symptoms.** "+ Add text" placed the caption at 85% down, under the caption and buttons TikTok, Reels and
+Shorts draw. Nothing on screen or at export said so. With a manual crop, "Crop guides" still cut each shape
+from the whole picture, so they marked a frame the export would not make.
+
+**Root cause.** The guides only knew aspect shapes, and computed them with `computeCropBox` on the picture.
+T-83 moved export, preview and pre-flight to "crop first, then shape"; the guides were not moved with them.
+
+**Fix.** `PLATFORM_UI_INSETS` (`shared/safeZone.ts`) is the one table of covered strips. The guides shade the
+ticked short-form platforms' strips and use `outputSourceRect`, so they follow the crop. The export pre-flight
+names each text overlay that reaches into a strip. New overlays start at 70% down.
+
+**Tests.** `safeZone.test.ts` "platform UI insets (T-133)", `ExportPanel.test.ts` "text under app buttons",
+`video-core.spec.ts` "T-133: ..." (red before: no shading; with only the crop fix removed, the shaded height
+stayed 240 where less than 192 was expected).
+
+**Lesson.** **A default position is advice.** The app must not place something where its own check, or the
+platform it is made for, will hide it. When one surface moves to a new frame of reference (the crop), move
+every surface that draws that frame.
+
+**Disposition.** The inset figures are approximations for organic posts, not numbers the platforms publish;
+their ad guidance reserves more. Text width comes from the canvas's font metrics. The watermark is not
+checked, and Clip Kit asks no pre-flight question (T-85).
+
 ## 2026-12-22 — T-103: the template's own stand-in words shipped without a word, and there was no way to say what exports
 
 **Symptoms.** A thumbnail posted with "YOUR TITLE HERE" on it; an overlay with "Your Name". A safe-area

@@ -1,5 +1,5 @@
 import { assert } from './assert'
-import type { CropRect } from './clip'
+import type { CropRect, PlatformId } from './clip'
 
 /**
  * Phase 3.4: pure geometry helpers shared between SafeZoneOverlay (renderer
@@ -134,4 +134,71 @@ export function findClippedSafeZones(
     }
   }
   return clipped
+}
+
+/**
+ * T-133 — how much of a 9:16 picture the short-form apps cover with their own
+ * caption, buttons and progress bar, as fractions of the frame.
+ *
+ * These are approximate figures for an ordinary (organic) post, as set in the
+ * T-133 ticket. The apps publish no fixed table for that. Where to re-check:
+ * TikTok Ads Manager help, "TikTok Auction In-Feed Ads" (2026), which offers
+ * safe-zone template files; Google Ads Help, answer 9128498, for Shorts; Meta
+ * Business Help Center for Reels. Their guidance is for ads, which reserve
+ * more than these numbers do.
+ */
+export const PLATFORM_UI_INSETS = {
+  tiktok: { name: 'TikTok', possessive: "TikTok's", bottom: 0.2, right: 0.12 },
+  reels: { name: 'Reels', possessive: "Reels'", bottom: 0.22, right: 0.1 },
+  'youtube-shorts': { name: 'Shorts', possessive: "Shorts'", bottom: 0.18, right: 0.12 }
+} as const
+
+export type ShortFormPlatform = keyof typeof PLATFORM_UI_INSETS
+
+/** The platforms among these export targets that draw over the picture: a
+ *  short-form one, exported tall. Each is listed once. */
+export function shortFormPlatforms(
+  targets: ReadonlyArray<{ id: PlatformId; aspectRatio: number }>
+): ShortFormPlatform[] {
+  const found = targets
+    .filter((t) => Math.abs(t.aspectRatio - 9 / 16) < 0.01)
+    .map((t) => t.id)
+    .filter((id): id is ShortFormPlatform => id in PLATFORM_UI_INSETS)
+  return [...new Set(found)]
+}
+
+/** The part of a 9:16 `frame` the platform leaves uncovered. */
+export function uiSafeRect(platform: ShortFormPlatform, frame: CropBox): CropBox {
+  const inset = PLATFORM_UI_INSETS[platform]
+  return { x: frame.x, y: frame.y, w: frame.w * (1 - inset.right), h: frame.h * (1 - inset.bottom) }
+}
+
+/** True when `box` (in the frame's own pixels) reaches into a covered strip. */
+export function coversPlatformUi(
+  platform: ShortFormPlatform,
+  frame: { w: number; h: number },
+  box: CropBox
+): boolean {
+  const safe = uiSafeRect(platform, { x: 0, y: 0, w: frame.w, h: frame.h })
+  const eps = 0.5
+  return box.x + box.w > safe.w + eps || box.y + box.h > safe.h + eps
+}
+
+/**
+ * Where a text overlay lands on the output frame: top-left at x/y, as
+ * `drawTextFilter` places it, one `sizePx` tall per line. The caller measures
+ * the width, which needs the font.
+ */
+export function overlayTextBox(
+  overlay: { x: number; y: number; sizePx: number; text: string },
+  frame: { w: number; h: number },
+  lineWidth: (line: string) => number
+): CropBox {
+  const lines = overlay.text.split('\n')
+  return {
+    x: overlay.x * frame.w,
+    y: overlay.y * frame.h,
+    w: Math.max(...lines.map(lineWidth)),
+    h: overlay.sizePx * lines.length
+  }
 }

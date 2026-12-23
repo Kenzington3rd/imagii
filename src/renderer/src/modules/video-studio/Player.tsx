@@ -1,10 +1,12 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type { KeyboardEvent } from 'react'
-import { computeCropBox, type CropBox } from '@shared/safeZone'
+import type { CustomPreset } from '@shared/customPresets'
+import { computeCropBox, shortFormPlatforms, type CropBox } from '@shared/safeZone'
 import { formatFps } from '@shared/units'
 import { playableDuration, useVideoStore } from './store/videoStore'
 import { CropControls, CropOverlay, ReframeBoxesOverlay, type AspectMode } from './CropOverlay'
 import { SafeZoneOverlay } from './SafeZoneOverlay'
+import { customPresetInfo, PLATFORM_INFO } from './presets'
 import { Icon } from '../../components/Icon'
 
 function formatTime(seconds: number): string {
@@ -133,7 +135,10 @@ export function Player({ onVideoElement }: PlayerProps): JSX.Element | null {
   const setMediaDuration = useVideoStore((s) => s.setMediaDuration)
   const playable = useVideoStore((s) => playableDuration(s.source, s.mediaDuration))
   const videoRef = useRef<HTMLVideoElement | null>(null)
-  const hasClip = useVideoStore((s) => s.clips.some((c) => c.id === s.selectedClipId))
+  const selectedClip = useVideoStore((s) => s.clips.find((c) => c.id === s.selectedClipId))
+  const hasClip = selectedClip !== undefined
+  const customIds = selectedClip?.customPresetIds
+  const [customPresets, setCustomPresets] = useState<CustomPreset[]>([])
   // The clip "Play clip" is playing; null for ordinary playback.
   const playingClipRef = useRef<string | null>(null)
   const [videoEl, setVideoEl] = useState<HTMLVideoElement | null>(null)
@@ -144,6 +149,13 @@ export function Player({ onVideoElement }: PlayerProps): JSX.Element | null {
   const [cropEnabled, setCropEnabled] = useState(false)
   const [cropAspect, setCropAspect] = useState<AspectMode>('free')
   const pictureRect = useVideoContentRect(videoEl, frameEl)
+
+  // T-133: a custom preset built on TikTok is a TikTok upload too.
+  useEffect(() => {
+    if (showSafeZones && customIds?.length) {
+      void window.api.video.listCustomPresets().then(setCustomPresets)
+    }
+  }, [showSafeZones, customIds])
 
   // Stable, so React attaches it once on mount instead of detaching and
   // reattaching on every render — an inline arrow is a new ref each render,
@@ -331,6 +343,11 @@ export function Player({ onVideoElement }: PlayerProps): JSX.Element | null {
           rect={pictureRect}
           show={showSafeZones}
           ratios={['9:16', '1:1', '4:5']}
+          crop={selectedClip?.cropRect}
+          platforms={shortFormPlatforms([
+            ...(selectedClip?.selectedPresets ?? []).map((id) => PLATFORM_INFO[id]),
+            ...customPresets.filter((p) => customIds?.includes(p.id)).map(customPresetInfo)
+          ])}
         />
       </div>
 

@@ -2361,3 +2361,15 @@ per page; one filled button per view) are read from the source by `inputClass.te
 - **Video 4k Output preview - stacked picture and its sentence (changed):** same E2E reads the canvas (red over
   green) and, on YouTube, the line that says to pick a vertical platform. Platform exports and Clip Kit do not
   use this layout, which the preview's sentence says.
+
+## Dispositions — T-133 (platform UI safe zones)
+
+- **Video - Player - "Crop guides" checkbox (now also shades what TikTok, Reels and Shorts cover, and follows
+  the manual crop):** video-core.spec.ts "T-133: ..." ticks TikTok, checks the guides, reads the "TikTok"
+  label and the shaded box against the picture, applies a 16:9 crop and sees the box shrink, then unticks
+  TikTok and sees the shading go. Unit: `safeZone.test.ts`. A custom preset built on a short-form platform is
+  unit-covered in the pre-flight (`ExportPanel.test.ts`); its shading has no E2E of its own.
+- **Video - Export pre-flight modal (new "text under app buttons" case, same Cancel / Export anyway):** the
+  same test reads the title and the line naming the overlay, and Cancel closes it. Export anyway runs the
+  queue through the same handler the crop case drives in video-pipelines.spec.ts.
+- **Video - "+ Add text" (starts at 70% down):** the same test reads the preview's `top: 70%`.

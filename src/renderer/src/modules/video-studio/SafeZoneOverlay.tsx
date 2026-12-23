@@ -1,5 +1,12 @@
-import { computeCropBox, type CropBox } from '@shared/safeZone'
-import { ACCENT, EMBER, SIGNAL_CYAN, SIGNAL_PINK } from '../../styles/tokens'
+import type { CropRect } from '@shared/clip'
+import {
+  outputSourceRect,
+  PLATFORM_UI_INSETS,
+  uiSafeRect,
+  type CropBox,
+  type ShortFormPlatform
+} from '@shared/safeZone'
+import { ACCENT, BG_BASE, EMBER, SIGNAL_CYAN, SIGNAL_PINK } from '../../styles/tokens'
 
 interface SafeZoneOverlayProps {
   /** The picture's rectangle inside the player box, in CSS pixels — see
@@ -7,6 +14,10 @@ interface SafeZoneOverlayProps {
   rect: CropBox | null
   show: boolean
   ratios: Array<'9:16' | '1:1' | '4:5' | '16:9'>
+  /** The clip's manual crop: the frame every export is cut from (T-83). */
+  crop?: CropRect | null
+  /** The ticked short-form platforms, whose own UI is shaded (T-133). */
+  platforms?: ShortFormPlatform[]
 }
 
 export const RATIO_VALUE: Record<string, number> = {
@@ -28,9 +39,22 @@ const RATIO_COLOR: Record<string, string> = {
  * box (T-39). A guide is a promise about what a platform will keep, so one
  * drawn across a letterbox bar is worse than no guide at all.
  */
-export function SafeZoneOverlay({ rect, show, ratios }: SafeZoneOverlayProps): JSX.Element | null {
+export function SafeZoneOverlay({
+  rect,
+  show,
+  ratios,
+  crop = null,
+  platforms = []
+}: SafeZoneOverlayProps): JSX.Element | null {
   if (!show || !rect || rect.w <= 0 || rect.h <= 0) return null
   const picture = rect
+  const frameFor = (aspect: number): CropBox => outputSourceRect(picture.w, picture.h, crop, aspect)
+  // What every ticked platform leaves clear; the rest of the 9:16 frame is
+  // shaded once, so two platforms do not stack their tint.
+  const tall = frameFor(9 / 16)
+  const safe = platforms.map((p) => uiSafeRect(p, tall))
+  const clearW = Math.min(tall.w, ...safe.map((r) => r.w))
+  const clearH = Math.min(tall.h, ...safe.map((r) => r.h))
 
   return (
     <div
@@ -38,14 +62,37 @@ export function SafeZoneOverlay({ rect, show, ratios }: SafeZoneOverlayProps): J
       style={{ left: picture.x, top: picture.y, width: picture.w, height: picture.h }}
     >
       <svg width={picture.w} height={picture.h} viewBox={`0 0 ${picture.w} ${picture.h}`}>
+        {platforms.length > 0 ? (
+          <g data-ui-inset>
+            <path
+              d={`M${tall.x} ${tall.y}h${tall.w}v${tall.h}h${-tall.w}z M${tall.x} ${tall.y}h${clearW}v${clearH}h${-clearW}z`}
+              fillRule="evenodd"
+              fill={SIGNAL_PINK}
+              fillOpacity={0.3}
+            />
+            {platforms.map((p, i) => (
+              <text
+                key={p}
+                x={tall.x + 4}
+                y={tall.y + clearH + 12 * (i + 1)}
+                fontSize={11}
+                fontFamily="monospace"
+                fill={SIGNAL_PINK}
+                stroke={BG_BASE}
+                strokeWidth={3}
+                paintOrder="stroke"
+              >
+                {PLATFORM_UI_INSETS[p].name}
+              </text>
+            ))}
+          </g>
+        ) : null}
         {ratios.map((label) => {
           const targetAspect = RATIO_VALUE[label]
           if (!targetAspect) return null
-          // Phase 3.4: reuse the shared geometry helper rather than
-          // recomputing inline. SafeZoneOverlay (here) and the export
-          // pre-flight modal both source from the same function so the
-          // preview matches what the modal warns about.
-          const box = computeCropBox(picture.w, picture.h, targetAspect)
+          // The same two steps the export runs: the manual crop, then the
+          // centered cut to this shape.
+          const box = frameFor(targetAspect)
           const x = box.x
           const y = box.y
           const cropW = box.w

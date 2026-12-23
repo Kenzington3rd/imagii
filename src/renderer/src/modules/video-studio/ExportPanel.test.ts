@@ -102,3 +102,73 @@ describe('findSafeZoneIssues', () => {
     ])
   })
 })
+
+describe('findSafeZoneIssues: text under app buttons (T-133)', () => {
+  function withText(
+    selected: PlatformId[],
+    patch: Partial<Clip['textOverlays'][number]> = {}
+  ): Clip {
+    return {
+      ...clip(selected),
+      textOverlays: [
+        {
+          id: 'o1',
+          text: 'Title',
+          font: 'Arial',
+          sizePx: 48,
+          colorHex: '#ffffff',
+          x: 0.1,
+          y: 0.85,
+          startSec: 0,
+          endSec: 30,
+          ...patch
+        }
+      ]
+    }
+  }
+  const covered = (c: Clip, presets: CustomPreset[] = []): string[] =>
+    findSafeZoneIssues([c], 1920, 1080, presets).flatMap((r) => r.coveredText ?? [])
+
+  it('one short-form target and text at the bottom is enough to warn', () => {
+    expect(findSafeZoneIssues([withText(['tiktok'])], 1920, 1080)).toEqual([
+      { clipName: 'Clip 1', clippedZones: [], coveredText: ['"Title" sits under TikTok\'s buttons.'] }
+    ])
+  })
+
+  it('names every platform that covers it, in one line', () => {
+    expect(covered(withText(['tiktok', 'reels', 'youtube-shorts']))).toEqual([
+      '"Title" sits under TikTok\'s, Reels\' and Shorts\' buttons.'
+    ])
+  })
+
+  it('flags text that runs into the right-hand strip', () => {
+    expect(covered(withText(['reels'], { x: 0.9, y: 0.2 }))).toHaveLength(1)
+  })
+
+  it('stays quiet for text clear of the strips, and at the new-overlay position', () => {
+    expect(covered(withText(['tiktok', 'reels', 'youtube-shorts'], { y: 0.7 }))).toEqual([])
+  })
+
+  it('stays quiet when no target draws over the picture', () => {
+    expect(covered(withText(['youtube']))).toEqual([])
+  })
+
+  it('ignores text that never shows in the clip, and empty text', () => {
+    expect(covered(withText(['tiktok'], { startSec: 40, endSec: 50 }))).toEqual([])
+    expect(covered(withText(['tiktok'], { text: '  ' }))).toEqual([])
+  })
+
+  it('covers a tall custom preset built on a short-form platform', () => {
+    const preset: CustomPreset = {
+      id: 'small',
+      name: 'My TikTok',
+      width: 720,
+      height: 1280,
+      fps: 30,
+      videoBitrate: '6M',
+      audioBitrate: '128k',
+      basePlatformId: 'tiktok'
+    }
+    expect(covered({ ...withText([]), customPresetIds: ['small'] }, [preset])).toHaveLength(1)
+  })
+})

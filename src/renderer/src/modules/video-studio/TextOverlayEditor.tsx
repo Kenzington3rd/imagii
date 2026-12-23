@@ -107,7 +107,8 @@ export function TextOverlayEditor(): JSX.Element | null {
       sizePx: 48,
       colorHex: '#ffffff',
       x: 0.1,
-      y: 0.85,
+      // T-133: clear of the buttons TikTok, Reels and Shorts draw along the bottom.
+      y: 0.7,
       startSec: clip.startSec,
       endSec: clip.endSec
     })

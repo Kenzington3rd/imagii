@@ -11,7 +11,16 @@ import type { CustomPreset } from '@shared/customPresets'
 import { expandFilenameTemplate } from '@shared/filename'
 import { countOf } from '@shared/plural'
 import { captionsSkippedMessage } from '@shared/captions'
-import { computeCropBox, cropFrameSize, findClippedSafeZones } from '@shared/safeZone'
+import {
+  computeCropBox,
+  coversPlatformUi,
+  cropFrameSize,
+  findClippedSafeZones,
+  overlayTextBox,
+  PLATFORM_UI_INSETS,
+  shortFormPlatforms
+} from '@shared/safeZone'
+import { overlayFontFor } from '@shared/fonts'
 import { assertDefined } from '@shared/assert'
 import { WATERMARK_POSITIONS, buildWatermark, isWatermarkPosition } from '@shared/watermark'
 import {
@@ -39,6 +48,45 @@ import { reportFailure } from '../../lib/reportFailure'
 export interface SafeZoneRow {
   clipName: string
   clippedZones: string[]
+  /** Text overlays an app's own buttons would sit on top of (T-133). */
+  coveredText?: string[]
+}
+
+/** The drawn width of one line of overlay text, in output pixels. */
+function lineWidth(line: string, font: string, sizePx: number): number {
+  const ctx =
+    typeof document === 'undefined' ? null : document.createElement('canvas').getContext('2d')
+  // Unit tests have no canvas; half the size per character is close enough.
+  if (!ctx) return line.length * sizePx * 0.5
+  ctx.font = `${sizePx}px "${overlayFontFor(font).id}", sans-serif`
+  return ctx.measureText(line).width
+}
+
+/** One plain line for each of the clip's text overlays that sits where a
+ *  ticked short-form platform draws its own UI. */
+function findCoveredText(clip: Clip, targets: PlatformInfo[]): string[] {
+  const out: string[] = []
+  for (const overlay of clip.textOverlays) {
+    const text = overlay.text.trim()
+    const shows = overlay.startSec < clip.endSec && overlay.endSec > clip.startSec
+    if (!text || !shows) continue
+    const under = shortFormPlatforms(
+      targets.filter((t) => {
+        const frame = { w: t.width, h: t.height }
+        const box = overlayTextBox(overlay, frame, (line) =>
+          lineWidth(line, overlay.font, overlay.sizePx)
+        )
+        return shortFormPlatforms([t]).some((p) => coversPlatformUi(p, frame, box))
+      })
+    )
+    if (under.length === 0) continue
+    const names = under.map((p) => PLATFORM_UI_INSETS[p].possessive)
+    const last = names.pop()
+    const list = names.length > 0 ? `${names.join(', ')} and ${last}` : last
+    const name = text.length > 30 ? `${text.slice(0, 29)}…` : text
+    out.push(`"${name}" sits under ${list} buttons.`)
+  }
+  return out
 }
 
 const WATERMARK_POSITION_LABELS: Record<WatermarkSpec['position'], string> = {
@@ -83,6 +131,9 @@ function queuedPresets(
  * and named the wrong platform as the one losing picture: with a 9:16 crop
  * the tall platforms keep all of it and the wide one is the one cut down.
  *
+ * T-133: the same pass names text overlays that a ticked short-form platform
+ * would cover, which needs only one target.
+ *
  * Exported for ExportPanel.test.ts. (Clip Kit no longer runs this pre-flight
  * at all: choosing "all five platforms" already answers the question it asks,
  * T-85.) T-50: custom presets are export targets too, so they
@@ -101,7 +152,6 @@ export function findSafeZoneIssues(
     const clip = clips[i]
     if (!clip) continue
     const selected = queuedPresets(clip, customPresets).map((p) => p.info)
-    if (selected.length < 2) continue
     const frame = cropFrameSize(sourceWidth, sourceHeight, clip.cropRect)
     // For each target the user picked for this clip, compute its centered
     // crop of the frame, then check whether any of the OTHER selected
@@ -118,8 +168,13 @@ export function findSafeZoneIssues(
         clippedSet.add(`${lost} frame → cut down for ${preset.label}`)
       }
     }
-    if (clippedSet.size > 0) {
-      rows.push({ clipName: clip.name, clippedZones: [...clippedSet] })
+    const coveredText = findCoveredText(clip, selected)
+    if (clippedSet.size > 0 || coveredText.length > 0) {
+      rows.push({
+        clipName: clip.name,
+        clippedZones: [...clippedSet],
+        ...(coveredText.length > 0 && { coveredText })
+      })
     }
   }
   return rows

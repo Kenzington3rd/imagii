@@ -1972,7 +1972,7 @@ test.describe('Video Studio core editing surface', () => {
       await expect(drawn).toHaveCSS('color', 'rgb(255, 204, 0)')
       await card.locator('li select').selectOption('Impact')
       await expect(drawn).toHaveCSS('font-family', /Impact/)
-      await expect(drawn).toHaveAttribute('style', /left: 10%; top: 85%/)
+      await expect(drawn).toHaveAttribute('style', /left: 10%; top: 70%/)
       // Every control sits inside its card, at the narrowest side column too.
       const row = await boxOf(card.locator('li'), 'overlay row')
       for (const control of await card.locator('li input, li select, li button').all()) {
@@ -1988,6 +1988,68 @@ test.describe('Video Studio core editing surface', () => {
       await expect(drawn).toHaveCount(0)
       await seekTo(window, 1.8)
       await expect(drawn).toBeVisible()
+    } finally {
+      await app.close()
+    }
+  })
+
+  test('T-133: the crop guides shade what TikTok covers, and text left there is named before export', async () => {
+    test.setTimeout(120_000)
+    const { app, window } = await launchWithVideo('t133zones')
+    try {
+      const exportPanel = window.locator('[data-tutorial="video-export"]')
+      const tile = (label: string): Locator =>
+        exportPanel
+          .locator('label')
+          .filter({ has: window.getByText(label, { exact: true }) })
+          .getByRole('checkbox')
+      await tile('TikTok').check()
+      await tile('YouTube').uncheck()
+
+      const shade = window.locator('[data-ui-inset]')
+      await window.getByRole('checkbox', { name: 'Crop guides' }).check()
+      await expect(shade.locator('text')).toHaveText(['TikTok'])
+      const picture = await videoContentBox(window)
+      const shaded = await boxOf(shade.locator('path'), 'shaded strips')
+      // The strips reach the bottom right corner of the centered 9:16 frame.
+      const frameW = (picture.h * 9) / 16
+      expect(shaded.h).toBeGreaterThan(picture.h - 2)
+      expect(shaded.w).toBeGreaterThan(frameW - 2)
+      expect(shaded.w).toBeLessThan(frameW + 2)
+      await window.screenshot({ path: path.join(SCREENSHOTS, 'video-core-t133-shade.png') })
+
+      // With a crop, the 9:16 frame is cut from the crop, as the export cuts it.
+      const cropRow = window.locator('[data-tutorial="video-crop"]')
+      await window.getByRole('checkbox', { name: 'Crop', exact: true }).check()
+      await cropRow.getByRole('button', { name: '16:9', exact: true }).click()
+      await expect
+        .poll(async () => (await boxOf(shade.locator('path'), 'shaded strips')).h)
+        .toBeLessThan(picture.h * 0.8)
+      await window.getByRole('checkbox', { name: 'Crop', exact: true }).uncheck()
+
+      // A new overlay starts clear of the buttons, so Export asks nothing yet.
+      const card = overlayCard(window)
+      await card.getByRole('button', { name: '+ Add text' }).click()
+      await expect(window.locator('[data-preview-overlay]')).toHaveAttribute('style', /top: 70%/)
+      await card.getByLabel('Text position down, 0 to 1').fill('0.85')
+      await card.getByLabel('Text position down, 0 to 1').press('Enter')
+
+      await app.evaluate(({ dialog }, dir) => {
+        dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [dir] })
+      }, root)
+      await exportPanel.getByRole('button', { name: 'Export 1' }).click()
+      const modal = window.getByRole('dialog')
+      await expect(modal.getByRole('heading', { name: 'Some text sits under app buttons' }).last())
+        .toBeVisible()
+      await expect(modal.locator('li > div')).toHaveText([
+        '"Your text here" sits under TikTok\'s buttons.'
+      ])
+      await window.screenshot({ path: path.join(SCREENSHOTS, 'video-core-t133-preflight.png') })
+      await modal.getByRole('button', { name: 'Cancel', exact: true }).click()
+      await expect(window.getByRole('dialog')).toHaveCount(0)
+
+      await tile('TikTok').uncheck()
+      await expect(shade).toHaveCount(0)
     } finally {
       await app.close()
     }

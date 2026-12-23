@@ -1,10 +1,15 @@
 import { describe, it, expect } from 'vitest'
 import {
   computeCropBox,
+  coversPlatformUi,
   cropFrameSize,
   findClippedSafeZones,
   outputSourceRect,
-  rectContains
+  overlayTextBox,
+  PLATFORM_UI_INSETS,
+  rectContains,
+  shortFormPlatforms,
+  uiSafeRect
 } from './safeZone'
 
 describe('computeCropBox', () => {
@@ -218,5 +223,70 @@ describe('outputSourceRect — what the output preview draws from (T-83)', () =>
     expect(outputSourceRect(1920, 1080, { x: NaN, y: NaN, w: NaN, h: NaN }, 16 / 9)).toEqual(
       outputSourceRect(1920, 1080, null, 16 / 9)
     )
+  })
+})
+
+describe('platform UI insets (T-133)', () => {
+  const frame = { x: 0, y: 0, w: 1080, h: 1920 }
+
+  it('keeps the numbers of the ticket in one table', () => {
+    const rows = Object.values(PLATFORM_UI_INSETS).map((p) => [p.name, p.bottom, p.right])
+    expect(rows).toEqual([
+      ['TikTok', 0.2, 0.12],
+      ['Reels', 0.22, 0.1],
+      ['Shorts', 0.18, 0.12]
+    ])
+  })
+
+  it('uiSafeRect is what is left after the bottom and right insets', () => {
+    const tiktok = uiSafeRect('tiktok', frame)
+    expect(tiktok.x).toBe(0)
+    expect(tiktok.y).toBe(0)
+    expect(tiktok.w).toBeCloseTo(950.4, 5)
+    expect(tiktok.h).toBeCloseTo(1536, 5)
+    const offset = uiSafeRect('reels', { x: 100, y: 50, w: 100, h: 200 })
+    expect(offset).toMatchObject({ x: 100, y: 50 })
+    expect(offset.w).toBeCloseTo(90, 5)
+    expect(offset.h).toBeCloseTo(156, 5)
+  })
+
+  it('flags a box that reaches into the bottom or right strip, and no other', () => {
+    const size = { w: 1080, h: 1920 }
+    const box = (x: number, y: number): { x: number; y: number; w: number; h: number } => ({
+      x,
+      y,
+      w: 200,
+      h: 100
+    })
+    expect(coversPlatformUi('tiktok', size, box(100, 100))).toBe(false)
+    // Touching the edge of the strip is not under it.
+    expect(coversPlatformUi('tiktok', size, box(100, 1436))).toBe(false)
+    expect(coversPlatformUi('tiktok', size, box(100, 1440))).toBe(true)
+    expect(coversPlatformUi('tiktok', size, box(800, 100))).toBe(true)
+    // Each platform has its own line: 1500 clears Shorts and not Reels.
+    expect(coversPlatformUi('youtube-shorts', size, box(100, 1450))).toBe(false)
+    expect(coversPlatformUi('reels', size, box(100, 1450))).toBe(true)
+  })
+
+  it('a text box starts at x/y of the frame, one size tall per line', () => {
+    const overlay = { x: 0.1, y: 0.5, sizePx: 50, text: 'ab\nabcd' }
+    expect(overlayTextBox(overlay, { w: 1000, h: 2000 }, (line) => line.length * 10)).toEqual({
+      x: 100,
+      y: 1000,
+      w: 40,
+      h: 100
+    })
+  })
+
+  it('names only the short-form, tall targets, once each', () => {
+    expect(
+      shortFormPlatforms([
+        { id: 'youtube', aspectRatio: 16 / 9 },
+        { id: 'reels', aspectRatio: 9 / 16 },
+        { id: 'tiktok', aspectRatio: 9 / 16 },
+        { id: 'tiktok', aspectRatio: 720 / 1280 },
+        { id: 'youtube-shorts', aspectRatio: 1 }
+      ])
+    ).toEqual(['reels', 'tiktok'])
   })
 })
