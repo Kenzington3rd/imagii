@@ -2457,3 +2457,13 @@ in main because Playwright cannot press a global shortcut.
   guides return. Unit: `safeZone.test.ts`.
 - **Video - Export pre-flight on a stacked clip:** the same test opens it on text at the top of the frame
   and reads the line, then Cancels. Unit: `ExportPanel.test.ts`.
+
+## T-143 — live preview while recording
+
+`tests/e2e/record.spec.ts` against a real desktop capture. The webcam is a canvas stream (no camera in a
+container); a real camera stays a hand-test.
+
+| Element | End state covered |
+|---|---|
+| Screen preview | stream attached, playing, `videoWidth > 0` during a take, and again on a second take |
+| Webcam preview | the same with the webcam on; absent when there is no camera, or when it cannot join the take (and the camera track is ended) |

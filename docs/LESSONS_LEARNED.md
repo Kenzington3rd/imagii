@@ -35,6 +35,26 @@ before export have to follow it too.
 
 ---
 
+## 2026-12-22 — T-143: the live preview while recording was black
+
+**Symptoms.** During a take the screen and webcam areas were empty, so the streamer could not see what was
+being captured.
+
+**Root cause.** `startRecording` set `srcObject` through refs to `<video>` elements that only render once
+`phase === 'recording'`, which it sets afterwards. Both refs were null, and `if (ref.current)` skipped the
+work without a word. The E2E counted the `<video>` element and never asked whether it showed anything.
+
+**Fix.** Each preview has a stable callback ref that feeds it the stream when it mounts. The webcam preview
+renders only when the webcam is really in the take, and a camera that opens but cannot join is switched off
+there and then instead of staying on until Stop.
+
+**Test.** `record.spec.ts` "with the webcam on, the screen and the webcam are both on screen while recording
+(T-143)" and "a webcam that cannot join the take ... (T-143)"; the preview checks in the T-42 no-camera and
+WebM tests.
+
+**Lesson.** **A null check on a ref hides a timing bug. Attach to an element when it appears, and test what
+it shows, not that it exists.**
+
 ## 2026-12-22 — T-139: the watermark's default corner was under every short-form app's buttons
 
 **Symptoms.** A bottom-right watermark, the default, was hidden by the caption and action column on TikTok,

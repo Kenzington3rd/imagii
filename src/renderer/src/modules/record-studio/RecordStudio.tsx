@@ -1,5 +1,5 @@
 import { ProgressBar } from '../../components/ProgressBar'
-import { useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import toast from 'react-hot-toast'
 import { useNavigate } from 'react-router-dom'
 import { create } from 'zustand'
@@ -69,6 +69,13 @@ const WEBCAM_CORNER_LABELS: Record<WebcamCorner, string> = {
   'bottom-right': 'Bottom-right'
 }
 
+function playStream(el: HTMLVideoElement | null, stream: MediaStream | null): void {
+  if (!el) return
+  el.srcObject = stream
+  // Rejects only if the element is removed mid-start; nothing to report.
+  void el.play().catch(() => undefined)
+}
+
 export function RecordStudio(): JSX.Element {
   const [phase, setPhase] = useState<Phase>('idle')
   const [sources, setSources] = useState<RecordingSource[]>([])
@@ -134,8 +141,6 @@ export function RecordStudio(): JSX.Element {
   // webcam-in-recording. Owns its own canvas + offscreen video elements
   // and must be stopped to release them.
   const compositorRef = useRef<CompositorHandle | null>(null)
-  const previewRef = useRef<HTMLVideoElement>(null)
-  const camPreviewRef = useRef<HTMLVideoElement>(null)
   const startTimeRef = useRef<number>(0)
   const deviceScanRef = useRef(0)
   const elapsedTimerRef = useRef<number | null>(null)
@@ -278,6 +283,16 @@ export function RecordStudio(): JSX.Element {
     }
   }
 
+  // T-143: the preview <video>s only exist while `phase` is 'recording', after
+  // the streams are already open, so each one is fed as it mounts. Stable
+  // callbacks: an inline ref would re-attach on every tick of the clock.
+  const attachPreview = useCallback((el: HTMLVideoElement | null) => {
+    playStream(el, streamRef.current)
+  }, [])
+  const attachCamPreview = useCallback((el: HTMLVideoElement | null) => {
+    playStream(el, camStreamRef.current)
+  }, [])
+
   function stopAllStreams(): void {
     streamRef.current?.getTracks().forEach((t) => t.stop())
     streamRef.current = null
@@ -353,7 +368,6 @@ export function RecordStudio(): JSX.Element {
           camStream = await navigator.mediaDevices.getUserMedia({
             video: { deviceId: { exact: effectiveCamId } }
           })
-          camStreamRef.current = camStream
           const compositor = await startCompositor({
             screenStream,
             webcamStream: camStream,
@@ -363,11 +377,11 @@ export function RecordStudio(): JSX.Element {
           })
           compositorRef.current = compositor
           videoTrackSource = compositor.outputStream
-          if (camPreviewRef.current) {
-            camPreviewRef.current.srcObject = camStream
-            void camPreviewRef.current.play()
-          }
+          // Set only once the webcam is really in the take: it drives the preview.
+          camStreamRef.current = camStream
         } catch (err) {
+          // Not in the take, so turn the camera (and its light) off now.
+          camStream?.getTracks().forEach((t) => t.stop())
           // T-84: the cause in plain words (the zero-camera case is our own
           // sentence above), then what the take will be instead — so the
           // ticked box and the file still agree (T-42).
@@ -383,11 +397,6 @@ export function RecordStudio(): JSX.Element {
       ]
       const combined = new MediaStream(tracks)
       streamRef.current = combined
-
-      if (previewRef.current) {
-        previewRef.current.srcObject = combined
-        void previewRef.current.play()
-      }
 
       const mimePref = ['video/webm;codecs=vp9,opus', 'video/webm;codecs=vp8,opus', 'video/webm']
       const mime = mimePref.find((m) => MediaRecorder.isTypeSupported(m)) ?? ''
@@ -969,14 +978,16 @@ export function RecordStudio(): JSX.Element {
         // this wrapper `relative` so the cam thumbnail anchors inside it.
         <div className="relative flex flex-col gap-4">
           <video
-            ref={previewRef}
+            ref={attachPreview}
+            data-testid="record-preview"
             className="w-full max-h-[60vh] bg-bg-base rounded"
             muted
             playsInline
           />
-          {showCam ? (
+          {showCam && camStreamRef.current ? (
             <video
-              ref={camPreviewRef}
+              ref={attachCamPreview}
+              data-testid="record-cam-preview"
               className="absolute bottom-8 right-8 w-48 rounded shadow-xl border-2 border-accent"
               muted
               playsInline
