@@ -1,4 +1,5 @@
 import { useEffect, useId, useRef, type ReactNode } from 'react'
+import { createPortal } from 'react-dom'
 import { useFocusTrap } from '../hooks/useFocusTrap'
 
 interface ModalProps {
@@ -110,7 +111,8 @@ export function Modal({
   // open one the other way round), so the dialog that owns Escape is also the
   // dialog on top of the screen — the shortcuts overlay `?` raises over a
   // coachmark is clickable rather than dimmed underneath it.
-  return (
+  // T-77: portaled out of #root, which is inert while a dialog is open.
+  return createPortal(
     <div
       className="fixed inset-0 z-[1200] bg-bg-base/70 flex items-center justify-center p-6"
       onClick={() => {
@@ -134,6 +136,7 @@ export function Modal({
         ) : null}
         {children}
       </div>
-    </div>
+    </div>,
+    document.body
   )
 }

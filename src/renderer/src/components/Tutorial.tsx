@@ -1,4 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { createPortal } from 'react-dom'
 import { assert } from '@shared/assert'
 import type { TutorialDef, TutorialStep } from '../tutorials/types'
 import { useFocusTrap } from '../hooks/useFocusTrap'
@@ -193,7 +194,8 @@ export function Tutorial({ def, onClose }: TutorialProps): JSX.Element | null {
   )
   const cutoutPad = 8
 
-  return (
+  // T-77: portaled out of #root, which is inert while the coachmark is up.
+  return createPortal(
     <div className="fixed inset-0 z-[1000] pointer-events-none">
       <svg className="absolute inset-0 w-full h-full pointer-events-auto">
         <defs>
@@ -287,7 +289,8 @@ export function Tutorial({ def, onClose }: TutorialProps): JSX.Element | null {
           </button>
         </div>
       </div>
-    </div>
+    </div>,
+    document.body
   )
 }
 

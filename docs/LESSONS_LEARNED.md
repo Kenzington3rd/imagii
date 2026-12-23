@@ -147,6 +147,27 @@ the fix: `Layers (1)` where the test wanted `Layers (2)`.
 **Lesson.** An exemption made for one key should not be inherited by every other reader of the same guard.
 When a new kind of dialog is added, the question to ask is which claim each window handler reads.
 
+## 2026-12-22 — T-77: a dialog left the whole studio readable behind it
+
+### Bug (T-77) — `aria-modal` hid nothing from a screen reader
+
+- **Root cause.** Every dialog said `aria-modal="true"` and relied on it.
+  Chromium does not enforce that for a screen reader's browse cursor, so the
+  Tab trap held the keyboard inside the dialog while the reader could still
+  walk into the studio behind the scrim.
+- **Fix.** The claim stack in `hooks/useFocusTrap.ts` sets `inert` on `#root`
+  while any claim is live. `Modal`, the coachmark and the toaster portal to
+  `document.body` so they stay outside it.
+- **Test.** `useFocusTrap.test.ts` "the app behind a dialog is inert" (two
+  claims, released in both orders; red: `expected false to be true`).
+  `home-chrome.spec.ts` "T-77 the app behind a dialog or coachmark is inert"
+  reads Chromium's accessibility tree through the lifecycle.
+- **Lesson.** **An ARIA attribute describes; it does not enforce.** When the
+  platform has the enforcing version (`inert`), use it, and drive it from the
+  one place that already knows whether any dialog is open.
+
+---
+
 ## 2026-12-22 — T-124: the GIF still ignored the clip's colour grade and text
 
 **Symptoms.** A graded or captioned clip exported as a plain GIF. Auto zoom, hype shake and the watermark were

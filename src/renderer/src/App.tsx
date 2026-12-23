@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import { createPortal } from 'react-dom'
 import { Routes, Route, Navigate } from 'react-router-dom'
 import { Welcome } from './routes/Welcome'
 import { Home } from './routes/Home'
@@ -122,8 +123,9 @@ export function App(): JSX.Element {
           autosave" and every error path. react-hot-toast keeps one global
           toast store per `toasterId`, so two <Toaster>s without one both
           draw every toast: an app-level mount and a per-studio mount cannot
-          coexist. */}
-      <AppToaster />
+          coexist. Portaled out of #root (T-77), which is inert while a dialog
+          is open: a toast there would be silent and its buttons dead. */}
+      {createPortal(<AppToaster />, document.body)}
     </ErrorBoundary>
   )
 }

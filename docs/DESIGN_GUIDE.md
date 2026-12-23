@@ -118,7 +118,9 @@ truth for what a panel header looks like; see `STYLE_GUIDE.md`.
 in round 15). It centralizes `role="dialog"` / `aria-modal="true"`,
 first-focusable-on-mount, Tab trapping, Escape close, scrim-click close,
 and focus restore (and as of round 16, a `useId()`-generated
-`aria-labelledby` so stacked modals don't collide). New dialogs should
+`aria-labelledby` so stacked modals don't collide). It portals to
+`document.body`, and the app behind it is `inert` while it is open (T-77).
+New dialogs should
 NOT roll their own fixed-inset scrim — they should compose
 `<Modal open={…} onClose={…} title={…}>{children}</Modal>`.
 

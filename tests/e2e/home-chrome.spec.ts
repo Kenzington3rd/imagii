@@ -560,6 +560,80 @@ test.describe('T-21 Home, Welcome, and shared chrome', () => {
   })
 
   /**
+   * T-77 — Chromium does not enforce aria-modal for a screen reader's browse
+   * cursor, so the app root is `inert` while any dialog is up. The AX tree is
+   * the thing a screen reader reads, so it is asked directly.
+   */
+  test('T-77 the app behind a dialog or coachmark is inert until the last one closes', async () => {
+    test.setTimeout(180_000)
+    const root = makeRoot('inert')
+    const userDataDir = path.join(root, 'userData')
+    seedUserData(userDataDir, { welcomeSeen: true, tutorialSeen: ALL_TUTORIALS_SEEN })
+
+    const app = await launchApp(userDataDir)
+    try {
+      const window = await app.firstWindow()
+      await waitForHome(window)
+      const appRoot = window.locator('#root')
+      const cdp = await window.context().newCDPSession(window)
+      const exposed = async (role: string, name: string): Promise<boolean> => {
+        const { nodes } = (await cdp.send('Accessibility.getFullAXTree')) as {
+          nodes: { ignored: boolean; role?: { value: string }; name?: { value: string } }[]
+        }
+        return nodes.some((n) => !n.ignored && n.role?.value === role && n.name?.value === name)
+      }
+
+      await window.locator('a', { hasText: 'Video Studio' }).first().click()
+      const opener = window.getByRole('button', { name: 'Show tutorial' })
+      await expect(opener).toBeVisible({ timeout: 20_000 })
+      await expect(appRoot).not.toHaveAttribute('inert')
+      expect(await exposed('button', 'Show tutorial')).toBe(true)
+
+      // ── the coachmark ──
+      await opener.click()
+      await expect(window.getByRole('dialog')).toHaveCount(1)
+      await expect(appRoot).toHaveAttribute('inert', '')
+      expect(await exposed('button', 'Show tutorial')).toBe(false)
+      expect(await exposed('button', 'Next')).toBe(true)
+      // Toasts stay outside the inert root: announced, and their buttons work.
+      expect(
+        await window.evaluate(() => {
+          const toaster = document.querySelector('[data-rht-toaster]')
+          return toaster ? toaster.closest('#root') === null : null
+        })
+      ).toBe(true)
+
+      // ── stacked: the shortcuts overlay closing must not un-hide the app ──
+      await window.keyboard.press('?')
+      await expect(window.getByRole('dialog')).toHaveCount(2)
+      await window.getByRole('dialog').getByRole('button', { name: 'Close' }).click()
+      await expect(window.getByRole('dialog')).toHaveCount(1)
+      await expect(appRoot).toHaveAttribute('inert', '')
+
+      // ── last claim drops: released, and focus is back on the opener ──
+      await window.getByRole('button', { name: 'Skip' }).click()
+      await expect(window.getByRole('dialog')).toHaveCount(0)
+      await expect(appRoot).not.toHaveAttribute('inert')
+      await expect(opener).toBeFocused()
+      expect(await exposed('button', 'Show tutorial')).toBe(true)
+
+      // ── a Modal on its own ──
+      await window.keyboard.press('?')
+      await expect(window.getByRole('dialog')).toBeVisible({ timeout: 10_000 })
+      await expect(appRoot).toHaveAttribute('inert', '')
+      expect(await exposed('button', 'Show tutorial')).toBe(false)
+      expect(await exposed('button', 'Close')).toBe(true)
+      await window.keyboard.press('Escape')
+      await expect(window.getByRole('dialog')).toHaveCount(0)
+      await expect(appRoot).not.toHaveAttribute('inert')
+      await expect(opener).toBeFocused()
+    } finally {
+      await app.close()
+      cleanup(root)
+    }
+  })
+
+  /**
    * T-64 — the coachmark says aria-modal="true"; now it behaves like one.
    *
    * It carried role="dialog" + aria-modal="true" with no Tab trap and no

@@ -53,16 +53,30 @@ export function isTopmostClaim(stack: readonly number[], id: number | null): boo
   return stack[stack.length - 1] === id
 }
 
+/**
+ * T-77: `aria-modal` does not stop a screen reader's browse cursor, `inert`
+ * does. The app root is inert while ANY claim is live, so stacked dialogs
+ * cannot release it early. Dialogs and toasts portal to `document.body`, which
+ * keeps them outside it.
+ */
+function syncAppInert(): void {
+  // The unit layer drives the claim stack in node, with no DOM.
+  if (typeof document === 'undefined') return
+  document.getElementById('root')?.toggleAttribute('inert', claims.length > 0)
+}
+
 /** Take a claim on the window. Exported for the ordering unit test. */
 export function pushDialogClaim(): number {
   const id = nextClaimId++
   claims.push(id)
+  syncAppInert()
   return id
 }
 
 /** Drop a claim by identity — see the note above on why not by depth. */
 export function releaseDialogClaim(id: number): void {
   claims = claims.filter((c) => c !== id)
+  syncAppInert()
 }
 
 /** Read at event time by a dialog's own key handler. */

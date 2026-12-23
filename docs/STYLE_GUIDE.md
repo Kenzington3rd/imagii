@@ -180,6 +180,11 @@ Repeated UI is a component, not copy-paste:
   `isTopmostClaim` half is what the unit test drives. A window-level
   studio hotkey returns early on `hasDialogClaim()` from the same file, so
   it is inert under a dialog or a coachmark (T-75).
+  While any claim is live the app root (`#root`) is `inert` (T-77), because
+  `aria-modal` does not stop a screen reader's browse cursor. So anything that
+  has to stay usable over a dialog is portaled to `document.body`: `Modal`,
+  the coachmark and the toaster. A new overlay outside those three must do
+  the same or it goes dead.
 - **`useTutorial(def, ready)`** (`hooks/useTutorial.ts`) — drives a studio's
   coachmark tour (T-86). `ready` is "the studio has content for a tour to
   describe" (a loaded video or audio file, a layer on the canvas): until it
