@@ -20,8 +20,21 @@ export interface BaseLayer {
    * (`captureDocument`). Absent means false, so every layer saved before this
    * field existed exports as it always did. Editing a text layer's words
    * clears it (canvasStore.updateLayer): text the user wrote is theirs.
+   * Properties shows it as "Include in export" (T-103).
    */
   hint?: boolean
+  /**
+   * T-103: the person set "Include in export" on this layer themselves, so
+   * retyping it no longer changes `hint` — their choice outranks the
+   * placeholder rule. Absent means `hint` is still whatever the template said.
+   */
+  hintChosen?: boolean
+  /**
+   * T-103: this text is still the template's stand-in ("YOUR TITLE HERE",
+   * "Your Name"). Unlike a hint it DOES export; Export names it first. Editing
+   * the words clears it. Absent means false.
+   */
+  sample?: boolean
 }
 
 export interface ImageLayer extends BaseLayer {
@@ -117,11 +130,30 @@ export function asHint<T extends CanvasLayer>(layer: T): T {
   return { ...layer, hint: true }
 }
 
+/** Mark a text layer as the template's stand-in copy (see `BaseLayer.sample`). */
+export function asSample<T extends CanvasLayer>(layer: T): T {
+  return { ...layer, sample: true }
+}
+
+/** The sample layers an export would actually write into the file. */
+export function unchangedSamples(layers: CanvasLayer[]): CanvasLayer[] {
+  return layers.filter((l) => l.sample && !l.hint && l.visible && l.opacity > 0)
+}
+
+/** What Export says about those layers, by name, or null when there are none. */
+export function sampleNotice(layers: CanvasLayer[]): string | null {
+  const names = layers.map((l) => l.name.trim() || 'A text layer')
+  const last = names.pop()
+  if (last === undefined) return null
+  const subject = names.length ? `${names.join(', ')} and ${last} still have` : `${last} still has`
+  return `${subject} the template's sample text.`
+}
+
 /**
  * The small tag the Layers panel puts on a layer an export will leave out, or
- * null for a layer that exports. A picture can only be a mood-board reference
- * (that is the one place an image layer is made a hint); everything else is a
- * template's hint or placeholder.
+ * null for a layer that exports. A picture left out reads as a reference (a
+ * mood-board drop is the one place imagii does that itself); everything else
+ * reads as a hint.
  */
 export function hintTag(layer: CanvasLayer): string | null {
   if (!layer.hint) return null

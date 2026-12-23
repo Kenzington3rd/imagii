@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import toast from 'react-hot-toast'
-import { HINT_NODE_NAME } from '@shared/canvas'
+import { HINT_NODE_NAME, sampleNotice, unchangedSamples } from '@shared/canvas'
 import { ThumbnailVariants } from './ThumbnailVariants'
 import { Icon } from '../../components/Icon'
 import { PanelHeader } from '../../components/PanelHeader'
@@ -198,6 +198,8 @@ export function ExportDialog(): JSX.Element {
   // those sizes whatever Scale says.
   const emotePack = doc.width === 112 && doc.height === 112 && format === 'png'
   const out = outputPixels(doc.width, doc.height, scale)
+  // T-103: a heads-up, never a gate — the button stays live and says what it does.
+  const sampleNote = sampleNotice(unchangedSamples(doc.layers))
   const sizeNote = emotePack ? null : thumbnailSizeNote(out.width, out.height, doc.background === 'transparent')
 
   async function exportImage(): Promise<void> {
@@ -311,6 +313,7 @@ export function ExportDialog(): JSX.Element {
           ? 'Output: 3 PNGs — 28x28, 56x56, 112x112'
           : `Output: ${out.width}x${out.height}`}
       </span>
+      {sampleNote ? <p className="basis-full text-xs text-ink-muted">{sampleNote}</p> : null}
       <button
         className="btn-ghost px-3 py-1 text-xs inline-flex items-center gap-1.5"
         onClick={() => setShowVariants(true)}
@@ -323,7 +326,7 @@ export function ExportDialog(): JSX.Element {
         disabled={busy}
         onClick={exportImage}
       >
-        {busy ? 'Exporting…' : 'Export'}
+        {busy ? 'Exporting…' : sampleNote ? 'Export anyway' : 'Export'}
       </button>
       {sizeNote ? <p className="basis-full text-xs text-ink-muted">{sizeNote}</p> : null}
       <ThumbnailVariants open={showVariants} onClose={() => setShowVariants(false)} />

@@ -241,6 +241,17 @@ describe('captureProject -> validate -> applyProject round trip', () => {
     expect(useCanvasStore.getState().doc).toEqual(DOC)
   })
 
+  it('keeps the sample flag and the include choice of a layer through save and load (T-103)', async () => {
+    await seedAllStudios()
+    const flags = { sample: true, hint: true, hintChosen: true }
+    const layers = DOC.layers.map((l) => ({ ...l, ...flags }))
+    expect(layers.length).toBeGreaterThan(0)
+    useCanvasStore.getState().resetDocument({ ...DOC, layers })
+    const outcome = await loadProjectJson(JSON.stringify(captureProject()))
+    expect(outcome).toEqual({ ok: true })
+    for (const l of useCanvasStore.getState().doc.layers) expect(l).toMatchObject(flags)
+  })
+
   it('captureProject emits MAX_SCHEMA_VERSION and every studio key it has state for', async () => {
     await seedAllStudios()
     const captured = captureProject()

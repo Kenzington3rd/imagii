@@ -148,6 +148,20 @@ export function PropertiesPanel(): JSX.Element | null {
       ) : null}
 
       {layer.type === 'text' ? <TextFields layer={layer as TextLayer} /> : null}
+
+      <label className="flex items-center gap-2">
+        <input
+          type="checkbox"
+          checked={!layer.hint}
+          onChange={(e) => updateLayer(layer.id, { hint: !e.target.checked })}
+        />
+        Include in export
+      </label>
+      {layer.visible ? null : (
+        <p className="text-xs text-ink-muted">
+          This layer is hidden, so it won't export either way.
+        </p>
+      )}
     </div>
   )
 }

@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach } from 'vitest'
-import { asHint, type CanvasDocument, type TextLayer } from '@shared/canvas'
+import { asHint, asSample, type CanvasDocument, type TextLayer } from '@shared/canvas'
 import {
   applyLayerPatch,
   makeImageLayer,
@@ -46,6 +46,46 @@ describe('applyLayerPatch', () => {
     const plain = makeTextLayer(0, 0, 'Title')
     const next = applyLayerPatch(plain, { text: 'New title' } as Partial<TextLayer>)
     expect('hint' in next).toBe(false)
+  })
+})
+
+describe('sample text and the person\'s own include choice (T-103)', () => {
+  const sampleTitle = (): TextLayer =>
+    asSample({ ...makeTextLayer(10, 10, 'YOUR TITLE HERE'), name: 'Title' })
+
+  it('typing different words clears the sample flag', () => {
+    const next = applyLayerPatch(sampleTitle(), { text: 'Boss fight' } as Partial<TextLayer>)
+    expect(next.sample).toBe(false)
+  })
+
+  it('moving, restyling or retyping the same words keeps it a sample', () => {
+    const t = sampleTitle()
+    for (const patch of [{ x: 5 }, { fontSize: 99 }, { text: 'YOUR TITLE HERE' }]) {
+      expect(applyLayerPatch(t, patch as Partial<TextLayer>).sample, JSON.stringify(patch)).toBe(true)
+    }
+  })
+
+  it('a layer the person left out stays left out when its words change', () => {
+    const excluded = applyLayerPatch(makeTextLayer(0, 0, 'Notes to self'), { hint: true })
+    const next = applyLayerPatch(excluded, { text: 'More notes' } as Partial<TextLayer>)
+    expect(next.hint).toBe(true)
+  })
+
+  it('a placeholder ticked back in and out again is the person\'s choice too', () => {
+    const t = hintText()
+    const out = applyLayerPatch(applyLayerPatch(t, { hint: false }), { hint: true })
+    expect(applyLayerPatch(out, { text: '@me' } as Partial<TextLayer>).hint).toBe(true)
+  })
+
+  it('Include in export is one undo step through the store', () => {
+    const store = useCanvasStore.getState()
+    store.resetDocument({ width: 400, height: 300, background: '#000000', layers: [] })
+    const layer = makeTextLayer(0, 0, 'Notes')
+    useCanvasStore.getState().addLayer(layer)
+    useCanvasStore.getState().updateLayer(layer.id, { hint: true })
+    expect(useCanvasStore.getState().doc.layers[0]?.hint).toBe(true)
+    useCanvasStore.getState().undo()
+    expect(useCanvasStore.getState().doc.layers[0]?.hint).toBeUndefined()
   })
 })
 

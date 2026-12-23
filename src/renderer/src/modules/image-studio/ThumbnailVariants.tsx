@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import toast from 'react-hot-toast'
-import type { CanvasDocument } from '@shared/canvas'
+import { sampleNotice, unchangedSamples, type CanvasDocument } from '@shared/canvas'
 import { useCanvasStore } from './state/canvasStore'
 import { assertDefined } from '@shared/assert'
 import { Modal } from '../../components/Modal'
@@ -115,6 +115,8 @@ export function ThumbnailVariants({ open, onClose }: ThumbnailVariantsProps): JS
   if (!open) return null
 
   const items = previews !== null && previews.doc === doc ? previews.items : []
+  // T-103: these are files too, so they carry the same heads-up as Export.
+  const sampleNote = sampleNotice(unchangedSamples(doc.layers))
 
   async function generate(): Promise<void> {
     setBusy(true)
@@ -220,6 +222,7 @@ export function ThumbnailVariants({ open, onClose }: ThumbnailVariantsProps): JS
         </button>
       </div>
       <div className="p-4 flex flex-col gap-4 overflow-y-auto">
+          {sampleNote ? <p className="text-xs text-ink-muted">{sampleNote}</p> : null}
           {items.length === 0 ? (
             <div className="text-sm text-ink-muted">
               <p className="mb-3">

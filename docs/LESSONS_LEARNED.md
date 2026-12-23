@@ -14,6 +14,31 @@ Entries are grouped by date. Most recent first.
 
 ---
 
+## 2026-12-22 — T-103: the template's own stand-in words shipped without a word, and there was no way to say what exports
+
+**Symptoms.** A thumbnail posted with "YOUR TITLE HERE" on it; an overlay with "Your Name". A safe-area
+frame or a reference a streamer wanted in the file could only be got there by deleting and redrawing it.
+
+**Root cause.** The hint rule (T-91) knew two kinds of layer, guidance and design. Stand-in copy is a
+third: it belongs in the file once it is the user's, and nothing recorded that it was not yet. And `hint`
+was an internal flag with no control.
+
+**Fix.** `BaseLayer.sample` marks stand-in copy in the template and asset data; retyping the words clears
+it. Export (and Thumbnail variants) names the layers that still hold it, and the button reads "Export
+anyway" — a heads-up, never a disabled control. Properties has "Include in export" on every layer.
+Choosing it sets `hintChosen`, so the older rule "retyping a hint clears it" cannot put back a layer the
+user left out.
+
+**Tests.** `canvas.test.ts`, `canvasStore.test.ts`, `templateTruth.test.ts` (every template text line is a
+hint, a sample, or listed as ready to post), `ProjectIO.test.ts`, three E2E in `image.spec.ts`.
+
+**Lesson.** **A rule that rewrites a flag automatically must know when the person has set that flag
+themselves.** The moment an inferred state gets a control, the inference has to give way to it.
+
+**Disposition.** Projects saved before this change carry no `sample` flag, so their untouched template
+copy raises no notice; pre-round-55 mood-board references carry no `hint` and still export (they cannot be
+told apart from the user's own pictures). No migration; "Include in export" is the way to leave one out.
+
 ## 2026-12-22 — T-128: one field's blur ended another control's drag, so Ctrl+Z gave back half of it
 
 **Symptoms.** In Video Studio, click into the clip-name box, then drag the speed slider: one Ctrl+Z left the speed

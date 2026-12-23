@@ -1836,7 +1836,7 @@ test.describe('Image Studio — export', () => {
       await templateCard(window, t).click()
       await expectTemplateApplied(window, t)
       const exportPanel = window.locator(EXPORT)
-      const exportButton = exportPanel.getByRole('button', { name: 'Export', exact: true })
+      const exportButton = exportPanel.getByRole('button', { name: /^Export( anyway)?$/ })
       const geom = await stageGeom(window)
 
       const output = exportPanel.getByTestId('export-output-size')
@@ -2023,7 +2023,7 @@ test.describe('Image Studio — export', () => {
       await templateCard(window, t).click()
       await expectTemplateApplied(window, t)
       const exportPanel = window.locator(EXPORT)
-      const exportButton = exportPanel.getByRole('button', { name: 'Export', exact: true })
+      const exportButton = exportPanel.getByRole('button', { name: /^Export( anyway)?$/ })
       await exportPanel.getByLabel('Scale').selectOption('1')
 
       /** Resize, wait for the stage to re-fit, export, return bytes + zoom. */
@@ -2076,7 +2076,7 @@ test.describe('Image Studio — export', () => {
       await templateCard(window, t).click()
       await expectTemplateApplied(window, t)
       const exportPanel = window.locator(EXPORT)
-      const exportButton = exportPanel.getByRole('button', { name: 'Export', exact: true })
+      const exportButton = exportPanel.getByRole('button', { name: /^Export( anyway)?$/ })
       await exportPanel.getByLabel('Scale').selectOption('1')
       const gridToggle = window.locator(TOOLBAR).getByLabel('Grid', { exact: true })
       // The layer this test selects: a box well inside the document, so its
@@ -2160,7 +2160,7 @@ test.describe('Image Studio — export', () => {
       await templateCard(window, t).click()
       await expectTemplateApplied(window, t)
       const exportPanel = window.locator(EXPORT)
-      const exportButton = exportPanel.getByRole('button', { name: 'Export', exact: true })
+      const exportButton = exportPanel.getByRole('button', { name: /^Export( anyway)?$/ })
       const format = exportPanel.getByRole('combobox').first()
       await exportPanel.getByLabel('Scale').selectOption('1')
 
@@ -2406,7 +2406,7 @@ test.describe('Image Studio — a success toast follows a real save (T-91)', () 
       await templateCard(window, t).click()
       await expectTemplateApplied(window, t)
       const exportPanel = window.locator(EXPORT)
-      const exportButton = exportPanel.getByRole('button', { name: 'Export', exact: true })
+      const exportButton = exportPanel.getByRole('button', { name: /^Export( anyway)?$/ })
 
       // ── canceled: the dialog opened, the user said no ──
       // This is the state the old `<a download>` could not be put in from a
@@ -2442,7 +2442,7 @@ test.describe('Image Studio — a success toast follows a real save (T-91)', () 
     const { window } = studio
     try {
       await templateCard(window, templateById('yt-thumb-clean')).click()
-      const exportButton = window.locator(EXPORT).getByRole('button', { name: 'Export', exact: true })
+      const exportButton = window.locator(EXPORT).getByRole('button', { name: /^Export( anyway)?$/ })
       await answerDialogs(studio.app, 'unwritable')
       await exportButton.click()
       const FAILED =
@@ -2506,7 +2506,7 @@ test.describe('Image Studio — hint layers stay on the canvas and out of the fi
       await expect(layerRow(window, 'Title')).not.toContainText("won't export")
       await expect(layerRow(window, 'Accent bar')).not.toContainText("won't export")
 
-      await exportPanel.getByRole('button', { name: 'Export', exact: true }).click()
+      await exportPanel.getByRole('button', { name: /^Export( anyway)?$/ }).click()
       const [png] = await waitForDownloads(studio, 1)
       expect(pngSize(png as Buffer)).toEqual({ w: t.doc.width, h: t.doc.height })
       expect(
@@ -2605,6 +2605,122 @@ test.describe('Image Studio — hint layers stay on the canvas and out of the fi
         typedExport?.equals(placeholderExport as Buffer),
         'the typed handle must reach the file'
       ).toBe(false)
+    } finally {
+      await closeStudio(studio)
+    }
+  })
+})
+
+test.describe('Image Studio — sample text and Include in export (T-103)', () => {
+  test('a fresh template says which sample text is still there, and retyping clears it', async () => {
+    test.setTimeout(180_000)
+    const studio = await openStudio('sample-notice')
+    const { window } = studio
+    try {
+      const t = templateById('yt-thumb-bold')
+      await templateCard(window, t).click()
+      await expectTemplateApplied(window, t)
+      const exportPanel = window.locator(EXPORT)
+      const anyway = exportPanel.getByRole('button', { name: 'Export anyway', exact: true })
+      const plain = exportPanel.getByRole('button', { name: 'Export', exact: true })
+      const notice = exportPanel.getByText("Title still has the template's sample text.")
+
+      await expect(notice).toBeVisible()
+      await expect(anyway).toBeEnabled()
+      await expect(plain).toHaveCount(0)
+      // It is a heads-up, not a gate: the file is still written.
+      await anyway.click()
+      await waitForDownloads(studio, 1)
+
+      // The thumbnail variants are files too, so they say the same thing.
+      await exportPanel.getByRole('button', { name: 'Variants' }).click()
+      const dialog = window.getByRole('dialog')
+      await expect(dialog).toContainText("Title still has the template's sample text.")
+      await dialog.getByRole('button', { name: 'Close' }).click()
+
+      await layerRow(window, 'Title').click()
+      await field(window, 'Text').fill('BOSS FIGHT')
+      await expect(exportPanel).not.toContainText('sample text')
+      await expect(plain).toBeVisible()
+      await expect(anyway).toHaveCount(0)
+
+      // Three stand-ins are named together.
+      const clean = templateById('yt-thumb-clean')
+      await window.locator(IMPORT).getByRole('button', { name: 'Templates' }).click()
+      await templateCard(window, clean).click()
+      await expect(exportPanel).toContainText(
+        "Eyebrow, Title and Subtitle still have the template's sample text."
+      )
+    } finally {
+      await closeStudio(studio)
+    }
+  })
+
+  test('unchecking Include in export leaves an ordinary layer out of the file', async () => {
+    test.setTimeout(180_000)
+    const studio = await openStudio('include-off')
+    const { window } = studio
+    try {
+      const t = templateById('yt-thumb-bold')
+      await templateCard(window, t).click()
+      await expectTemplateApplied(window, t)
+      const exportPanel = window.locator(EXPORT)
+      await exportPanel.getByLabel('Scale').selectOption('1')
+      const bar = t.doc.layers.find((l) => l.name === 'Accent bar')
+      if (bar?.type !== 'rect') throw new Error('yt-thumb-bold lost its accent bar')
+
+      const row = layerRow(window, 'Accent bar')
+      await row.click()
+      const include = propsCard(window).getByRole('checkbox', { name: 'Include in export' })
+      await expect(include).toBeChecked()
+      await include.uncheck({ timeout: 10_000 })
+      await expect(row).toContainText("hint — won't export")
+
+      await exportPanel.getByRole('button', { name: /^Export( anyway)?$/ }).click()
+      const [png] = await waitForDownloads(studio, 1)
+      expect(await samplePixel(studio, png as Buffer, 'png', bar.x + 600, bar.y + 90)).toEqual({
+        ...hexRgb(t.doc.background),
+        a: 255
+      })
+    } finally {
+      await closeStudio(studio)
+    }
+  })
+
+  test('checking Include in export keeps a hint layer in the file', async () => {
+    test.setTimeout(180_000)
+    const studio = await openStudio('include-on')
+    const { window } = studio
+    try {
+      const t = templateById('yt-thumb-bold')
+      await templateCard(window, t).click()
+      await expectTemplateApplied(window, t)
+      const exportPanel = window.locator(EXPORT)
+      await exportPanel.getByLabel('Scale').selectOption('1')
+      const guide = t.doc.layers.find((l) => l.name === 'Face placeholder')
+      if (guide?.type !== 'rect') throw new Error('yt-thumb-bold lost its face guide')
+
+      const row = layerRow(window, 'Face placeholder')
+      await row.click()
+      const include = propsCard(window).getByRole('checkbox', { name: 'Include in export' })
+      await expect(include).not.toBeChecked({ timeout: 10_000 })
+      await include.check()
+      await expect(row).not.toContainText("won't export")
+
+      await exportPanel.getByRole('button', { name: /^Export( anyway)?$/ }).click()
+      const [png] = await waitForDownloads(studio, 1)
+      // Same probe the T-91 test reads as plain background when the guide is out.
+      const got = await samplePixel(studio, png as Buffer, 'png', guide.x + 40, guide.y + 400)
+      expect(got.r, 'the translucent red guide is in the file').toBeGreaterThan(
+        hexRgb(t.doc.background).r + 20
+      )
+
+      // A hidden layer is out either way, and the panel says so.
+      await expect(propsCard(window)).not.toContainText('This layer is hidden')
+      await row.getByRole('button', { name: /hide/i }).click()
+      await expect(propsCard(window)).toContainText(
+        "This layer is hidden, so it won't export either way."
+      )
     } finally {
       await closeStudio(studio)
     }
@@ -2890,7 +3006,7 @@ test.describe('Image Studio — T-114', () => {
       await setWindowSize(app, width, 640)
       await expect.poll(() => window.evaluate(() => innerWidth), { timeout: 10_000 }).toBeLessThanOrEqual(width)
       const canvas = window.locator('canvas').first()
-      const exportButton = window.locator(EXPORT).getByRole('button', { name: 'Export', exact: true })
+      const exportButton = window.locator(EXPORT).getByRole('button', { name: /^Export( anyway)?$/ })
       await expect
         .poll(async () => {
           const c = (await canvas.boundingBox())!

@@ -136,6 +136,14 @@ Repeated UI is a component, not copy-paste:
   shared `hintTag`. Retyping a hint TEXT layer clears the flag — a user's own
   words are not a placeholder. Flag a template layer with `asHint(...)`;
   `templateTruth.test.ts` holds every template and asset to the rule.
+- **Stand-in copy is a sample; the user's include choice wins (T-103).** `asSample(...)`
+  marks template text only the streamer can fill in ("YOUR TITLE HERE"). It
+  exports, `sampleNotice` names it beside the Export button (then "Export
+  anyway"), and retyping clears it. Every text line in a new template is a hint,
+  a sample, or added to `READY_AS_IS` in `templateTruth.test.ts`. "Include in
+  export" in Properties writes `hint` and sets `hintChosen`, after which
+  retyping never changes `hint`. A new path that writes the canvas to a file
+  shows the same notice.
 - **A preset is `cleanupSettings(chain)` (T-90).** Audio presets save and apply
   the noise, level and voice settings only; the cut times and the second
   track's file belong to one recording and never enter a preset

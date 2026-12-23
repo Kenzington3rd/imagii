@@ -2315,3 +2315,22 @@ per page; one filled button per view) are read from the source by `inputClass.te
   the opener; useFocusTrap.test.ts pins the claim count in both close orders.
 - **Toasts while a dialog is open:** outside the inert root, so still announced
   and pressable; the same E2E checks where the toaster mounts.
+
+## Dispositions — T-103 (sample text notice, Include in export)
+
+- **Image - Properties - "Include in export" checkbox (NEW, every layer):** image.spec.ts "unchecking
+  Include in export leaves an ordinary layer out of the file" (the accent bar's pixel reads as plain
+  background, the Layers row gains the hint tag) and "checking Include in export keeps a hint layer in the
+  file" (the face guide's red is in the pixels, the tag goes). The same test hides the layer and reads
+  "This layer is hidden, so it won't export either way." Unit: `canvasStore.test.ts` (one undo step;
+  retyping never overrides the choice), `ProjectIO.test.ts` (survives save and load). Red-first: the
+  checkbox did not exist.
+- **Image - Export button, "Export anyway" (label changes while sample text remains):** image.spec.ts "a
+  fresh template says which sample text is still there, and retyping clears it": the notice names Title,
+  the button saves a file, retyping removes notice and label; a three-layer template names all three.
+  Unit: `canvas.test.ts` (which layers count, the sentence), `templateTruth.test.ts`.
+- **Image - Thumbnail variants dialog (notice added, no new control):** the same E2E reads the sentence in
+  the dialog.
+- **DISPOSITION, projects saved earlier:** no `sample` flag, so no notice; mood-board references from
+  before round 55 carry no `hint` and still export (indistinguishable from the user's own pictures, so no
+  migration). Include in export leaves either out by hand.

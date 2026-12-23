@@ -1,5 +1,15 @@
 import { describe, it, expect } from 'vitest'
-import { HINT_NODE_NAME, asHint, hintTag, type CanvasLayer, inkForBackground, surfaceColorAt } from './canvas'
+import {
+  HINT_NODE_NAME,
+  asHint,
+  asSample,
+  hintTag,
+  sampleNotice,
+  unchangedSamples,
+  type CanvasLayer,
+  inkForBackground,
+  surfaceColorAt
+} from './canvas'
 
 const base = {
   id: 'a',
@@ -36,6 +46,42 @@ describe('hintTag', () => {
     expect(hintTag(asHint(rect))).toBe("hint — won't export")
     expect(hintTag(asHint(text))).toBe("hint — won't export")
     expect(hintTag(asHint(image))).toBe("reference — won't export")
+  })
+})
+
+describe('sample text (T-103)', () => {
+  const sample = (name: string): CanvasLayer => asSample({ ...text, id: name, name })
+
+  it('asSample flags a copy and leaves the original alone', () => {
+    expect(asSample(text)).toMatchObject({ ...text, sample: true })
+    expect(text.sample).toBeUndefined()
+  })
+
+  it('lists only the sample layers that would reach the file', () => {
+    const layers = [
+      sample('Title'),
+      asHint(sample('Excluded')),
+      { ...sample('Hidden'), visible: false },
+      { ...sample('Clear'), opacity: 0 },
+      { ...text, name: 'Own words' },
+      sample('Subtitle')
+    ]
+    expect(unchangedSamples(layers).map((l) => l.name)).toEqual(['Title', 'Subtitle'])
+  })
+
+  it('names them in one plain sentence, or says nothing', () => {
+    expect(sampleNotice([])).toBeNull()
+    expect(sampleNotice([sample('Title')])).toBe("Title still has the template's sample text.")
+    expect(sampleNotice([sample('Title'), sample('Eyebrow')])).toBe(
+      "Title and Eyebrow still have the template's sample text."
+    )
+    expect(sampleNotice([sample('Eyebrow'), sample('Title'), sample('Subtitle')])).toBe(
+      "Eyebrow, Title and Subtitle still have the template's sample text."
+    )
+  })
+
+  it('does not print an empty name for a layer whose name was cleared', () => {
+    expect(sampleNotice([sample('  ')])).toBe("A text layer still has the template's sample text.")
   })
 })
 

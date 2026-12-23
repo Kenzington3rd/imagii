@@ -89,20 +89,22 @@ function defaultDoc(): CanvasDocument {
 }
 
 /**
- * A layer with `patch` applied. One rule beyond the merge (T-91): a hint TEXT
- * layer whose words are changed stops being a hint. "@yourhandle" is a
- * placeholder only until the user types their own handle — after that it is
- * their text, and an export that silently dropped it would ship a graphic
- * missing the one thing they filled in.
+ * A layer with `patch` applied. Beyond the merge: a TEXT layer whose words are
+ * changed stops being the template's sample (T-103) and stops being a hint
+ * (T-91). "@yourhandle" is a placeholder only until the user types their own
+ * handle — after that it is their text, and an export that silently dropped it
+ * would ship a graphic missing the one thing they filled in. A hint the user
+ * set with "Include in export" is their choice and survives retyping.
  */
 export function applyLayerPatch(layer: CanvasLayer, patch: Partial<CanvasLayer>): CanvasLayer {
   const next = { ...layer, ...(patch as Partial<typeof layer>) } as CanvasLayer
+  if ('hint' in patch) next.hintChosen = true
   const retyped =
-    layer.hint === true &&
-    layer.type === 'text' &&
-    'text' in patch &&
-    (patch as Partial<TextLayer>).text !== layer.text
-  return retyped ? { ...next, hint: false } : next
+    layer.type === 'text' && 'text' in patch && (patch as Partial<TextLayer>).text !== layer.text
+  if (!retyped) return next
+  if (layer.sample) next.sample = false
+  if (layer.hint && !layer.hintChosen) next.hint = false
+  return next
 }
 
 export const useCanvasStore = create<CanvasState>((set, get) => ({
