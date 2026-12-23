@@ -2519,7 +2519,19 @@ IMG-PREC.
      before export.
   8. Auto-save recordings to a default folder and a persistent "Last
      recording" card, removing the Save dialog from the hot path.
-- **Status:** open (needs owner ranking)
+- **Ranking (expediter, on the owner's "rank it yourself and ship the
+  top ones", 2026-12-23).** Ordered by what the five-minute clip loop
+  gains per hour of build, with "verifiable here" as the tiebreaker:
+  1 (facecam over gameplay) -> T-129; 8 (auto-save recordings, Last
+  recording card) -> T-130; 6 (Even volume on video export) -> T-131;
+  3 (stop/marker hotkey, markers become clips) -> T-132; 4 (platform
+  UI safe zones) -> T-133; 5 (thumbnail byte size, JPG nudge) ->
+  T-134. Deferred: 2 (game audio capture) is Windows-only loopback
+  that cannot be verified on this Linux runner and needs the same
+  hand-test as T-102, filed as T-135 blocked; 7 (processed-audio
+  preview) is the costliest item for a benefit Audio Studio's export
+  already gives in one step, next round.
+- **Status:** done (ranked; shipped as T-129 to T-134, T-135 blocked)
 
 ## T-122 — the Clip Kit's bundled .srt is on the source video's clock
 
@@ -2638,6 +2650,132 @@ IMG-PREC.
   whole drag is undone and the name is untouched (red first);
   existing undo coverage green; LESSONS.
 - **Status:** done (cfedd5e)
+
+## T-129 — Reframe layout "Facecam over gameplay"
+
+- **Spec:** T-121 item 1. Every fixed 9:16 strip cuts the corner
+  webcam in half or loses it. A vertical gaming clip is two pictures
+  stacked: the facecam on top, the gameplay below.
+- **Acceptance criteria:** ReframePanel gains a fourth layout
+  "Facecam over gameplay" beside Left/Center/Right; choosing it shows
+  two draggable boxes on the player (reuse the crop-handle mechanism;
+  one labelled "Facecam", one "Gameplay"), defaulting to the top-left
+  corner (facecam) and the centre strip (gameplay); the export runs
+  `buildVideoFilter` on the clip for colour, text and speed, then the
+  two crops are scaled to 1080 wide and stacked with `vstack` into
+  1080x1920, with the facecam taking the top third and the gameplay
+  the rest (even sizes, letterbox-free: each crop is cut to its slot's
+  aspect first); the payload carries both rects through the existing
+  crop validator; Layer 5: two coloured regions in a test source end
+  up top and bottom in the output, red first; E2E drives the layout
+  button, both boxes and the export to a file; the preview's platform
+  select shows the stacked result for this layout; ledger rows,
+  LESSONS, PRODUCT_GUIDE one line.
+- **Status:** open
+
+## T-130 — recordings auto-save to a folder, with a "Last recording" card
+
+- **Spec:** T-121 item 8. The Save dialog sits in the hot path: stop,
+  dialog, type a name, convert. A streamer who just clipped something
+  wants it kept and on with the show.
+- **Acceptance criteria:** Record studio's Output card gains a
+  recordings folder (default `Videos/imagii`, shown with
+  `OutputDirLabel`, "Change…" opens the folder picker, persisted in
+  settings); Stop saves straight into it with the T-107 filename
+  template (no dialog) and the saving card shows the written path
+  with "Show in folder", "Open in Video Studio" and "Rename…"; the
+  Save-dialog path survives as "Save as…" on the card for the person
+  who wants a different place; a failed write keeps the T-108 Retry
+  flow; a "Last recording" card on the Record studio's idle screen
+  shows the newest file in the folder with the same three actions and
+  disappears if the file is gone; E2E: stop a recording, the file is
+  in the folder with no dialog, the card names it, "Open in Video
+  Studio" loads it; red first; ledger rows, LESSONS, PRODUCT_GUIDE
+  and USER_GUIDE lines.
+- **Status:** open
+
+## T-131 — "Even volume" on video export, default on for short-form
+
+- **Spec:** T-121 item 6. Clips go out at whatever level the stream
+  was. Platforms normalise, but a quiet clip loses the first second.
+- **Acceptance criteria:** ExportPanel gains an "Even volume" checkbox
+  (persisted; default on when every selected platform is short-form,
+  off otherwise, shown on first open); when on, the export's audio
+  chain appends single-pass `loudnorm=I=-14:TP=-1.5:LRA=11` after the
+  speed filter (one `-af`, never two); the same flag reaches the Clip
+  Kit and Compile; Layer 5: a -30 LUFS test tone exports to within 2
+  LU of -14 with the flag on and stays near -30 with it off (measure
+  with `ebur128`), red first; E2E toggles the box and asserts the
+  persisted value; ledger row, LESSONS, PRODUCT_GUIDE line.
+- **Status:** open
+
+## T-132 — global hotkey to stop recording and to drop a marker; markers become clips
+
+- **Spec:** T-121 item 3. While streaming, the app is behind the
+  game. Stopping a recording or flagging "that was good" must not
+  need alt-tab.
+- **Acceptance criteria:** main registers two `globalShortcut`s while
+  a recording is in progress (defaults Ctrl+Shift+F9 stop,
+  Ctrl+Shift+F8 marker; shown in the Record studio with the hotkey
+  copy conventions; unregistered the moment the recording ends or the
+  window closes; a registration failure is a visible notice naming the
+  key, not silence); a marker stores the elapsed seconds in the
+  recording's sidecar JSON next to the file; opening that recording in
+  Video Studio offers "Make clips from 3 markers" which creates one
+  clip per marker (15 s before to 5 s after, clamped to the file) as
+  one undo step; unit tests on the marker-to-clip math and the sidecar
+  read/write; E2E: a recording with two markers (driven over IPC, since
+  Playwright cannot press a global shortcut) opens with the offer and
+  makes two clips; red first; ledger rows (the global key itself is an
+  OS boundary: HL disposition naming the IPC test), LESSONS,
+  PRODUCT_GUIDE and USER_GUIDE lines.
+- **Status:** open
+
+## T-133 — platform UI safe zones in the overlay
+
+- **Spec:** T-121 item 4. The overlay shows aspect frames. TikTok,
+  Reels and Shorts also paint their own UI (caption, buttons, progress
+  bar) over the bottom and right of the picture.
+- **Acceptance criteria:** `src/shared/safeZone.ts` gains per-platform
+  UI insets for 9:16 (TikTok: bottom ~20%, right ~12%; Reels: bottom
+  ~22%, right ~10%; Shorts: bottom ~18%, right ~12%; cite the source
+  in a comment and keep the numbers in one table), the overlay shades
+  the union of the selected platforms' insets inside the 9:16 frame
+  with a one-word label, the T-113 text overlays flagged inside an
+  inset get the existing pre-flight warning ("Title sits under
+  TikTok's buttons"); unit tests on the inset math; E2E toggles the
+  overlay with TikTok selected and sees the shaded region and label;
+  ledger row, LESSONS.
+- **Status:** open
+
+## T-134 — thumbnail export: byte size and a JPG nudge
+
+- **Spec:** T-121 item 5. YouTube refuses thumbnails over 2 MB; a
+  1280x720 PNG often is one.
+- **Acceptance criteria:** the image Export dialog shows the size of
+  the file it will write ("about 2.4 MB"), computed from the real
+  encode at the chosen format and quality (debounced, off the main
+  thread's hot path); over 2 MB with a 16:9 thumbnail-shaped document
+  the note reads "YouTube's limit is 2 MB. JPG at 90% would be about
+  0.4 MB." with a one-click "Use JPG" that switches the format; the
+  readout updates when format or quality changes; unit test on the
+  note copy and threshold; E2E on a template export asserts the
+  readout and the nudge, then the written file's size matches within
+  10%; red first; ledger row, LESSONS.
+- **Status:** open
+
+## T-135 — game/desktop audio capture on Windows (blocked: Windows hand-test)
+
+- **Spec:** T-121 item 2. Gameplay clips without game sound are rarely
+  postable. Chromium's `desktopCapturer` offers loopback audio only
+  on Windows, and this runner is Linux.
+- **Acceptance criteria:** owner hand-tests on Windows that
+  `getUserMedia` with `chromeMediaSource: 'desktop'` audio returns a
+  loopback track for a screen source; if so, the Record studio adds
+  "Game audio" as a third checkbox beside Mic and Webcam, mixed into
+  the recording; if not, the ticket records the finding and the
+  fallback (a loopback device hint).
+- **Status:** open (blocked on the Windows hand-test, like T-102)
 
 ---
 
