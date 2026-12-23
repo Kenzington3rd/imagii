@@ -2817,6 +2817,41 @@ IMG-PREC.
   T-133 E2E stays green; LESSONS.
 - **Status:** open
 
+## T-138 — "Export to TikTok" and the Clip Kit ignore the stacked Reframe layout
+
+- **Spec:** T-129 worker finding, 2026-12-23. A clip set to "Facecam
+  over gameplay" exports stacked only through the Reframe panel; the
+  platform grid's 9:16 exports (TikTok, Reels, Shorts) and the Clip
+  Kit still cut a strip, so the person builds the layout and then
+  loses it on the button they actually press.
+- **Acceptance criteria:** when a clip has `reframeLayout.stacked`,
+  every 9:16 platform export and the kit's vertical files use the
+  stacked graph (one implementation: the T-129 builder, called from
+  the export path when the preset is 9:16); non-vertical platforms are
+  untouched and the preview says so (it already does for Reframe);
+  the kit's `.srt` and burned captions still line up; Layer 5: a
+  stacked clip exported to the tiktok preset has the red region on
+  top, red first; E2E: set the layout, Export to TikTok, assert the
+  output's top-third pixel; LESSONS, PRODUCT_GUIDE line.
+- **Status:** open
+
+## T-139 — the watermark's default corner is under every short-form platform's buttons
+
+- **Spec:** T-133 worker finding, 2026-12-23. The watermark defaults
+  to bottom-right, which TikTok, Reels and Shorts cover with their
+  action column. The pre-flight does not check it, so the one brand
+  mark the person adds is the one thing the platform hides.
+- **Acceptance criteria:** for a 9:16 export of a short-form
+  platform, the watermark is placed inside that platform's
+  `uiSafeRect` (T-133/T-137): the chosen corner, moved inward past
+  the insets, not a different corner; the Settings copy for the
+  position says so in one line; unit test on the placement math;
+  Layer 5: the watermark's pixels land above the bottom inset on a
+  tiktok export (red first against today's bottom-right); the
+  pre-flight does not need a new line once placement is right;
+  LESSONS, ledger row.
+- **Status:** open
+
 ---
 
 ## Done
