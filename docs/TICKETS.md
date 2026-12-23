@@ -2904,6 +2904,25 @@ IMG-PREC.
   box outlines carry the shading; red first; LESSONS, ledger row.
 - **Status:** open
 
+## T-143 — the live preview while recording is black
+
+- **Spec:** T-132 worker finding, 2026-12-23, confirmed in source. In
+  `startRecording` (src/renderer/src/modules/record-studio/RecordStudio.tsx)
+  `previewRef.current.srcObject` and `camPreviewRef.current.srcObject`
+  are set before `setPhase('recording')`, but both `<video>` elements
+  render only when `phase === 'recording'`, so the refs are null and
+  nothing is attached. The recording view shows an empty area where
+  the screen and webcam should be; the person cannot see what they are
+  capturing.
+- **Acceptance criteria:** the preview and webcam `<video>` elements
+  get their streams once mounted (a callback ref or an effect on
+  `phase` reading `streamRef`/the cam stream), and again if the
+  elements remount; E2E: during a recording, both preview elements
+  report `srcObject` set and `videoWidth > 0` (red first: today both
+  are null); the webcam preview is absent when no webcam is on;
+  LESSONS, ledger row.
+- **Status:** open
+
 ---
 
 ## Done
