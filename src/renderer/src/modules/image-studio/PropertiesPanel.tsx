@@ -16,6 +16,7 @@ export function PropertiesPanel(): JSX.Element | null {
   const selectedLayerId = useCanvasStore((s) => s.selectedLayerId)
   const updateLayer = useCanvasStore((s) => s.updateLayer)
   const setRotation = useCanvasStore((s) => s.setRotation)
+  const endGesture = useCanvasStore((s) => s.endGesture)
 
   const layer = layers.find((l) => l.id === selectedLayerId)
   if (!layer) return null
@@ -94,7 +95,13 @@ export function PropertiesPanel(): JSX.Element | null {
           max={1}
           step={0.05}
           value={layer.opacity}
-          onChange={(e) => updateLayer(layer.id, { opacity: Number(e.target.value) })}
+          onChange={(e) =>
+            updateLayer(layer.id, { opacity: Number(e.target.value) }, `opacity:${layer.id}`)
+          }
+          // No onBlur: the slider losing focus blurs AFTER this one's first input,
+          // which split the next drag into two steps (T-78).
+          onPointerUp={endGesture}
+          onKeyUp={endGesture}
           className="flex-1"
           // M11 fix (round 15)
           aria-label="Layer opacity"

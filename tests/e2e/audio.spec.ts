@@ -3,6 +3,7 @@ import {
   expect,
   _electron as electron,
   type ElectronApplication,
+  type Locator,
   type Page
 } from '@playwright/test'
 import { spawn } from 'node:child_process'
@@ -11,7 +12,7 @@ import path from 'node:path'
 import os from 'node:os'
 import { fileURLToPath } from 'node:url'
 import { ffmpegPath, ffprobePath } from '../../src/main/ffmpeg/paths'
-import { dragTo } from './drag'
+import { dragThrough, dragTo } from './drag'
 import { readRevealCalls, stubShellReveal } from './shellReveal'
 import { installToastLog, readToastEntries, readToastLog } from './toastLog'
 
@@ -1103,6 +1104,69 @@ test.describe('imagii Audio Studio', () => {
       await presetName.getByPlaceholder('My mic preset').fill('typed')
       await presetName.getByPlaceholder('My mic preset').press('Control+z')
       await expectSelected(medium)
+    } finally {
+      await closeStudio(studio)
+    }
+  })
+
+  test('dragging any mix slider is one undo step, and two drags are two (T-78)', async () => {
+    test.setTimeout(180_000)
+    const studio = await openStudio('slider-undo')
+    const { app, window, fixture } = studio
+    try {
+      await dropAndWaitReady(studio)
+      const cleanup = window.locator(CLEANUP)
+      const levels = window.locator(LEVELS)
+      const multi = window.locator(MULTITRACK)
+      await cleanup.getByRole('button', { name: 'Custom', exact: true }).click()
+      await stubOpenDialog(app, fixture)
+      await multi.getByRole('button', { name: /Background music/ }).click()
+
+      // A real press, travel and release: a dozen input events, one gesture.
+      async function drag(slider: Locator, to: number): Promise<void> {
+        await slider.scrollIntoViewIfNeeded()
+        const box = await slider.boundingBox()
+        if (!box) throw new Error('slider has no box')
+        const at = (f: number) => ({ x: box.x + box.width * f, y: box.y + box.height / 2 })
+        await dragThrough(window, at(0.5), [at(0.6), at(0.7), at((0.7 + to) / 2), at(to)])
+      }
+
+      const sliders = [
+        cleanup.getByRole('slider', { name: 'Noise floor' }),
+        cleanup.getByRole('slider', { name: 'Reduction' }),
+        levels.getByRole('slider', { name: 'Manual gain in decibels' }),
+        multi.getByRole('slider', { name: 'Secondary track gain in decibels' }),
+        multi.getByRole('slider', { name: 'Threshold' }),
+        multi.getByRole('slider', { name: 'Ratio' }),
+        multi.getByRole('slider', { name: 'Attack' }),
+        multi.getByRole('slider', { name: 'Release' })
+      ]
+      for (const slider of sliders) {
+        const before = await slider.inputValue()
+        await drag(slider, 0.9)
+        await expect(slider).not.toHaveValue(before)
+        // The slider still has focus, which is where the user's Ctrl+Z lands.
+        await window.keyboard.press('Control+z')
+        await expect(slider).toHaveValue(before)
+      }
+
+      const gain = levels.getByRole('slider', { name: 'Manual gain in decibels' })
+      const before = await gain.inputValue()
+      await drag(gain, 0.9)
+      const first = await gain.inputValue()
+      await drag(gain, 0.1)
+      await expect(gain).not.toHaveValue(first)
+      await window.keyboard.press('Control+z')
+      await expect(gain).toHaveValue(first)
+      await window.keyboard.press('Control+z')
+      await expect(gain).toHaveValue(before)
+
+      // Each arrow key tap is its own step too.
+      await gain.press('ArrowRight')
+      const nudged = await gain.inputValue()
+      await gain.press('ArrowRight')
+      await window.keyboard.press('Control+z')
+      await expect(gain).toHaveValue(nudged)
     } finally {
       await closeStudio(studio)
     }

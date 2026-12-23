@@ -26,13 +26,15 @@ const MAINS_OPTIONS: Array<{ value: MainsHz; label: string }> = [
 export function CleanupPanel(): JSX.Element {
   const chain = useAudioStore((s) => s.chain)
   const patchChain = useAudioStore((s) => s.patchChain)
+  const endGesture = useAudioStore((s) => s.endGesture)
 
   const params = chain.denoiseParams ?? DEFAULT_DENOISE_PARAMS
   // A chain saved before 50 Hz existed has no humHz and was always 60.
   const mains: MainsHz = chain.humHz === 50 ? 50 : 60
 
   function updateParam(patch: Partial<DenoiseParams>): void {
-    patchChain({ denoiseParams: { ...params, ...patch } })
+    // One undo step per drag of each slider.
+    patchChain({ denoiseParams: { ...params, ...patch } }, `denoise:${Object.keys(patch)[0]}`)
   }
 
   return (
@@ -76,6 +78,7 @@ export function CleanupPanel(): JSX.Element {
             step={1}
             value={Math.min(-20, params.noiseFloorDb)}
             onChange={(noiseFloorDb) => updateParam({ noiseFloorDb })}
+            onGestureEnd={endGesture}
             hint="Set the level below which signal is treated as noise. -25 ≈ Light preset."
           />
           <ParamSlider
@@ -86,6 +89,7 @@ export function CleanupPanel(): JSX.Element {
             step={1}
             value={Math.max(1, params.reductionDb)}
             onChange={(reductionDb) => updateParam({ reductionDb })}
+            onGestureEnd={endGesture}
             hint="How much noise to actually remove. Higher = harsher but quieter result."
           />
         </div>
@@ -146,11 +150,12 @@ interface ParamSliderProps {
   step: number
   value: number
   onChange: (next: number) => void
+  onGestureEnd: () => void
   hint: string
 }
 
 function ParamSlider(props: ParamSliderProps): JSX.Element {
-  const { label, unit, min, max, step, value, onChange, hint } = props
+  const { label, unit, min, max, step, value, onChange, onGestureEnd, hint } = props
   return (
     <label className="flex items-center gap-2" title={hint}>
       <span className="text-ink-muted w-24">{label}</span>
@@ -161,6 +166,10 @@ function ParamSlider(props: ParamSliderProps): JSX.Element {
         step={step}
         value={value}
         onChange={(e) => onChange(Number(e.target.value))}
+        // No onBlur: the slider losing focus blurs AFTER this one's first input,
+        // which split the next drag into two steps (T-78).
+        onPointerUp={onGestureEnd}
+        onKeyUp={onGestureEnd}
         className="flex-1"
         aria-label={label}
         aria-valuetext={`${value.toFixed(step < 1 ? 1 : 0)}${unit ? ` ${unit}` : ''}`}

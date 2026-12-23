@@ -1431,6 +1431,44 @@ test.describe('Image Studio — layer panel', () => {
 })
 
 test.describe('Image Studio — properties panel', () => {
+  test('one drag of the opacity slider is one undo step, and two drags are two (T-78)', async () => {
+    test.setTimeout(120_000)
+    const studio = await openStudio('opacity-undo')
+    const { window } = studio
+    try {
+      await startBlank(window)
+      await layerRow(window, 'Text').click()
+      const opacity = window.getByRole('slider', { name: 'Layer opacity' })
+      async function drag(from: number, to: number): Promise<void> {
+        await opacity.scrollIntoViewIfNeeded()
+        const box = await opacity.boundingBox()
+        if (!box) throw new Error('slider has no box')
+        const at = (f: number) => ({ x: box.x + box.width * f, y: box.y + box.height / 2 })
+        await dragThrough(window, at(from), [at((from + to) / 2), at(to)])
+      }
+
+      await expect(opacity).toHaveValue('1')
+      await drag(0.95, 0.5)
+      await expect(opacity).not.toHaveValue('1')
+      // Focus is still on the slider, which is where the user's Ctrl+Z lands.
+      await window.keyboard.press('Control+z')
+      await expect(opacity).toHaveValue('1')
+      await expectLayerCount(window, 1)
+
+      await drag(0.95, 0.5)
+      const first = await opacity.inputValue()
+      await drag(0.5, 0.1)
+      await expect(opacity).not.toHaveValue(first)
+      await window.getByRole('button', { name: 'Undo' }).click()
+      await expect(opacity).toHaveValue(first)
+      await window.getByRole('button', { name: 'Undo' }).click()
+      await expect(opacity).toHaveValue('1')
+      await expectLayerCount(window, 1)
+    } finally {
+      await closeStudio(studio)
+    }
+  })
+
   test('every shape field, all seven rotation presets, and the opacity readout', async () => {
     test.setTimeout(120_000)
     const studio = await openStudio('props-shape')

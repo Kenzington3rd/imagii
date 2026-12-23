@@ -133,3 +133,46 @@ describe('T-114: what lands on the canvas can be seen and grabbed', () => {
     expect(useCanvasStore.getState().hasDocument).toBe(true)
   })
 })
+
+/** T-78 — one opacity drag is one undo step, and two drags are two. */
+describe('slider drags on a layer', () => {
+  const store = (): ReturnType<typeof useCanvasStore.getState> => useCanvasStore.getState()
+  const opacity = (): number => store().doc.layers[0]!.opacity
+
+  function start(): string {
+    store().resetDocument()
+    const layer = makeTextLayer(0, 0, 'Title')
+    store().addLayer(layer)
+    return layer.id
+  }
+
+  function drag(id: string, values: number[]): void {
+    for (const value of values) store().updateLayer(id, { opacity: value }, `opacity:${id}`)
+    store().endGesture()
+  }
+
+  it('one drag is one step, and one undo returns the value from before it', () => {
+    const id = start()
+    drag(id, [0.9, 0.7, 0.5])
+    expect(store().history.past).toHaveLength(2) // the add, then the drag
+    store().undo()
+    expect(opacity()).toBe(1)
+  })
+
+  it('two consecutive drags are two steps', () => {
+    const id = start()
+    drag(id, [0.8, 0.6])
+    drag(id, [0.4, 0.2])
+    expect(store().history.past).toHaveLength(3)
+    store().undo()
+    expect(opacity()).toBe(0.6)
+  })
+
+  it('a different edit mid-window closes it', () => {
+    const id = start()
+    store().updateLayer(id, { opacity: 0.5 }, `opacity:${id}`)
+    store().toggleVisible(id)
+    store().updateLayer(id, { opacity: 0.4 }, `opacity:${id}`)
+    expect(store().history.past).toHaveLength(4)
+  })
+})

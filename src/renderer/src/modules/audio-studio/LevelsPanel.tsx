@@ -42,6 +42,7 @@ export function lufsTargetToPresetId(target: number): string {
 export function LevelsPanel(): JSX.Element {
   const chain = useAudioStore((s) => s.chain)
   const patchChain = useAudioStore((s) => s.patchChain)
+  const endGesture = useAudioStore((s) => s.endGesture)
   // What is being typed, kept as text until the box is left (T-111).
   const [draft, setDraft] = useState<string | null>(null)
 
@@ -150,7 +151,11 @@ export function LevelsPanel(): JSX.Element {
           max={12}
           step={0.5}
           value={chain.gainDb}
-          onChange={(e) => patchChain({ gainDb: Number(e.target.value) })}
+          onChange={(e) => patchChain({ gainDb: Number(e.target.value) }, 'gain')}
+          // No onBlur: the slider losing focus blurs AFTER this one's first input,
+          // which split the next drag into two steps (T-78).
+          onPointerUp={endGesture}
+          onKeyUp={endGesture}
           className="w-full"
           // M11 fix (round 15)
           aria-label="Manual gain in decibels"

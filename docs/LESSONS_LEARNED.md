@@ -32,6 +32,27 @@ decides it under the board's write lock, so two quick clicks cannot both read as
 **Lesson.** **A call that may decline to write has to say so.** A "no-op" return shaped like success turns
 every message and undo step downstream into a false claim.
 
+## 2026-12-22 — T-78: one slider drag filled the undo stack, and Ctrl+Z after it did nothing
+
+**Symptoms.** In Audio Studio and Stream Graphics, one drag of a slider recorded a step per input event, so Ctrl+Z
+moved the value one notch.
+
+**Cause.** `patchChain`, `setSecondaryTrack` and `updateLayer` pushed history on every call. Two more faults sat
+behind that. A slider keeps focus after a drag, and `undoRedoIntent` ignored Ctrl+Z from every `INPUT`, so the
+keystroke right after a drag was dead. And closing the gesture on `onBlur` split drags: dragging slider B while
+slider A has focus fires B's first `input` BEFORE A's `blur`, so A's blur closed B's gesture.
+
+**Fix.** `recordStep` in `src/shared/undoHistory.ts` is the one history push for video, audio and canvas. Sliders
+pass a key and call `endGesture` on pointer-up and key-up, not on blur. The hotkey guard now yields only to typed
+fields; sliders, tick boxes and radios have no undo of their own.
+
+**Test.** `audioStore.test.ts`, `canvasStore.test.ts`, `useUndoRedoHotkeys.test.ts` (red before the fix);
+`audio.spec.ts` "dragging any mix slider is one undo step" (red with `onBlur` still wired: Expected "12",
+Received "26") and `image.spec.ts` "one drag of the opacity slider is one undo step".
+
+**Lesson.** A gesture ends when its own control is released, not when some other control loses focus. Test
+coalescing by dragging one control right after another, not each on a fresh panel.
+
 ## 2026-12-22 — T-124: the GIF still ignored the clip's colour grade and text
 
 **Symptoms.** A graded or captioned clip exported as a plain GIF. Auto zoom, hype shake and the watermark were

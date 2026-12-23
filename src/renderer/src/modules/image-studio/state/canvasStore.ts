@@ -11,19 +11,15 @@ import type {
   TextLayer
 } from '@shared/canvas'
 import { inkForBackground, surfaceColorAt } from '@shared/canvas'
-
-const HISTORY_LIMIT = 50
-
-interface History {
-  past: CanvasDocument[]
-  future: CanvasDocument[]
-}
+import { recordStep, type UndoHistory } from '@shared/undoHistory'
 
 export type Tool = 'select' | 'rect' | 'ellipse' | 'line' | 'pencil'
 
 interface CanvasState {
   doc: CanvasDocument
-  history: History
+  history: UndoHistory<CanvasDocument>
+  /** Set while a slider is being dragged, so the drag is one undo step (T-78). */
+  historyKey: string | null
   selectedLayerId: string | null
   /** A canvas is open (even an empty one). False = the start screen (T-114). */
   hasDocument: boolean
@@ -39,7 +35,10 @@ interface CanvasState {
 
   selectLayer: (id: string | null) => void
   addLayer: (layer: CanvasLayer) => void
-  updateLayer: (id: string, patch: Partial<CanvasLayer>) => void
+  /** `historyKey` names the slider being dragged; leave it out for a discrete edit. */
+  updateLayer: (id: string, patch: Partial<CanvasLayer>, historyKey?: string) => void
+  /** A slider was let go: the next change is a new undo step. */
+  endGesture: () => void
   removeLayer: (id: string) => void
   reorderLayers: (orderedIds: string[]) => void
   toggleVisible: (id: string) => void
@@ -105,17 +104,10 @@ export function applyLayerPatch(layer: CanvasLayer, patch: Partial<CanvasLayer>)
   return retyped ? { ...next, hint: false } : next
 }
 
-function pushHistory(history: History, prev: CanvasDocument): History {
-  const past = [...history.past, prev]
-  return {
-    past: past.length > HISTORY_LIMIT ? past.slice(past.length - HISTORY_LIMIT) : past,
-    future: []
-  }
-}
-
 export const useCanvasStore = create<CanvasState>((set, get) => ({
   doc: defaultDoc(),
   history: { past: [], future: [] },
+  historyKey: null,
   selectedLayerId: null,
   hasDocument: false,
   tool: 'select',
@@ -135,17 +127,20 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
       doc: { ...prev, layers: [...prev.layers, layer] },
       hasDocument: true,
       selectedLayerId: layer.id,
-      history: pushHistory(get().history, prev)
+      ...recordStep(get(), null, prev)
     })
   },
-  updateLayer: (id, patch) => {
+  endGesture: () => {
+    if (get().historyKey !== null) set({ historyKey: null })
+  },
+  updateLayer: (id, patch, historyKey) => {
     const prev = get().doc
     set({
       doc: {
         ...prev,
         layers: prev.layers.map((l) => (l.id === id ? applyLayerPatch(l, patch) : l))
       },
-      history: pushHistory(get().history, prev)
+      ...recordStep(get(), historyKey ?? null, prev)
     })
   },
   removeLayer: (id) => {
@@ -153,14 +148,14 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
     set({
       doc: { ...prev, layers: prev.layers.filter((l) => l.id !== id) },
       selectedLayerId: get().selectedLayerId === id ? null : get().selectedLayerId,
-      history: pushHistory(get().history, prev)
+      ...recordStep(get(), null, prev)
     })
   },
   reorderLayers: (orderedIds) => {
     const prev = get().doc
     const map = new Map(prev.layers.map((l) => [l.id, l]))
     const next = orderedIds.map((id) => map.get(id)).filter((l): l is CanvasLayer => Boolean(l))
-    set({ doc: { ...prev, layers: next }, history: pushHistory(get().history, prev) })
+    set({ doc: { ...prev, layers: next }, ...recordStep(get(), null, prev) })
   },
   toggleVisible: (id) => {
     const prev = get().doc
@@ -169,7 +164,7 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
         ...prev,
         layers: prev.layers.map((l) => (l.id === id ? { ...l, visible: !l.visible } : l))
       },
-      history: pushHistory(get().history, prev)
+      ...recordStep(get(), null, prev)
     })
   },
   toggleLocked: (id) => {
@@ -179,7 +174,7 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
         ...prev,
         layers: prev.layers.map((l) => (l.id === id ? { ...l, locked: !l.locked } : l))
       },
-      history: pushHistory(get().history, prev)
+      ...recordStep(get(), null, prev)
     })
   },
   setRotation: (id, rotation) => {
@@ -189,7 +184,7 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
         ...prev,
         layers: prev.layers.map((l) => (l.id === id ? { ...l, rotation } : l))
       },
-      history: pushHistory(get().history, prev)
+      ...recordStep(get(), null, prev)
     })
   },
   duplicateLayer: (id) => {
@@ -206,7 +201,7 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
     set({
       doc: { ...prev, layers: [...prev.layers, copy] },
       selectedLayerId: copy.id,
-      history: pushHistory(get().history, prev)
+      ...recordStep(get(), null, prev)
     })
   },
 
@@ -214,14 +209,14 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
     const prev = get().doc
     set({
       doc: { ...prev, background: color },
-      history: pushHistory(get().history, prev)
+      ...recordStep(get(), null, prev)
     })
   },
   setCanvasSize: (width, height) => {
     const prev = get().doc
     set({
       doc: { ...prev, width, height },
-      history: pushHistory(get().history, prev)
+      ...recordStep(get(), null, prev)
     })
   },
   resetDocument: (doc) => {
@@ -229,6 +224,7 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
       doc: doc ?? defaultDoc(),
       hasDocument: doc !== undefined,
       history: { past: [], future: [] },
+      historyKey: null,
       selectedLayerId: null
     })
   },
@@ -238,7 +234,7 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
       doc,
       hasDocument: true,
       selectedLayerId: null,
-      history: pushHistory(get().history, prev)
+      ...recordStep(get(), null, prev)
     })
   },
 
@@ -248,7 +244,8 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
     const last = history.past[history.past.length - 1]!
     set({
       doc: last,
-      history: { past: history.past.slice(0, -1), future: [doc, ...history.future] }
+      history: { past: history.past.slice(0, -1), future: [doc, ...history.future] },
+      historyKey: null
     })
   },
   redo: () => {
@@ -257,7 +254,8 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
     const next = history.future[0]!
     set({
       doc: next,
-      history: { past: [...history.past, doc], future: history.future.slice(1) }
+      history: { past: [...history.past, doc], future: history.future.slice(1) },
+      historyKey: null
     })
   },
   canUndo: () => get().history.past.length > 0,

@@ -2268,4 +2268,11 @@ per page; one filled button per view) are read from the source by `inputClass.te
   is source-pinned only (HL: OS preference).
 - **aria-pressed / aria-label additions:** source tests; the screen-reader output itself is HL.
 - **Video - Player keyboard area (now named "Video preview"):** existing transport specs.
-
+- **Audio - all eight mix sliders: Noise floor, Reduction, Manual gain, second-track Gain, Threshold, Ratio,
+  Attack, Release ([T-78], undo behavior changed):** one drag or one arrow tap is one undo step. audio.spec.ts
+  "dragging any mix slider is one undo step, and two drags are two" really drags each, presses Ctrl+Z with the
+  slider still focused, and reads the pre-drag value.
+- **Stream Graphics - Layer opacity slider ([T-78], undo behavior changed):** image.spec.ts "one drag of the
+  opacity slider is one undo step, and two drags are two" (Ctrl+Z, then the header Undo button).
+- **All studios - Ctrl+Z / Ctrl+Y from a focused slider, tick box or radio ([T-78], changed):** now undoes and
+  redoes; typed fields still keep their own. `useUndoRedoHotkeys.test.ts`; driven by the two specs above.

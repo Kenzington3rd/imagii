@@ -49,6 +49,22 @@ describe('undoRedoIntent', () => {
     }
   })
 
+  // T-78: a slider keeps focus after a drag, and it has no undo of its own.
+  it.each(['range', 'checkbox', 'radio'])(
+    'fires from a focused %s — the Ctrl+Z right after a drag',
+    (inputType) => {
+      const after = { ...base, ctrlKey: true, tagName: 'INPUT', inputType }
+      expect(undoRedoIntent(after)).toBe('undo')
+      expect(undoRedoIntent({ ...after, key: 'y' })).toBe('redo')
+    }
+  )
+
+  it.each(['text', 'number', 'search', ''])('leaves a %j field its own undo', (inputType) => {
+    expect(
+      undoRedoIntent({ ...base, ctrlKey: true, tagName: 'INPUT', inputType })
+    ).toBeNull()
+  })
+
   it.each(['INPUT', 'TEXTAREA'])(
     'never fires while typing in %s — the field owns its own undo stack',
     (tagName) => {

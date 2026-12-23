@@ -4,6 +4,7 @@ import type { PointerEvent as ReactPointerEvent } from 'react'
 import type { VideoProbe } from '@shared/api'
 import type { ChatSpike } from '@shared/chatLog'
 import { DEFAULT_COLOR_GRADE, nextClipName } from '@shared/clip'
+import { NON_TEXT_INPUT_TYPES, recordStep } from '@shared/undoHistory'
 import type { Clip, ColorGrade, CropRect, PlatformId, TextOverlay } from '@shared/clip'
 import { DEFAULT_CAPTION_STYLE } from '@shared/captions'
 import type {
@@ -234,16 +235,6 @@ export function isPristineWholeVideoClip(clip: Clip, durationSec: number): boole
   )
 }
 
-const HISTORY_LIMIT = 50
-
-function pushHistory(history: History, snapshot: ClipsSnapshot): History {
-  const past = [...history.past, snapshot]
-  return {
-    past: past.length > HISTORY_LIMIT ? past.slice(past.length - HISTORY_LIMIT) : past,
-    future: []
-  }
-}
-
 const EMPTY_HISTORY: History = { past: [], future: [] }
 
 export const useVideoStore = create<VideoStudioState>((set, get) => {
@@ -254,12 +245,8 @@ export const useVideoStore = create<VideoStudioState>((set, get) => {
    *  mutation carried the same key — the first event of the gesture
    *  already captured the pre-gesture state). */
   function snapshot(key: string | null): Partial<VideoStudioState> {
-    const { history, historyKey, clips, selectedClipId } = get()
-    if (key !== null && key === historyKey) return {}
-    return {
-      history: pushHistory(history, { clips, selectedClipId }),
-      historyKey: key
-    }
+    const { clips, selectedClipId } = get()
+    return recordStep(get(), key, { clips, selectedClipId })
   }
 
   function applyRange(id: string, startSec: number, endSec: number, key: string): void {
@@ -603,24 +590,6 @@ export const useVideoStore = create<VideoStudioState>((set, get) => {
 })
 
 /**
- * Input types whose RELEASE is the end of a gesture: a slider let go, a box
- * ticked, a colour picked. Anything else — and anything unrecognized, which
- * is also what the DOM reports for a missing `type` — is text entry, where
- * the release is a caret being placed and the edit is still going.
- */
-const RELEASE_ON_POINTER_UP = new Set([
-  'range',
-  'checkbox',
-  'radio',
-  'color',
-  'button',
-  'submit',
-  'reset',
-  'image',
-  'file'
-])
-
-/**
  * T-80 — does this pointerup end the coalescing window?
  *
  * T-40 put one `onPointerUp` on each editing panel so that releasing ANY
@@ -650,7 +619,7 @@ export function endsGestureOnPointerUp(
   const tag = tagName.toUpperCase()
   if (tag === 'TEXTAREA') return false
   if (tag !== 'INPUT') return true
-  return RELEASE_ON_POINTER_UP.has((inputType ?? 'text').toLowerCase())
+  return NON_TEXT_INPUT_TYPES.has((inputType ?? 'text').toLowerCase())
 }
 
 /**

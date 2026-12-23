@@ -7,6 +7,7 @@ import type {
   SecondaryTrack
 } from '@shared/audio'
 import { DEFAULT_CHAIN_SPEC } from '@shared/audio'
+import { recordStep, type UndoHistory } from '@shared/undoHistory'
 
 export interface AudioSource {
   filePath: string
@@ -16,15 +17,12 @@ export interface AudioSource {
   fromVideo: { videoPath: string } | null
 }
 
-interface History {
-  past: ChainSpec[]
-  future: ChainSpec[]
-}
-
 interface AudioStudioState {
   source: AudioSource | null
   chain: ChainSpec
-  history: History
+  history: UndoHistory<ChainSpec>
+  /** Set while a slider is being dragged, so the drag is one undo step (T-78). */
+  historyKey: string | null
   currentTime: number
   loading: boolean
 
@@ -32,12 +30,15 @@ interface AudioStudioState {
   clearSource: () => void
   setCurrentTime: (t: number) => void
 
-  patchChain: (patch: Partial<ChainSpec>) => void
+  /** `historyKey` names the slider being dragged; leave it out for a click. */
+  patchChain: (patch: Partial<ChainSpec>, historyKey?: string) => void
   resetChain: () => void
   addCutRegion: (region: CutRegion) => void
   removeCutRegion: (index: number) => void
   updateCutRegion: (index: number, region: CutRegion) => void
-  setSecondaryTrack: (track: SecondaryTrack | null) => void
+  setSecondaryTrack: (track: SecondaryTrack | null, historyKey?: string) => void
+  /** A slider was let go: the next change is a new undo step. */
+  endGesture: () => void
 
   undo: () => void
   redo: () => void
@@ -50,20 +51,11 @@ function fileNameFromPath(p: string): string {
   return cleaned.substring(cleaned.lastIndexOf('/') + 1)
 }
 
-const HISTORY_LIMIT = 50
-
-function pushHistory(history: History, spec: ChainSpec): History {
-  const past = [...history.past, spec]
-  return {
-    past: past.length > HISTORY_LIMIT ? past.slice(past.length - HISTORY_LIMIT) : past,
-    future: []
-  }
-}
-
 export const useAudioStore = create<AudioStudioState>((set, get) => ({
   source: null,
   chain: DEFAULT_CHAIN_SPEC,
   history: { past: [], future: [] },
+  historyKey: null,
   currentTime: 0,
   loading: false,
 
@@ -82,6 +74,7 @@ export const useAudioStore = create<AudioStudioState>((set, get) => ({
         },
         chain: DEFAULT_CHAIN_SPEC,
         history: { past: [], future: [] },
+        historyKey: null,
         currentTime: 0
       })
       useAudioJob.getState().resetForNewSource()
@@ -95,32 +88,32 @@ export const useAudioStore = create<AudioStudioState>((set, get) => ({
       source: null,
       chain: DEFAULT_CHAIN_SPEC,
       history: { past: [], future: [] },
+      historyKey: null,
       currentTime: 0
     })
   },
   setCurrentTime: (t) => set({ currentTime: t }),
 
-  patchChain: (patch) => {
+  patchChain: (patch, historyKey) => {
     const prev = get().chain
-    const next = { ...prev, ...patch }
-    set({ chain: next, history: pushHistory(get().history, prev) })
+    set({ chain: { ...prev, ...patch }, ...recordStep(get(), historyKey ?? null, prev) })
   },
   resetChain: () => {
     const prev = get().chain
-    set({ chain: DEFAULT_CHAIN_SPEC, history: pushHistory(get().history, prev) })
+    set({ chain: DEFAULT_CHAIN_SPEC, ...recordStep(get(), null, prev) })
   },
   addCutRegion: (region) => {
     const prev = get().chain
     set({
       chain: { ...prev, cutRegions: [...prev.cutRegions, region] },
-      history: pushHistory(get().history, prev)
+      ...recordStep(get(), null, prev)
     })
   },
   removeCutRegion: (index) => {
     const prev = get().chain
     set({
       chain: { ...prev, cutRegions: prev.cutRegions.filter((_, i) => i !== index) },
-      history: pushHistory(get().history, prev)
+      ...recordStep(get(), null, prev)
     })
   },
   updateCutRegion: (index, region) => {
@@ -130,15 +123,18 @@ export const useAudioStore = create<AudioStudioState>((set, get) => ({
         ...prev,
         cutRegions: prev.cutRegions.map((r, i) => (i === index ? region : r))
       },
-      history: pushHistory(get().history, prev)
+      ...recordStep(get(), null, prev)
     })
   },
-  setSecondaryTrack: (track) => {
+  setSecondaryTrack: (track, historyKey) => {
     const prev = get().chain
     set({
       chain: { ...prev, secondaryTrack: track },
-      history: pushHistory(get().history, prev)
+      ...recordStep(get(), historyKey ?? null, prev)
     })
+  },
+  endGesture: () => {
+    if (get().historyKey !== null) set({ historyKey: null })
   },
 
   undo: () => {
@@ -150,7 +146,8 @@ export const useAudioStore = create<AudioStudioState>((set, get) => ({
       history: {
         past: history.past.slice(0, -1),
         future: [chain, ...history.future]
-      }
+      },
+      historyKey: null
     })
   },
   redo: () => {
@@ -162,7 +159,8 @@ export const useAudioStore = create<AudioStudioState>((set, get) => ({
       history: {
         past: [...history.past, chain],
         future: history.future.slice(1)
-      }
+      },
+      historyKey: null
     })
   },
   canUndo: () => get().history.past.length > 0,
