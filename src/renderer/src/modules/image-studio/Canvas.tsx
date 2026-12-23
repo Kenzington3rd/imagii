@@ -27,6 +27,7 @@ import {
   makeRectLayer,
   useCanvasStore
 } from './state/canvasStore'
+import { PICTURE_READY_EVENT } from './pictureReady'
 import { ACCENT, BG_BASE, CHECKER_A, CHECKER_B, EMBER, INK_MUTED, withAlpha } from '../../styles/tokens'
 
 interface ImageNodeProps {
@@ -158,6 +159,10 @@ export function Canvas(): JSX.Element {
   const containerRef = useRef<HTMLDivElement>(null)
   const [imagesLoaded, setImagesLoaded] = useState(0)
   const onImageReady = useCallback(() => setImagesLoaded((n) => n + 1), [])
+  // The Export card measures the file (T-134): a late picture changes it.
+  useEffect(() => {
+    if (imagesLoaded > 0) window.dispatchEvent(new Event(PICTURE_READY_EVENT))
+  }, [imagesLoaded])
 
   useEffect(() => {
     if (!containerRef.current) return

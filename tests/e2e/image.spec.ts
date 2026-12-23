@@ -1930,6 +1930,72 @@ test.describe('Image Studio — export', () => {
     }
   })
 
+  test('T-134: the dialog says the file size, and offers JPG when a thumbnail PNG is over 2 MB', async () => {
+    test.setTimeout(150_000)
+    const studio = await openStudio('size')
+    const { window } = studio
+    try {
+      const t = templateById('yt-thumb-bold')
+      await templateCard(window, t).click()
+      await expectTemplateApplied(window, t)
+      const exportPanel = window.locator(EXPORT)
+      const sizeReadout = exportPanel.getByTestId('export-file-size')
+      const format = exportPanel.getByLabel('File format')
+      await exportPanel.getByLabel('Scale').selectOption('1')
+      await expect(sizeReadout).toHaveText(/^about \d+ KB$/)
+      await expect(exportPanel).not.toContainText("YouTube's limit")
+
+      // Noise does not compress, so a full-frame picture of it is a PNG over 2 MB.
+      const noise = await window.evaluate(() => {
+        const c = document.createElement('canvas')
+        c.width = 1280
+        c.height = 720
+        const ctx = c.getContext('2d') as CanvasRenderingContext2D
+        const img = ctx.createImageData(c.width, c.height)
+        for (let i = 0; i < img.data.length; i++) {
+          img.data[i] = i % 4 === 3 ? 255 : Math.floor(Math.random() * 256)
+        }
+        ctx.putImageData(img, 0, 0)
+        return c.toDataURL('image/png').split(',')[1] as string
+      })
+      await dropPng(window, noise, 'noise.png')
+      await expectLayerCount(window, t.doc.layers.length + 1)
+      // Import fits a picture inside 800 px; stretch it over the whole frame.
+      for (const [label, value] of [['x', '0'], ['y', '0'], ['W', '1280'], ['H', '720']] as const) {
+        await field(window, label).fill(value)
+        await field(window, label).blur()
+      }
+
+      await expect(sizeReadout).toHaveText(/^about [2-9]\.\d MB$/, { timeout: 15_000 })
+      await expect(exportPanel).toContainText(
+        /YouTube's limit is 2 MB\. JPG at 90% would be about \d\.\d MB\./
+      )
+      await window.screenshot({ path: path.join(SCREENSHOTS, 'image-size-nudge.png') })
+
+      await exportPanel.getByRole('button', { name: 'Use JPG' }).click()
+      await expect(format).toHaveValue('jpg')
+      await expect(format).toBeFocused()
+      await expect(exportPanel).toContainText('90%')
+      await expect(exportPanel).not.toContainText("YouTube's limit")
+      await expect(sizeReadout).toHaveText(/^about (\d+ KB|1\.\d MB)$/)
+
+      const said = (await sizeReadout.textContent()) as string
+      const [, number, unit] = /about ([\d.]+) (KB|MB)/.exec(said) as RegExpExecArray
+      const claimed = Number(number) * (unit === 'MB' ? 1_000_000 : 1_000)
+      await exportPanel.getByRole('button', { name: /^Export( anyway)?$/ }).click()
+      const [jpg] = await waitForDownloads(studio, 1)
+      expect(jpegSize(jpg as Buffer)).toEqual({ w: 1280, h: 720 })
+      expect(Math.abs((jpg as Buffer).length - claimed)).toBeLessThan(claimed * 0.1)
+
+      // Quality moves the readout too.
+      await window.getByRole('slider', { name: 'JPG export quality' }).fill('0.5')
+      await expect(sizeReadout).not.toHaveText(said)
+      await expect(sizeReadout).toHaveText(/^about/)
+    } finally {
+      await closeStudio(studio)
+    }
+  })
+
   test('emote pack: a 112x112 PNG export writes three files through ONE folder dialog', async () => {
     test.setTimeout(150_000)
     const studio = await openStudio('emote')

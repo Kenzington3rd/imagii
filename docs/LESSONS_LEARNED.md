@@ -14,6 +14,29 @@ Entries are grouped by date. Most recent first.
 
 ---
 
+## 2026-12-22 — T-134: the export never said how big the file would be, and YouTube said no afterwards
+
+**Symptoms.** A 1280x720 thumbnail saved as PNG was often over 2 MB. The first anyone heard of it was
+YouTube refusing the upload.
+
+**Root cause.** The Export card stated the pixel size (T-91) and nothing about bytes, and PNG is the
+default.
+
+**Fix.** The card encodes what Export would write, with the same capture and options, 300 ms after the
+canvas or the settings stop changing, and shows the size. A thumbnail-shaped PNG over 2,000,000 bytes
+quotes a real 90% JPG encode and offers "Use JPG"; a JPG still over the limit says to lower Quality or
+Scale. A size measured under other settings is never shown, a failed capture shows none, and Export is
+never blocked. A picture decodes after its layer is added, so Canvas.tsx announces it
+(`PICTURE_READY_EVENT`) and the card measures again.
+
+**Test.** `ExportDialog.test.ts` (byte count, wording, threshold); image.spec.ts "T-134: the dialog says
+the file size…" (nudge, Use JPG, written file within 10% of the readout).
+
+**Lesson.** **If the destination has a limit, say where the file stands before it is written.** And a
+value read off a canvas goes stale without the document changing: listen for what actually repaints it.
+
+---
+
 ## 2026-12-22 — T-103: the template's own stand-in words shipped without a word, and there was no way to say what exports
 
 **Symptoms.** A thumbnail posted with "YOUR TITLE HERE" on it; an overlay with "Your Name". A safe-area

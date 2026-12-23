@@ -3,7 +3,11 @@ import {
   captureDocument,
   defaultExportScale,
   outputPixels,
-  thumbnailSizeNote
+  thumbnailSizeNote,
+  dataUrlBytes,
+  fileSizeText,
+  isThumbnailShaped,
+  youTubeLimitNote
 } from './ExportDialog'
 
 /**
@@ -392,5 +396,72 @@ describe('thumbnailSizeNote', () => {
 
   it('does not divide by zero', () => {
     expect(thumbnailSizeNote(0, 0, false)).toBeNull()
+  })
+})
+
+/** T-134: the size of the file, and what to do when YouTube would refuse it. */
+describe('dataUrlBytes', () => {
+  it.each([1, 2, 3, 1000, 1001, 1002])('counts the %i decoded bytes, padding and all', (n) => {
+    const url = `data:image/png;base64,${Buffer.alloc(n, 7).toString('base64')}`
+    expect(dataUrlBytes(url)).toBe(n)
+  })
+
+  it('is 0 for the empty data URL a failed capture returns', () => {
+    expect(dataUrlBytes('data:,')).toBe(0)
+  })
+})
+
+describe('fileSizeText', () => {
+  it('uses MB with one decimal from 1 MB, and KB under it', () => {
+    expect(fileSizeText(2_400_000)).toBe('about 2.4 MB')
+    expect(fileSizeText(1_000_000)).toBe('about 1.0 MB')
+    expect(fileSizeText(400_200)).toBe('about 400 KB')
+    expect(fileSizeText(999_900)).toBe('about 1.0 MB')
+    expect(fileSizeText(80)).toBe('about 1 KB')
+  })
+})
+
+describe('isThumbnailShaped', () => {
+  it('is 16:9 and not transparent, at any size', () => {
+    expect(isThumbnailShaped(1280, 720, false)).toBe(true)
+    expect(isThumbnailShaped(640, 360, false)).toBe(true)
+    expect(isThumbnailShaped(1920, 1080, true)).toBe(false)
+    expect(isThumbnailShaped(1080, 1080, false)).toBe(false)
+    expect(isThumbnailShaped(0, 0, false)).toBe(false)
+  })
+})
+
+describe('youTubeLimitNote', () => {
+  const over = { thumbnail: true, format: 'png', bytes: 2_700_000, jpgBytes: 412_000 } as const
+
+  it('offers JPG with its real size when a thumbnail PNG is over 2 MB', () => {
+    expect(youTubeLimitNote(over)).toBe(
+      "YouTube's limit is 2 MB. JPG at 90% would be about 0.4 MB."
+    )
+  })
+
+  it('starts just above 2,000,000 bytes', () => {
+    expect(youTubeLimitNote({ ...over, bytes: 2_000_000 })).toBeNull()
+    expect(youTubeLimitNote({ ...over, bytes: 2_000_001 })).not.toBeNull()
+  })
+
+  it('says nothing for a document that is not thumbnail-shaped', () => {
+    expect(youTubeLimitNote({ ...over, thumbnail: false })).toBeNull()
+  })
+
+  it('also asks for a smaller Scale when JPG would not be small enough either', () => {
+    expect(youTubeLimitNote({ ...over, jpgBytes: 3_100_000 })).toBe(
+      "YouTube's limit is 2 MB. JPG at 90% would be about 3.1 MB, so pick a smaller Scale too."
+    )
+  })
+
+  it('says what to do when a JPG is still over the limit', () => {
+    expect(youTubeLimitNote({ ...over, format: 'jpg', jpgBytes: null })).toBe(
+      "YouTube's limit is 2 MB. Try a lower Quality or a smaller Scale."
+    )
+  })
+
+  it('never invents a JPG size it did not measure', () => {
+    expect(youTubeLimitNote({ ...over, jpgBytes: null })).toBeNull()
   })
 })
