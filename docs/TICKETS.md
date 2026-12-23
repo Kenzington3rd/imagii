@@ -2852,6 +2852,21 @@ IMG-PREC.
   LESSONS, ledger row.
 - **Status:** open
 
+## T-140 — Reframe's vertical file ignores "Even volume"
+
+- **Spec:** T-131 worker finding, 2026-12-23. Platform exports, the
+  Clip Kit and Compile follow the Even volume box; Reframe writes a
+  vertical clip with sound and does not, so the one vertical file a
+  streamer posts most is the one left at stream level.
+- **Acceptance criteria:** the reframe request carries `evenVolume`
+  (read by the panel through `readEvenVolume`, validated as an
+  optional boolean), and reframe.ts builds its `-af` with
+  `buildExportAudioFilter(speed, evenVolume)` plus `-ar 48000` when
+  on, the same as export.ts; Layer 5: a -30 LUFS source reframed with
+  the flag lands within 2 LU of -14 (red first); LESSONS line under
+  T-131.
+- **Status:** open
+
 ---
 
 ## Done
