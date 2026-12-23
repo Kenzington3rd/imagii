@@ -4827,3 +4827,108 @@ describe('a GIF runs the clip the user built (real ffmpeg, T-124)', () => {
     }
   )
 })
+
+describe('Even volume on video export (real ffmpeg, T-131)', () => {
+  // A 440 Hz tone at -30 LUFS under flat colour: a quiet stream take.
+  let quietSrc = ''
+  beforeAll(async () => {
+    quietSrc = path.join(workDir, 'quiet-tone.mp4')
+    await ff([
+      '-y',
+      '-f', 'lavfi', '-i', 'color=c=blue:size=640x360:rate=30:duration=8',
+      '-f', 'lavfi', '-i', 'sine=frequency=440:sample_rate=48000:duration=8',
+      '-af', 'volume=-8.95dB',
+      '-ac', '2',
+      '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-shortest',
+      quietSrc
+    ])
+  }, 120_000)
+
+  const clip = (): Clip => makeClip({ startSec: 0, endSec: 6 })
+
+  async function sampleRate(file: string): Promise<string | undefined> {
+    return (await ffprobeJson(file)).streams.find((s) => s.codec_type === 'audio')?.sample_rate
+  }
+
+  it('the fixture is a -30 LUFS tone', async () => {
+    const lufs = await measureLufs(quietSrc)
+    expect(lufs).toBeGreaterThan(-31)
+    expect(lufs).toBeLessThan(-29)
+  }, 60_000)
+
+  it('an export with Even volume lands within 2 LU of -14, at 48 kHz', async () => {
+    const res = await runExportJob(
+      { ...makeJob(quietSrc, 'tiktok', clip(), 'job-even-on'), evenVolume: true },
+      () => {}
+    )
+    const lufs = await measureLufs(res.outputPath)
+    expect(lufs, `integrated loudness ${lufs}`).toBeGreaterThan(-16)
+    expect(lufs, `integrated loudness ${lufs}`).toBeLessThan(-12)
+    // loudnorm works at 192 kHz; the file must not come out that way.
+    expect(await sampleRate(res.outputPath)).toBe('48000')
+  }, 120_000)
+
+  it('an export without it keeps the source level', async () => {
+    const res = await runExportJob(makeJob(quietSrc, 'tiktok', clip(), 'job-even-off'), () => {})
+    expect(await measureLufs(res.outputPath)).toBeLessThan(-25)
+  }, 120_000)
+
+  it('a 2x clip takes the speed change and the levelling in one chain', async () => {
+    const fast = { ...clip(), speedMultiplier: 2 }
+    const res = await runExportJob(
+      { ...makeJob(quietSrc, 'tiktok', fast, 'job-even-2x'), evenVolume: true },
+      () => {}
+    )
+    const lufs = await measureLufs(res.outputPath)
+    expect(lufs, `integrated loudness ${lufs}`).toBeGreaterThan(-16)
+    expect(lufs, `integrated loudness ${lufs}`).toBeLessThan(-12)
+    const dur = Number((await ffprobeJson(res.outputPath)).format.duration)
+    expect(dur).toBeLessThan(3.5)
+  }, 120_000)
+
+  it('a Clip Kit job carries the flag through to the file', async () => {
+    const jobs = buildKitQueue({
+      source: { filePath: quietSrc, width: 640, height: 360 },
+      clip: clip(),
+      kitDir: workDir,
+      safeName: 'EvenKit',
+      watermark: null,
+      evenVolume: true,
+      newJobId: () => `job-even-kit-${Math.random().toString(36).slice(2, 8)}`
+    })
+    expect(jobs.every((j) => j.evenVolume === true)).toBe(true)
+    const job = jobs.find((j) => j.preset === 'reels')
+    if (!job) throw new Error('the kit queued no Reels slot')
+    const res = await runExportJob(job, () => {})
+    const lufs = await measureLufs(res.outputPath)
+    expect(lufs, `integrated loudness ${lufs}`).toBeGreaterThan(-16)
+    expect(lufs, `integrated loudness ${lufs}`).toBeLessThan(-12)
+  }, 180_000)
+
+  it('Compile levels every segment with the flag on, and leaves them with it off', async () => {
+    const compile = async (jobId: string, evenVolume: boolean): Promise<string> => {
+      const outDir = path.join(workDir, jobId)
+      await mkdir(outDir, { recursive: true })
+      const { outputPath } = await runConcat({
+        jobId,
+        sourcePath: quietSrc,
+        outDir,
+        segments: [
+          { name: 'a', startSec: 0, endSec: 4 },
+          { name: 'b', startSec: 4, endSec: 8 }
+        ],
+        fadeMs: 300,
+        width: 640,
+        height: 360,
+        evenVolume
+      })
+      return outputPath
+    }
+    const on = await compile('even-concat-on', true)
+    const lufs = await measureLufs(on)
+    expect(lufs, `integrated loudness ${lufs}`).toBeGreaterThan(-16)
+    expect(lufs, `integrated loudness ${lufs}`).toBeLessThan(-12)
+    expect(await sampleRate(on)).toBe('48000')
+    expect(await measureLufs(await compile('even-concat-off', false))).toBeLessThan(-25)
+  }, 180_000)
+})

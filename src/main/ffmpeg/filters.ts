@@ -404,3 +404,17 @@ export function buildAudioSpeedFilter(speed: number): string {
   }
   return chain.join(',')
 }
+
+/**
+ * The one `-af` of a video export (T-131): the speed change first, then the
+ * levelling, so loudness is measured on the audio that is written. '' = no
+ * `-af`. loudnorm works at 192 kHz, so a caller that levels also sets `-ar`.
+ */
+export function buildExportAudioFilter(speed: number, evenVolume?: boolean): string {
+  return [buildAudioSpeedFilter(speed), evenVolume ? EVEN_VOLUME_FILTER : '']
+    .filter(Boolean)
+    .join(',')
+}
+
+/** -14 LUFS is what TikTok, Reels and Shorts play at. Single pass. */
+export const EVEN_VOLUME_FILTER = 'loudnorm=I=-14:TP=-1.5:LRA=11'

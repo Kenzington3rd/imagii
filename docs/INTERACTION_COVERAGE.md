@@ -2393,3 +2393,12 @@ All in `tests/e2e/record.spec.ts` against real files; only the OS dialogs are st
 | Kept-take card "Retry" / "Save as…" / "Show in folder" | unwritable folder, then success; closed dialog keeps the take; failed convert keeps it |
 | Toast "Open in Video Studio" (save finished off the page) | Video Studio shows the file |
 
+
+## Dispositions — T-131 (Even volume on video export)
+
+- **Video - Export panel - "Even volume" checkbox (NEW, every layer):** export.spec.ts "Even volume follows
+  short-form platforms until the user sets it, then keeps their choice" (off on a wide platform, on when
+  only TikTok is ticked with nothing written, then `export.evenVolume` false and true on disk). The files:
+  media.spec.ts "Even volume on video export (real ffmpeg, T-131)" (export, 2x, Clip Kit job, Compile,
+  loudness measured with ebur128). Unit: `presets.test.ts` (the default), `filters.test.ts` (the one
+  `-af`), `videoCropPayload.test.ts` (Compile refuses a non-boolean).

@@ -16,6 +16,7 @@ import {
   kitEffectivePresets,
   platformsOverLimit
 } from './clipKit'
+import { readEvenVolume } from './readEvenVolume'
 import { CancelledError } from '@shared/cancel'
 import { userFacingError } from '@shared/userFacingError'
 import { useVideoJobs, useVideoStore } from './store/videoStore'
@@ -164,6 +165,7 @@ export function ClipKitButton({ clip }: ClipKitButtonProps): JSX.Element | null 
         safeName,
         watermark,
         captions,
+        evenVolume: await readEvenVolume(useVideoStore.getState().clips),
         newJobId: () => nanoid(10)
       })
       stopIfCanceled()

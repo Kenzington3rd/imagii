@@ -100,6 +100,7 @@ function validateExportJob(job: unknown, idx: number): asserts job is ExportJobS
   if (job.customPreset !== undefined && job.customPreset !== null) {
     assertCustomPreset(job.customPreset, `jobs[${idx}].customPreset`)
   }
+  assertOptionalFlag(job.evenVolume, `jobs[${idx}].evenVolume`)
   // T-118: the path is read by main and the style is written into the graph.
   if (job.captions !== undefined) {
     assertPlainObject(job.captions, `jobs[${idx}].captions`)
@@ -108,6 +109,10 @@ function validateExportJob(job: unknown, idx: number): asserts job is ExportJobS
     assert(/\.srt$/i.test(String(srtPath)), `jobs[${idx}].captions.srtPath must be an .srt file`)
     assert(isValidCaptionStyle(style), `jobs[${idx}].captions.style malformed`)
   }
+}
+
+function assertOptionalFlag(value: unknown, name: string): void {
+  assert(value === undefined || typeof value === 'boolean', `${name} must be true or false`)
 }
 
 function assertTextOverlays(overlays: unknown, name: string): void {
@@ -496,6 +501,7 @@ export function registerVideoIpc(): void {
         fadeMs: number
         width: number
         height: number
+        evenVolume?: boolean
       }
     ) => {
       assertPlainObject(params, 'video:concat params')
@@ -517,6 +523,7 @@ export function registerVideoIpc(): void {
       assertFiniteNonNeg(params.fadeMs, 'fadeMs')
       assertRange(params.width, 16, 16384, 'width')
       assertRange(params.height, 16, 16384, 'height')
+      assertOptionalFlag(params.evenVolume, 'evenVolume')
       // Round 17 B4: accept a renderer-supplied jobId so per-job cancel
       // from CompilationPanel can target this specific stitch.
       const jobId = pickJobId(params.jobId)
@@ -528,7 +535,8 @@ export function registerVideoIpc(): void {
         watermark: pickWatermark(params.watermark),
         fadeMs: params.fadeMs,
         width: params.width,
-        height: params.height
+        height: params.height,
+        evenVolume: params.evenVolume
       }, isCancelledId(jobId))
     }
   )

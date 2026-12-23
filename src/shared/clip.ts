@@ -130,6 +130,8 @@ export interface ExportJobSpec {
   /** T-119 — keep the clip's own vertical shape instead of the preset's, so a
    *  tall picture is never cut down to 16:9. */
   keepShape?: boolean
+  /** T-131 — bring the audio to -14 LUFS. */
+  evenVolume?: boolean
   /** T-118 — burn this transcript into the exported file, after crop and scale. */
   captions?: { srtPath: string; style: CaptionStyle }
 }

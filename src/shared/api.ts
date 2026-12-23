@@ -60,6 +60,8 @@ export type SettingsKey =
   // INIT-E (round 15): persist the last-used output folders so a user
   // exporting many clips doesn't have to re-pick on every batch.
   | 'export.lastOutputDir'
+  // T-131: the Even volume box, once the user has set it themselves.
+  | 'export.evenVolume'
   | 'clipKit.lastOutputDir'
   // T-47: the window's own geometry, written by main on move/resize/close
   // and validated against the connected displays on the next launch.
@@ -179,6 +181,8 @@ export interface ImagiiApi {
       fadeMs: number
       width: number
       height: number
+      /** T-131: bring every clip to -14 LUFS. */
+      evenVolume?: boolean
     }): Promise<{ outputPath: string }>
     pipComposite(params: {
       jobId?: string

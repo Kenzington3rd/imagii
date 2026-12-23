@@ -4,7 +4,7 @@ import path from 'node:path'
 import { tmpdir } from 'node:os'
 import { ffmpegPath, uniqueOutputPath } from './paths'
 import {
-  buildAudioSpeedFilter,
+  buildExportAudioFilter,
   buildVideoFilter,
   even,
   EVEN_DIMENSIONS_FILTER,
@@ -30,6 +30,8 @@ export interface ConcatJobSpec {
   fadeMs: number
   width: number
   height: number
+  /** T-131: level every segment to the same loudness. */
+  evenVolume?: boolean
 }
 
 /**
@@ -133,8 +135,10 @@ export async function runConcat(
       filters.push(`fade=t=out:st=${(dur - fadeOut).toFixed(3)}:d=${fadeOut}`)
 
     const audioFilters: string[] = []
-    const audioSpeed = buildAudioSpeedFilter(speed)
-    if (audioSpeed) audioFilters.push(audioSpeed)
+    // T-131: levelled per segment, so every clip lands at the same loudness,
+    // and before the fades, so levelling cannot undo them.
+    const audioBase = buildExportAudioFilter(speed, spec.evenVolume)
+    if (audioBase) audioFilters.push(audioBase)
     if (fadeIn > 0) audioFilters.push(`afade=t=in:st=0:d=${fadeIn}`)
     if (fadeOut > 0)
       audioFilters.push(`afade=t=out:st=${(dur - fadeOut).toFixed(3)}:d=${fadeOut}`)
@@ -151,6 +155,7 @@ export async function runConcat(
       filters.join(',')
     ]
     if (audioFilters.length > 0) args.push('-af', audioFilters.join(','))
+    if (spec.evenVolume) args.push('-ar', '48000')
     args.push(
       '-c:v',
       'libx264',

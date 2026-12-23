@@ -18,6 +18,7 @@ interface SettingsSchema {
   'record.convertToMp4'?: boolean
   'recordings.outputDir'?: string
   'export.lastOutputDir'?: string
+  'export.evenVolume'?: boolean
   'clipKit.lastOutputDir'?: string
   /** T-47: last window geometry. Shape is re-validated on read by
    *  shared/windowSizing.resolveWindowBounds — the schema below only keeps
@@ -65,6 +66,7 @@ const schema = {
   'record.convertToMp4': { type: 'boolean' },
   'recordings.outputDir': { type: 'string' },
   'export.lastOutputDir': { type: 'string' },
+  'export.evenVolume': { type: 'boolean' },
   'clipKit.lastOutputDir': { type: 'string' },
   windowBounds: {
     type: 'object',

@@ -35,6 +35,7 @@ import {
   PLATFORM_INFO,
   customPresetInfo,
   exportFps,
+  resolveEvenVolume,
   type PlatformInfo
 } from './presets'
 import { SuccessIndicator } from './SuccessIndicator'
@@ -211,6 +212,9 @@ export function ExportPanel(): JSX.Element | null {
     'bottom-right'
   )
   const [filenameTemplate, setFilenameTemplate] = useState('{source}_{clip}_{preset}')
+  // T-131: undefined until the user ticks or unticks it themselves; until
+  // then the box follows the platforms that are ticked.
+  const [savedEvenVolume, setSavedEvenVolume] = useState<boolean | undefined>(undefined)
   const [showPresetManager, setShowPresetManager] = useState(false)
   const [pendingSafeZoneRows, setPendingSafeZoneRows] = useState<SafeZoneRow[] | null>(null)
   // INIT-I (round 16): show a confirm before cancelling when >=2 jobs are
@@ -235,6 +239,10 @@ export function ExportPanel(): JSX.Element | null {
     window.api.settings.get<string>('filenameTemplate').then((tpl) => {
       if (cancelled) return
       if (tpl) setFilenameTemplate(tpl)
+    })
+    window.api.settings.get<boolean>('export.evenVolume').then((saved) => {
+      if (cancelled) return
+      if (typeof saved === 'boolean') setSavedEvenVolume(saved)
     })
     // INIT-E (round 15): seed the output dir from the last successful export
     // so a power user doing back-to-back batches doesn't re-pick every time.
@@ -268,6 +276,7 @@ export function ExportPanel(): JSX.Element | null {
   if (!source) return null
 
   const selectedClip = clips.find((c) => c.id === selectedClipId)
+  const evenVolume = resolveEvenVolume(savedEvenVolume, clips, customPresets)
 
   async function pickOutDir(): Promise<void> {
     const picked = await window.api.video.pickOutputDir()
@@ -340,6 +349,7 @@ export function ExportPanel(): JSX.Element | null {
           customPreset: target.custom,
           watermark,
           outputFilename: filename,
+          ...(evenVolume && { evenVolume }),
           ...(burnCaptions && srtPath && { captions: { srtPath, style: captionStyle } })
         })
         statuses.push({
@@ -509,6 +519,25 @@ export function ExportPanel(): JSX.Element | null {
           <span className="text-ink-dim">Clip Kit too</span>
         </label>
       ) : null}
+
+      <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs">
+        <label className="flex items-center gap-2 cursor-pointer">
+          <input
+            type="checkbox"
+            checked={evenVolume}
+            aria-describedby="export-even-volume-hint"
+            onChange={(e) => {
+              setSavedEvenVolume(e.target.checked)
+              void window.api.settings.set('export.evenVolume', e.target.checked)
+            }}
+          />
+          <span>Even volume</span>
+        </label>
+        <span id="export-even-volume-hint" className="text-ink-dim">
+          Brings every clip to the same loudness, the level TikTok, Reels and Shorts expect.
+          Clip Kit and Compile too
+        </span>
+      </div>
 
       <div className="flex items-center gap-2 text-xs">
         <span className="text-ink-muted">Watermark:</span>

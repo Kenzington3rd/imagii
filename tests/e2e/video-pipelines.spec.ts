@@ -1777,7 +1777,8 @@ test.describe('ExportPanel', () => {
       await expect(window.getByRole('dialog')).toHaveCount(0)
 
       // ── queue it alongside a platform preset ──
-      await expect(card.getByRole('checkbox')).toHaveCount(7)
+      // Six platforms, the one custom preset, and Even volume (T-131).
+      await expect(card.getByRole('checkbox')).toHaveCount(8)
       await presetBox(window, 'Discord 540p').check()
       const exportButton = card.getByRole('button', { name: 'Export 2' })
       await expect(exportButton).toBeEnabled()
@@ -1830,7 +1831,7 @@ test.describe('ExportPanel', () => {
       await window.screenshot({ path: path.join(SCREENSHOTS, 'pipelines-13-custompreset.png') })
 
       // ── the deleted preset is unqueued everywhere: no ghost row ──
-      await expect(card.getByRole('checkbox')).toHaveCount(6)
+      await expect(card.getByRole('checkbox')).toHaveCount(7)
       await expect(card.locator('label').filter({ hasText: 'Discord 540p' })).toHaveCount(0)
       await expect(card.getByRole('button', { name: 'Export 1' })).toBeEnabled()
       await expect(window.locator('h1', { hasText: 'Video Studio' })).toBeVisible()
@@ -2590,7 +2591,8 @@ test.describe('CustomPresetManager', () => {
       await modal.getByRole('button', { name: 'Close' }).click()
       await expect(window.getByRole('dialog')).toHaveCount(0)
       const card = exportCard(window)
-      await expect(card.getByRole('checkbox')).toHaveCount(7)
+      // Six platforms, the one custom preset, and Even volume (T-131).
+      await expect(card.getByRole('checkbox')).toHaveCount(8)
       const customTile = card.locator('label').filter({ hasText: 'Discord 1080p' })
       await expect(customTile).toHaveCount(1)
       await expect(customTile).toContainText('Custom')
@@ -2639,7 +2641,7 @@ test.describe('CustomPresetManager', () => {
       // still alive and interactive (no crash boundary, no dead panel).
       await modal.getByRole('button', { name: 'Close' }).click()
       await expect(window.getByRole('dialog')).toHaveCount(0)
-      await expect(card.getByRole('checkbox')).toHaveCount(6)
+      await expect(card.getByRole('checkbox')).toHaveCount(7)
       await expect(card.getByText('Discord 1080p')).toHaveCount(0)
       await expect(card.getByRole('button', { name: 'Export 1' })).toBeEnabled()
       await expect(window.locator('h1', { hasText: 'Video Studio' })).toBeVisible()
@@ -4138,6 +4140,7 @@ test.describe('T-92 microcopy mechanics', () => {
       const youtube = card.getByRole('checkbox', { name: 'YouTube', exact: true })
       await expect(youtube).toBeChecked()
       const sizeLine = card.getByText('1920×1080 · 15 fps', { exact: true })
+      await sizeLine.scrollIntoViewIfNeeded()
       const at = await sizeLine.boundingBox()
       if (!at) throw new Error('size line has no box')
       await window.mouse.click(at.x + at.width / 2, at.y + at.height / 2)

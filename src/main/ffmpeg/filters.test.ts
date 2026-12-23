@@ -1,5 +1,11 @@
 import { describe, it, expect } from 'vitest'
-import { __testing__, buildVideoFilter, cropToFrame, even } from './filters'
+import {
+  __testing__,
+  buildExportAudioFilter,
+  buildVideoFilter,
+  cropToFrame,
+  even
+} from './filters'
 import { escapeSubtitlesPath } from '../../shared/captions'
 import { PLATFORM_PRESETS } from './presets'
 import type { Clip, TextOverlay } from '../../shared/clip'
@@ -551,3 +557,12 @@ describe('cropToFrame strip position (T-120, Reframe)', () => {
   })
 })
 
+
+describe('buildExportAudioFilter (T-131)', () => {
+  const loudnorm = 'loudnorm=I=-14:TP=-1.5:LRA=11'
+  it('speed only', () => expect(buildExportAudioFilter(2, false)).toBe('atempo=2.0000'))
+  it('levelling only', () => expect(buildExportAudioFilter(1, true)).toBe(loudnorm))
+  it('both in one chain, speed first', () =>
+    expect(buildExportAudioFilter(2, true)).toBe(`atempo=2.0000,${loudnorm}`))
+  it('neither is no -af', () => expect(buildExportAudioFilter(1)).toBe(''))
+})

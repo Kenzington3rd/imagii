@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os'
 import { nanoid } from 'nanoid'
 import { ffmpegPath, uniqueOutputPath } from './paths'
 import { encodeRate, keepShapeVariant, resolveExportPreset } from './presets'
-import { buildVideoFilter, buildAudioSpeedFilter } from './filters'
+import { buildVideoFilter, buildExportAudioFilter } from './filters'
 import { probeVideo } from './probe'
 import { cancelledOr, killAsCancelled } from './cancelMark'
 import { guardOutput } from './partialOutput'
@@ -108,7 +108,7 @@ export async function runExportJob(
   // T-117: never over a file that is already there.
   const outputPath = await uniqueOutputPath(job.outDir, outputName)
 
-  const audioSpeed = buildAudioSpeedFilter(speed)
+  const audioFilter = buildExportAudioFilter(speed, job.evenVolume)
 
   const args: string[] = [
     '-y',
@@ -121,7 +121,8 @@ export async function runExportJob(
     '-vf',
     filterChain
   ]
-  if (audioSpeed) args.push('-af', audioSpeed)
+  if (audioFilter) args.push('-af', audioFilter)
+  if (job.evenVolume) args.push('-ar', '48000')
   args.push(
     '-c:v',
     preset.videoCodec,

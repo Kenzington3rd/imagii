@@ -142,6 +142,26 @@ three E2E in `record.spec.ts` (seen failing against the dialog build first).
 overwrite, a visible path, a way to move it, and no half-written file left behind by a quit. A test that
 records real media must also seed the destination, or it writes into the developer's own Videos folder.
 
+## 2026-12-22 — T-131: a clip went out at whatever level the stream was
+
+**Symptoms.** A clip cut from a quiet stream was posted quiet. Platforms even things out late, so the first
+second was lost.
+
+**Root cause.** Video export had one `-af`, for the speed change, and nothing set the loudness. Only Audio
+Studio could.
+
+**Fix.** An "Even volume" box in the Export panel, followed by Clip Kit and Compile. Until the user sets it,
+it is on when every ticked platform is taller than wide. `buildExportAudioFilter` writes the single `-af`:
+speed, then `loudnorm=I=-14:TP=-1.5:LRA=11`. `-ar 48000` goes with it, because loudnorm hands on 192 kHz
+audio. Compile levels each segment before its fades. Reframe and GIF are unchanged.
+
+**Test.** `tests/integration/media.spec.ts` "Even volume on video export (real ffmpeg, T-131)" measures a
+-30 LUFS tone through export, a 2x export, a Clip Kit job and Compile. `filters.test.ts`,
+`presets.test.ts`, `videoCropPayload.test.ts`, `export.spec.ts`.
+
+**Lesson.** **A filter can change more than the thing it is named for.** loudnorm also changes the sample
+rate. Probe the output's other properties, not only the one the filter was added for.
+
 ## 2026-12-22 — T-103: the template's own stand-in words shipped without a word, and there was no way to say what exports
 
 **Symptoms.** A thumbnail posted with "YOUR TITLE HERE" on it; an overlay with "Your Name". A safe-area

@@ -70,8 +70,10 @@ export function buildKitQueue(args: {
   newJobId: () => string
   /** T-118 — set when "Burn captions into exports" is on. */
   captions?: ExportJobSpec['captions']
+  /** T-131 — the Export panel's Even volume box. */
+  evenVolume?: boolean
 }): ExportJobSpec[] {
-  const { source, clip, kitDir, safeName, watermark, newJobId, captions } = args
+  const { source, clip, kitDir, safeName, watermark, newJobId, captions, evenVolume } = args
   const vertical = isVerticalClip(source, clip)
   return kitEffectivePresets(source, clip).map((preset) => {
     const suffix = preset === 'youtube-shorts' ? 'youtube_short' : preset
@@ -83,7 +85,8 @@ export function buildKitQueue(args: {
       preset,
       watermark,
       outputFilename: `${safeName}_${suffix}.mp4`,
-      ...(captions && { captions })
+      ...(captions && { captions }),
+      ...(evenVolume && { evenVolume })
     }
     // X and Facebook take vertical video, so theirs keeps the clip's shape.
     if (vertical && (preset === 'twitter' || preset === 'facebook')) job.keepShape = true

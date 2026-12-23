@@ -95,6 +95,26 @@ const BAD_CROPS: Array<[string, unknown, RegExp]> = [
   ['a rectangle past the right edge', { x: 0.6, y: 0, w: 0.6, h: 1 }, /right edge/]
 ]
 
+describe('video:concat Even volume flag (T-131)', () => {
+  const send = (evenVolume: unknown): Promise<unknown> =>
+    call('video:concat', {
+      sourcePath: '/in/a.mp4',
+      outDir: '/out',
+      segments: [{ name: 'a', startSec: 0, endSec: 1 }],
+      fadeMs: 0,
+      width: 1920,
+      height: 1080,
+      evenVolume
+    })
+
+  it('accepts true, false and absent, and refuses anything else', async () => {
+    await expect(send(true)).resolves.toBeDefined()
+    await expect(send(false)).resolves.toBeDefined()
+    await expect(send(undefined)).resolves.toBeDefined()
+    await expect(send('loudnorm,volume=9')).rejects.toThrow(/evenVolume must be true or false/)
+  })
+})
+
 describe('video:concat segment crops (T-96)', () => {
   it('hands a good crop, no crop and an absent crop to the runner untouched', async () => {
     await expect(concat({ cropRect: GOOD_CROP })).resolves.toEqual({ outputPath: '/out/compilation.mp4' })

@@ -1,6 +1,6 @@
 import { test, expect, _electron as electron, type ElectronApplication, type Page } from '@playwright/test'
 import { spawn } from 'node:child_process'
-import { mkdirSync, existsSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, existsSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 import os from 'node:os'
 import { fileURLToPath } from 'node:url'
@@ -254,6 +254,51 @@ test.describe('imagii Video Studio import -> export', () => {
       expect(audio?.codec_name).toBe('aac')
       expect(Number(probe.format?.duration)).toBeGreaterThan(FIXTURE_SECONDS - 0.5)
       expect(Number(probe.format?.duration)).toBeLessThan(FIXTURE_SECONDS + 0.5)
+    } finally {
+      await app.close()
+      try {
+        rmSync(root, { recursive: true, force: true })
+      } catch {
+        /* ignore */
+      }
+    }
+  })
+
+  test('Even volume follows short-form platforms until the user sets it, then keeps their choice', async () => {
+    test.setTimeout(120_000)
+    const root = path.join(os.tmpdir(), `imagii-e2e-even-${Date.now().toString(36)}`)
+    const userDataDir = path.join(root, 'userData')
+    mkdirSync(path.join(root, 'source'), { recursive: true })
+    seedUserData(userDataDir)
+    const fixture = path.join(root, 'source', 'e2e-source.mp4')
+    await makeFixtureMp4(fixture)
+    const saved = (): unknown =>
+      (JSON.parse(readFileSync(path.join(userDataDir, 'config.json'), 'utf8')) as {
+        export?: { evenVolume?: boolean }
+      }).export?.evenVolume
+
+    const app = await launchApp(userDataDir)
+    try {
+      const window = await app.firstWindow()
+      await openVideoStudio(window)
+      await dropOnVideoImporter(window, fixture, 'e2e-source.mp4')
+
+      // First open: the one ticked platform is wide, so the box is off.
+      const box = window.getByRole('checkbox', { name: 'Even volume' })
+      await expect(box).not.toBeChecked({ timeout: 30_000 })
+      // Only short-form ticked: on by default, and nothing is written yet.
+      await window.getByRole('checkbox', { name: 'TikTok' }).check()
+      await window.getByRole('checkbox', { name: 'YouTube', exact: true }).uncheck()
+      await expect(box).toBeChecked()
+      expect(saved()).toBeUndefined()
+
+      await box.uncheck()
+      await expect.poll(saved).toBe(false)
+      await box.check()
+      await expect.poll(saved).toBe(true)
+      // The user's own choice now outlasts the platforms.
+      await window.getByRole('checkbox', { name: 'YouTube', exact: true }).check()
+      await expect(box).toBeChecked()
     } finally {
       await app.close()
       try {

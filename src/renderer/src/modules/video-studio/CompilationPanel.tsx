@@ -9,6 +9,7 @@ import { reportFailure } from '../../lib/reportFailure'
 import { toastSaved } from '../../lib/savedToast'
 import { evaluateSuccess, PLATFORM_INFO } from './presets'
 import { SuccessIndicator } from './SuccessIndicator'
+import { readEvenVolume } from './readEvenVolume'
 
 export function CompilationPanel(): JSX.Element | null {
   const source = useVideoStore((s) => s.source)
@@ -64,6 +65,7 @@ export function CompilationPanel(): JSX.Element | null {
           await window.api.settings.get<string>('watermarkPosition')
         ),
         fadeMs,
+        evenVolume: await readEvenVolume(clips),
         width: targetW,
         height: targetH
       })

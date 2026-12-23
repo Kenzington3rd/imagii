@@ -6,8 +6,11 @@ import {
   customPresetInfo,
   evaluateSuccess,
   outputDurationSec,
+  resolveEvenVolume,
   type JudgedClip
 } from './presets'
+import type { PlatformId } from '@shared/clip'
+import type { CustomPreset } from '@shared/customPresets'
 
 /**
  * The export grid's per-platform indicator (T-83, T-97). The verdict reads the
@@ -371,3 +374,40 @@ describe('evaluateSuccess picture only (T-120, Compile)', () => {
   })
 })
 
+
+describe('resolveEvenVolume (T-131)', () => {
+  const clip = (...selectedPresets: PlatformId[]): { selectedPresets: PlatformId[] } => ({
+    selectedPresets
+  })
+  const custom = (width: number, height: number): CustomPreset => ({
+    id: 'cp',
+    name: 'mine',
+    width,
+    height,
+    fps: 30,
+    videoBitrate: '3M',
+    audioBitrate: '96k',
+    basePlatformId: 'reels'
+  })
+
+  it('is on by default when every ticked platform is short-form', () => {
+    expect(resolveEvenVolume(undefined, [clip('tiktok', 'reels'), clip('youtube-shorts')])).toBe(true)
+  })
+
+  it('is off by default when any clip has a wide platform ticked, or nothing is', () => {
+    expect(resolveEvenVolume(undefined, [clip('tiktok'), clip('youtube')])).toBe(false)
+    expect(resolveEvenVolume(undefined, [clip()])).toBe(false)
+    expect(resolveEvenVolume(undefined, [])).toBe(false)
+  })
+
+  it('judges a custom preset by its shape', () => {
+    const clips = [{ selectedPresets: [], customPresetIds: ['cp'] }]
+    expect(resolveEvenVolume(undefined, clips, [custom(720, 1280)])).toBe(true)
+    expect(resolveEvenVolume(undefined, clips, [custom(1280, 720)])).toBe(false)
+  })
+
+  it("keeps the user's own choice over the default", () => {
+    expect(resolveEvenVolume(false, [clip('tiktok')])).toBe(false)
+    expect(resolveEvenVolume(true, [clip('youtube')])).toBe(true)
+  })
+})

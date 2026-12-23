@@ -276,3 +276,23 @@ export function evaluateSuccess(
   const label = level === 'green' ? 'Great' : level === 'yellow' ? 'OK' : redLabels.join(' · ')
   return { level, label, reasons }
 }
+
+/**
+ * T-131 — whether exports are levelled. The user's own tick wins; until there
+ * is one, on only when every target queued on every clip is short-form (taller
+ * than wide: Shorts, Reels, TikTok and custom presets of that shape).
+ */
+export function resolveEvenVolume(
+  saved: boolean | undefined,
+  clips: ReadonlyArray<Pick<Clip, 'selectedPresets' | 'customPresetIds'>>,
+  customPresets: ReadonlyArray<CustomPreset> = []
+): boolean {
+  if (typeof saved === 'boolean') return saved
+  const shapes = clips.flatMap((c) => [
+    ...c.selectedPresets.map((id) => PLATFORM_INFO[id].aspectRatio),
+    ...customPresets
+      .filter((p) => c.customPresetIds?.includes(p.id))
+      .map((p) => p.width / p.height)
+  ])
+  return shapes.length > 0 && shapes.every((aspect) => aspect < 1)
+}
