@@ -2878,8 +2878,11 @@ IMG-PREC.
   for: Reframe asks as short-form, so an unset choice reads on; an
   explicit saved choice (the box ticked or unticked by hand) is
   honoured everywhere; the Reframe panel says in one line "Sound is
-  levelled to what TikTok, Reels and Shorts expect. Turn Even volume
-  off in Export to keep the original."; unit test on the three cases
+  levelled to what TikTok, Reels and Shorts expect." with a "Keep
+  original sound" button (saves the choice off), or "The original
+  sound is kept." with "Level the sound" (expediter amendment: a
+  one-click action, never a tick-then-untick instruction); unit test
+  on the three cases
   (unset+short-form = on, saved off = off, saved on = on); the T-140
   Reframe E2E asserts 48 kHz without ticking the box first; LESSONS
   line under T-131.
