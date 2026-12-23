@@ -526,9 +526,10 @@ export const useVideoStore = create<VideoStudioState>((set, get) => {
         )
       }),
     updateTextOverlay: (clipId, overlayId, patch) =>
-      // Fired per keystroke / per drag-move by the overlay editor — coalesce.
+      // Fired per keystroke / per drag-move by the overlay editor — coalesce,
+      // per field: a new field is a new edit even if no blur came between.
       set({
-        ...snapshot(`overlay:${clipId}:${overlayId}`),
+        ...snapshot(`overlay:${clipId}:${overlayId}:${Object.keys(patch).join()}`),
         clips: get().clips.map((c) =>
           c.id === clipId
             ? {

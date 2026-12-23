@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useState, type KeyboardEvent } from 'react'
 import type {
   CanvasLayer,
   EllipseLayer,
@@ -10,6 +10,20 @@ import { useCanvasStore } from './state/canvasStore'
 import { PanelHeader } from '../../components/PanelHeader'
 
 const ROTATION_PRESETS = [0, 15, 30, 45, 90, 180, 270]
+
+/** A typed field's edit is one undo step: it ends on leaving, or on Enter (T-126). */
+function endsOnLeave(key: string): {
+  onBlur: () => void
+  onKeyDown: (e: KeyboardEvent) => void
+} {
+  const end = (): void => useCanvasStore.getState().endFieldGesture(key)
+  return {
+    onBlur: end,
+    onKeyDown: (e) => {
+      if (e.key === 'Enter') end()
+    }
+  }
+}
 
 export function PropertiesPanel(): JSX.Element | null {
   const layers = useCanvasStore((s) => s.doc.layers)
@@ -30,7 +44,10 @@ export function PropertiesPanel(): JSX.Element | null {
         <input
           type="text"
           value={layer.name}
-          onChange={(e) => updateLayer(layer.id, { name: e.target.value })}
+          onChange={(e) =>
+            updateLayer(layer.id, { name: e.target.value }, `${layer.id}:name`)
+          }
+          {...endsOnLeave(`${layer.id}:name`)}
           className="input flex-1 min-w-0 px-2 py-1"
         />
       </label>
@@ -41,7 +58,10 @@ export function PropertiesPanel(): JSX.Element | null {
           <input
             type="number"
             value={Math.round(layer.x)}
-            onChange={(e) => updateLayer(layer.id, { x: Number(e.target.value) })}
+            onChange={(e) =>
+              updateLayer(layer.id, { x: Number(e.target.value) }, `${layer.id}:x`)
+            }
+            {...endsOnLeave(`${layer.id}:x`)}
             className="input flex-1 min-w-0 px-1 py-0.5 font-mono"
           />
         </label>
@@ -50,7 +70,10 @@ export function PropertiesPanel(): JSX.Element | null {
           <input
             type="number"
             value={Math.round(layer.y)}
-            onChange={(e) => updateLayer(layer.id, { y: Number(e.target.value) })}
+            onChange={(e) =>
+              updateLayer(layer.id, { y: Number(e.target.value) }, `${layer.id}:y`)
+            }
+            {...endsOnLeave(`${layer.id}:y`)}
             className="input flex-1 min-w-0 px-1 py-0.5 font-mono"
           />
         </label>
@@ -69,7 +92,14 @@ export function PropertiesPanel(): JSX.Element | null {
             type="number"
             step={0.5}
             value={Number(layer.rotation.toFixed(2))}
-            onChange={(e) => setRotation(layer.id, Number(e.target.value) || 0)}
+            onChange={(e) =>
+              updateLayer(
+                layer.id,
+                { rotation: Number(e.target.value) || 0 },
+                `${layer.id}:rotation`
+              )
+            }
+            {...endsOnLeave(`${layer.id}:rotation`)}
             className="input w-20 px-1 py-0.5 font-mono"
           />
         </label>
@@ -130,14 +160,17 @@ function PxField({
   label,
   value,
   placeholder,
+  gestureKey,
   onCommit
 }: {
   label: string
   value: number | undefined
   placeholder?: string
+  gestureKey: string
   onCommit: (px: number) => void
 }): JSX.Element {
   const [draft, setDraft] = useState<string | null>(null)
+  const gesture = endsOnLeave(gestureKey)
   return (
     <label className="flex items-center gap-1.5">
       <span className="text-xs text-ink-muted">{label}</span>
@@ -151,7 +184,11 @@ function PxField({
           const px = Number(e.target.value)
           if (px >= 1) onCommit(px)
         }}
-        onBlur={() => setDraft(null)}
+        onBlur={() => {
+          setDraft(null)
+          gesture.onBlur()
+        }}
+        onKeyDown={gesture.onKeyDown}
         className="input flex-1 min-w-0 px-1 py-0.5 font-mono"
       />
     </label>
@@ -164,7 +201,8 @@ function SizeFields({ layer }: { layer: CanvasLayer }): JSX.Element | null {
   if (layer.type === 'line') return null
   const sx = Math.abs(layer.scaleX) || 1
   const sy = Math.abs(layer.scaleY) || 1
-  const set = (patch: object): void => updateLayer(layer.id, patch as Partial<CanvasLayer>)
+  const set = (field: 'width' | 'height', patch: object): void =>
+    updateLayer(layer.id, patch as Partial<CanvasLayer>, `${layer.id}:${field}`)
   // Keyed by layer so half-typed text never follows the selection elsewhere.
   if (layer.type === 'text') {
     return (
@@ -172,8 +210,9 @@ function SizeFields({ layer }: { layer: CanvasLayer }): JSX.Element | null {
         <PxField
           label="W"
           placeholder="auto"
+          gestureKey={`${layer.id}:width`}
           value={layer.width === undefined ? undefined : layer.width * sx}
-          onCommit={(px) => set({ width: px / sx })}
+          onCommit={(px) => set('width', { width: px / sx })}
         />
       </div>
     )
@@ -186,12 +225,18 @@ function SizeFields({ layer }: { layer: CanvasLayer }): JSX.Element | null {
       <PxField
         label="W"
         value={width * sx}
-        onCommit={(px) => set(ellipse ? { radiusX: px / sx / 2 } : { width: px / sx })}
+        gestureKey={`${layer.id}:width`}
+        onCommit={(px) =>
+          set('width', ellipse ? { radiusX: px / sx / 2 } : { width: px / sx })
+        }
       />
       <PxField
         label="H"
         value={height * sy}
-        onCommit={(px) => set(ellipse ? { radiusY: px / sy / 2 } : { height: px / sy })}
+        gestureKey={`${layer.id}:height`}
+        onCommit={(px) =>
+          set('height', ellipse ? { radiusY: px / sy / 2 } : { height: px / sy })
+        }
       />
     </div>
   )
@@ -205,7 +250,14 @@ function FillField({ layer }: { layer: RectLayer | EllipseLayer }): JSX.Element 
       <input
         type="text"
         value={layer.fill}
-        onChange={(e) => updateLayer(layer.id, { fill: e.target.value } as Partial<CanvasLayer>)}
+        onChange={(e) =>
+          updateLayer(
+            layer.id,
+            { fill: e.target.value } as Partial<CanvasLayer>,
+            `${layer.id}:fill`
+          )
+        }
+        {...endsOnLeave(`${layer.id}:fill`)}
         className="input flex-1 min-w-0 px-2 py-1 font-mono text-xs"
       />
     </label>
@@ -222,8 +274,13 @@ function StrokeFields({ layer }: { layer: RectLayer | EllipseLayer | LineLayer }
           type="text"
           value={layer.stroke}
           onChange={(e) =>
-            updateLayer(layer.id, { stroke: e.target.value } as Partial<CanvasLayer>)
+            updateLayer(
+              layer.id,
+              { stroke: e.target.value } as Partial<CanvasLayer>,
+              `${layer.id}:stroke`
+            )
           }
+          {...endsOnLeave(`${layer.id}:stroke`)}
           className="input flex-1 min-w-0 px-2 py-1 font-mono text-xs"
         />
       </label>
@@ -234,10 +291,13 @@ function StrokeFields({ layer }: { layer: RectLayer | EllipseLayer | LineLayer }
           min={0}
           value={layer.strokeWidth}
           onChange={(e) =>
-            updateLayer(layer.id, {
-              strokeWidth: Number(e.target.value) || 0
-            } as Partial<CanvasLayer>)
+            updateLayer(
+              layer.id,
+              { strokeWidth: Number(e.target.value) || 0 } as Partial<CanvasLayer>,
+              `${layer.id}:strokeWidth`
+            )
           }
+          {...endsOnLeave(`${layer.id}:strokeWidth`)}
           className="input w-20 px-1 py-0.5 font-mono"
         />
       </label>
@@ -254,8 +314,14 @@ function TextFields({ layer }: { layer: TextLayer }): JSX.Element {
         <textarea
           value={layer.text}
           onChange={(e) =>
-            updateLayer(layer.id, { text: e.target.value } as Partial<CanvasLayer>)
+            updateLayer(
+              layer.id,
+              { text: e.target.value } as Partial<CanvasLayer>,
+              `${layer.id}:text`
+            )
           }
+          // Not on Enter: here it types a new line, part of the same edit.
+          onBlur={endsOnLeave(`${layer.id}:text`).onBlur}
           className="input flex-1 min-w-0 px-2 py-1 min-h-[60px] resize-none"
         />
       </label>
@@ -266,10 +332,13 @@ function TextFields({ layer }: { layer: TextLayer }): JSX.Element {
           min={4}
           value={layer.fontSize}
           onChange={(e) =>
-            updateLayer(layer.id, {
-              fontSize: Number(e.target.value) || 4
-            } as Partial<CanvasLayer>)
+            updateLayer(
+              layer.id,
+              { fontSize: Number(e.target.value) || 4 } as Partial<CanvasLayer>,
+              `${layer.id}:fontSize`
+            )
           }
+          {...endsOnLeave(`${layer.id}:fontSize`)}
           className="input w-20 px-1 py-0.5 font-mono"
         />
       </label>
@@ -279,8 +348,13 @@ function TextFields({ layer }: { layer: TextLayer }): JSX.Element {
           type="text"
           value={layer.fill}
           onChange={(e) =>
-            updateLayer(layer.id, { fill: e.target.value } as Partial<CanvasLayer>)
+            updateLayer(
+              layer.id,
+              { fill: e.target.value } as Partial<CanvasLayer>,
+              `${layer.id}:fill`
+            )
           }
+          {...endsOnLeave(`${layer.id}:fill`)}
           className="input flex-1 min-w-0 px-2 py-1 font-mono text-xs"
         />
       </label>

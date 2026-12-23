@@ -1574,6 +1574,48 @@ test.describe('Image Studio — properties panel', () => {
     }
   })
 
+  test('a typed layer name is one undo step (T-126)', async () => {
+    test.setTimeout(120_000)
+    const studio = await openStudio('name-undo')
+    const { window } = studio
+    try {
+      await startBlank(window)
+      await layerRow(window, 'Text').click()
+      const name = field(window, 'Name')
+      const undo = window.getByRole('button', { name: 'Undo' })
+      const retype = async (text: string): Promise<void> => {
+        await name.selectText()
+        await name.pressSequentially(text)
+      }
+
+      // The app's own history: one press takes the whole word back.
+      await retype('Intro')
+      await window.keyboard.press('Tab')
+      await undo.click()
+      await expect(name).toHaveValue('Text')
+
+      // Enter ends an edit too.
+      await retype('Intro')
+      await name.press('Enter')
+      await name.pressSequentially(' card')
+      await window.keyboard.press('Tab')
+      await undo.click()
+      await expect(name).toHaveValue('Intro')
+      await undo.click()
+      await expect(name).toHaveValue('Text')
+
+      // Tab lands on the x box; Ctrl+Z there is the browser's own field undo,
+      // which must still bring the name back in one press.
+      await retype('Intro')
+      await window.keyboard.press('Tab')
+      await window.keyboard.press('Control+z')
+      await expect(name).toHaveValue('Text')
+      await expectLayerCount(window, 1)
+    } finally {
+      await closeStudio(studio)
+    }
+  })
+
   test('every shape field, all seven rotation presets, and the opacity readout', async () => {
     test.setTimeout(120_000)
     const studio = await openStudio('props-shape')

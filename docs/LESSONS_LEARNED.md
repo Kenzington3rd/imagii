@@ -14,6 +14,26 @@ Entries are grouped by date. Most recent first.
 
 ---
 
+## 2026-12-22 — T-126: typing a layer name took one Ctrl+Z per letter
+
+**Symptoms.** In Stream Graphics, typing "Intro" into the layer name left five undo steps. Every typed field in the
+Properties panel did the same.
+
+**Cause.** T-78 taught the store to coalesce under a history key, but only the slider passed one. In Video Studio
+the caption already coalesced, but one key covered a whole overlay and Enter never ended it.
+
+**Fix.** Each typed field passes `layerId:field` and ends it on blur or Enter (not Enter in the multi-line Text
+box, where it types a line). The end is scoped (`endFieldGesture`), so a late blur cannot split the slider drag
+that just started, and changing the selection closes the edit even if the field unmounted without blurring.
+Video overlay keys now name the field too.
+
+**Test.** `canvasStore.test.ts`, `videoStore.test.ts`, `image.spec.ts` "a typed layer name is one undo step",
+`video-core.spec.ts` "a typed caption is one undo step, and Enter ends it"; red first.
+
+**Lesson.** **A test of undo has to know whose undo answered.** Ctrl+Z inside a text box is Chromium's own field
+undo, which spans fields and put the name back on the broken build. Assert on the app's history from outside a
+text field.
+
 ## 2026-12-22 — T-76: saving a picture already on the board said "Saved to" without saving
 
 **Symptoms.** A second Save of the same search result toasted `Saved to "X"`; nothing was written. It also

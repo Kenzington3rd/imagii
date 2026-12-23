@@ -1813,6 +1813,30 @@ test.describe('Video Studio core editing surface', () => {
 
   // ───────────────────────── TextOverlayEditor (4q) ─────────────────────────
 
+  test('text overlays: a typed caption is one undo step, and Enter ends it (T-126)', async () => {
+    test.setTimeout(90_000)
+    const { app, window } = await launchWithVideo('overlay-undo')
+    try {
+      const card = overlayCard(window)
+      await card.getByRole('button', { name: '+ Add text' }).click()
+      const caption = card.getByPlaceholder('Caption')
+      const undo = window.getByRole('button', { name: 'Undo' })
+
+      await caption.selectText()
+      await caption.pressSequentially('GG')
+      await caption.press('Enter')
+      await caption.pressSequentially(' WP')
+      await expect(caption).toHaveValue('GG WP')
+
+      await undo.click()
+      await expect(caption).toHaveValue('GG')
+      await undo.click()
+      await expect(caption).toHaveValue('Your text here')
+    } finally {
+      await app.close()
+    }
+  })
+
   test('text overlays: add, edit every field, remove', async () => {
     test.setTimeout(90_000)
     const { app, window } = await launchWithVideo('overlays')

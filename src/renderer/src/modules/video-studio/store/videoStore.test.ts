@@ -948,3 +948,57 @@ describe('default clip names are never reused while in use (T-117)', () => {
     expect(names()).toEqual(['Clip 2', 'Clip 1', 'Spike'])
   })
 })
+
+/** T-126 — a caption typed in one go is one step; another field is another edit. */
+describe('typed text-overlay fields (T-126)', () => {
+  const store = (): ReturnType<typeof useVideoStore.getState> => useVideoStore.getState()
+  const overlay = () => store().clips[0]!.textOverlays[0]!
+
+  beforeEach(() => {
+    useVideoStore.setState({
+      source: FAKE_SOURCE,
+      clips: [
+        pristine({
+          textOverlays: [
+            {
+              id: 'o1',
+              text: '',
+              font: 'Arial',
+              sizePx: 48,
+              colorHex: '#ffffff',
+              x: 0.1,
+              y: 0.85,
+              startSec: 0,
+              endSec: 1
+            }
+          ]
+        })
+      ],
+      selectedClipId: 'whole',
+      history: { past: [], future: [] },
+      historyKey: null
+    })
+  })
+
+  function type(values: string[]): void {
+    for (const text of values) store().updateTextOverlay('whole', 'o1', { text })
+  }
+
+  it('five keystrokes are one step, and typing again after leaving the field is a second', () => {
+    type(['I', 'In', 'Int', 'Intr', 'Intro'])
+    expect(store().history.past).toHaveLength(1)
+    store().endGesture()
+    type(['Intro!'])
+    expect(store().history.past).toHaveLength(2)
+    store().undo()
+    expect(overlay().text).toBe('Intro')
+  })
+
+  it('a second field is its own step even when no blur came between', () => {
+    type(['Intro'])
+    store().updateTextOverlay('whole', 'o1', { font: 'Impact' })
+    store().undo()
+    expect(overlay().font).toBe('Arial')
+    expect(overlay().text).toBe('Intro')
+  })
+})

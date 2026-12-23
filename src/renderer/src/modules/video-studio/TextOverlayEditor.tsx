@@ -108,6 +108,10 @@ export function TextOverlayEditor(): JSX.Element | null {
       className="card p-4 flex flex-col gap-3"
       onPointerUp={handleGestureEndPointerUp}
       onBlur={endGesture}
+      // Enter commits a field, so the next change is a new step (T-126).
+      onKeyDown={(e) => {
+        if (e.key === 'Enter') endGesture()
+      }}
     >
       <PanelHeader
         icon="text"

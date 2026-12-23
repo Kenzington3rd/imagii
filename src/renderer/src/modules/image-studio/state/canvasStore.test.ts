@@ -176,3 +176,52 @@ describe('slider drags on a layer', () => {
     expect(store().history.past).toHaveLength(4)
   })
 })
+
+/** T-126 — typing in one field is one undo step, not one per keystroke. */
+describe('typed fields on a layer (T-126)', () => {
+  const store = (): ReturnType<typeof useCanvasStore.getState> => useCanvasStore.getState()
+  const name = (): string => store().doc.layers[0]!.name
+
+  function start(): string {
+    store().resetDocument()
+    const layer = makeTextLayer(0, 0, 'Title')
+    store().addLayer(layer)
+    return layer.id
+  }
+
+  function type(id: string, values: string[]): void {
+    for (const value of values) store().updateLayer(id, { name: value }, `${id}:name`)
+  }
+
+  it('five keystrokes are one step, and typing again after leaving the field is a second', () => {
+    const id = start()
+    type(id, ['I', 'In', 'Int', 'Intr', 'Intro'])
+    expect(store().history.past).toHaveLength(2) // the add, then the name
+    store().endFieldGesture(`${id}:name`)
+    type(id, ['Intro!'])
+    expect(store().history.past).toHaveLength(3)
+    store().undo()
+    expect(name()).toBe('Intro')
+    store().undo()
+    expect(name()).toBe('Text')
+  })
+
+  it('a field losing focus late does not split the slider drag that already started', () => {
+    const id = start()
+    type(id, ['Intro'])
+    store().updateLayer(id, { opacity: 0.8 }, `opacity:${id}`)
+    store().endFieldGesture(`${id}:name`) // the blur arrives after the first input
+    store().updateLayer(id, { opacity: 0.4 }, `opacity:${id}`)
+    expect(store().history.past).toHaveLength(3) // add, name, one drag
+  })
+
+  it('selecting another layer closes the edit, even if the field never blurred', () => {
+    const id = start()
+    type(id, ['Intro'])
+    store().selectLayer(null) // the panel unmounts, taking the field with it
+    store().selectLayer(id)
+    type(id, ['Intro 2'])
+    store().undo()
+    expect(name()).toBe('Intro')
+  })
+})

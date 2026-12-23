@@ -2282,6 +2282,13 @@ per page; one filled button per view) are read from the source by `inputClass.te
   opacity slider is one undo step, and two drags are two" (Ctrl+Z, then the header Undo button).
 - **All studios - Ctrl+Z / Ctrl+Y from a focused slider, tick box or radio ([T-78], changed):** now undoes and
   redoes; typed fields still keep their own. `useUndoRedoHotkeys.test.ts`; driven by the two specs above.
+- **Stream Graphics - Properties typed fields: Name, x, y, W, H, Rotation, Fill, Stroke, Stroke px, Text, Size,
+  Color ([T-126], undo behavior changed):** one visit to a field is one undo step, ended by leaving it or Enter
+  (in Text, Enter is a new line). image.spec.ts "a typed layer name is one undo step" drives Name through Tab,
+  Enter and Ctrl+Z; `canvasStore.test.ts` covers the store. The other fields share the same `endsOnLeave` wiring
+  and have no undo test of their own.
+- **Video Studio - text overlay fields ([T-126], undo behavior changed):** one field edit is one step; Enter ends
+  it. video-core.spec.ts "a typed caption is one undo step, and Enter ends it"; `videoStore.test.ts`.
 
 
 - **Image / Video / Audio / References - studio hotkeys under a tutorial coachmark ([T-75]):** image.spec.ts

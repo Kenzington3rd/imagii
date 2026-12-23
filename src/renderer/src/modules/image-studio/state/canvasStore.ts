@@ -39,6 +39,8 @@ interface CanvasState {
   updateLayer: (id: string, patch: Partial<CanvasLayer>, historyKey?: string) => void
   /** A slider was let go: the next change is a new undo step. */
   endGesture: () => void
+  /** A typed field was left: ends the edit only if it is still that field's. */
+  endFieldGesture: (historyKey: string) => void
   removeLayer: (id: string) => void
   reorderLayers: (orderedIds: string[]) => void
   toggleVisible: (id: string) => void
@@ -120,7 +122,8 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
   setSnapToGrid: (snap) => set({ snapToGrid: snap }),
   setGridSize: (size) => set({ gridSize: Math.max(2, size) }),
 
-  selectLayer: (id) => set({ selectedLayerId: id }),
+  // A field that unmounts with the selection may never blur (T-126).
+  selectLayer: (id) => set({ selectedLayerId: id, historyKey: null }),
   addLayer: (layer) => {
     const prev = get().doc
     set({
@@ -132,6 +135,10 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
   },
   endGesture: () => {
     if (get().historyKey !== null) set({ historyKey: null })
+  },
+  endFieldGesture: (historyKey) => {
+    // Scoped, because a blur can arrive after the next slider's first input (T-78).
+    if (get().historyKey === historyKey) set({ historyKey: null })
   },
   updateLayer: (id, patch, historyKey) => {
     const prev = get().doc
