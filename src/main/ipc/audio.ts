@@ -3,13 +3,24 @@ import path from 'node:path'
 import { probeAudio } from '../audio/probe'
 import { AUDIO_EXTENSIONS, VIDEO_EXTENSIONS } from '../../shared/mediaFormats'
 import { extractAudioFromVideo } from '../audio/extract'
-import { runAudioExport, runAudioReattach, cancelAudioJob } from '../audio/process'
+import {
+  runAudioExport,
+  runAudioReattach,
+  runAudioPreview,
+  discardAudioPreview,
+  cancelAudioJob
+} from '../audio/process'
 import {
   listPresets as listChainPresets,
   savePreset as saveChainPreset,
   deletePreset as deleteChainPreset
 } from '../audio/presets'
-import type { AudioExportSpec, AudioMuxSpec, ChainSpec } from '../../shared/audio'
+import type {
+  AudioExportSpec,
+  AudioMuxSpec,
+  AudioPreviewSpec,
+  ChainSpec
+} from '../../shared/audio'
 import { AUDIO_SAVE_FORMATS, audioFileExtension, clampLufs } from '../../shared/audio'
 import {
   assertNonEmptyString,
@@ -119,6 +130,17 @@ export function registerAudioIpc(): void {
     validateChainSpec(spec.chain)
     return runAudioReattach(spec, (p) => e.sender.send('audio:progress', p))
   })
+
+  ipcMain.handle('audio:preview', async (e, spec: AudioPreviewSpec) => {
+    assertPlainObject(spec, 'audio:preview spec')
+    assertNonEmptyString(spec.jobId, 'spec.jobId')
+    assertSafeAbsolutePath(spec.sourcePath, 'spec.sourcePath')
+    assertRange(spec.startSec, 0, Number.MAX_SAFE_INTEGER, 'spec.startSec')
+    validateChainSpec(spec.chain)
+    return runAudioPreview(spec, (p) => e.sender.send('audio:progress', p))
+  })
+
+  ipcMain.handle('audio:discardPreview', () => discardAudioPreview())
 
   ipcMain.handle('audio:cancel', (_e, jobId: string) => {
     assertNonEmptyString(jobId, 'audio:cancel jobId')

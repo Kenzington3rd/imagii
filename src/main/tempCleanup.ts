@@ -14,6 +14,7 @@ import { CAPTIONS_DIR_NAME, isShiftedSrtName } from '../shared/captions'
  *    leaves leftovers.
  *  - %TEMP%/imagii-export   — overlay and watermark text files (T-107);
  *    removed after each export, so only a crash leaves any.
+ *  - %TEMP%/imagii-preview  — Audio Studio's cleaned-sound previews (T-145).
  *
  * T-115 / T-99: imagii-audio and imagii-import are NOT pruned any more.
  * Projects point at those files by path, so they moved to userData/working/,
@@ -32,7 +33,10 @@ import { CAPTIONS_DIR_NAME, isShiftedSrtName } from '../shared/captions'
 
 const STALE_THRESHOLD_MS = 6 * 60 * 60 * 1000
 
-const TEMP_SUBDIRS = ['imagii-concat', 'imagii-export'] as const
+/** T-145: "Hear it cleaned" renders; only a crash leaves any. */
+export const PREVIEW_DIR_NAME = 'imagii-preview'
+
+const TEMP_SUBDIRS = ['imagii-concat', 'imagii-export', PREVIEW_DIR_NAME] as const
 
 /**
  * INIT-D (round 15): a save-time crash in recording.ts could leave a 100+ MB

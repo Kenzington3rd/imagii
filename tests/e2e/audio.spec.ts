@@ -11,6 +11,7 @@ import { mkdirSync, existsSync, readdirSync, readFileSync, rmSync, writeFileSync
 import path from 'node:path'
 import os from 'node:os'
 import { fileURLToPath } from 'node:url'
+import { imagiiFileUrlToPath } from '../../src/shared/fileUrl'
 import { ffmpegPath, ffprobePath } from '../../src/main/ffmpeg/paths'
 import { dragThrough, dragTo } from './drag'
 import { readRevealCalls, stubShellReveal } from './shellReveal'
@@ -1999,6 +2000,169 @@ test.describe('imagii Audio Studio', () => {
       await expect(window.locator(MULTITRACK)).not.toContainText('monday-music.wav')
     } finally {
       await closeStudio(studio)
+    }
+  })
+
+  // ── T-145: hear the cleaned sound before exporting ─────────────────────
+
+  /** The hidden player's facts, and the file it was pointed at. */
+  async function cleaned(window: Page): Promise<{ time: number; paused: boolean; file: string | null }> {
+    const el = await window.getByTestId('cleaned-preview').evaluate((node) => {
+      const a = node as HTMLAudioElement
+      return { time: a.currentTime, paused: a.paused, src: a.getAttribute('src') }
+    })
+    return { time: el.time, paused: el.paused, file: el.src ? imagiiFileUrlToPath(el.src) : null }
+  }
+
+  const hearButton = (window: Page): Locator =>
+    window.locator(WAVEFORM).getByRole('button', { name: 'Hear it cleaned', exact: true })
+  const stopButton = (window: Page): Locator =>
+    window.locator(WAVEFORM).getByRole('button', { name: 'Stop', exact: true })
+
+  /** Sound is coming out: the player is running and its clock is moving. */
+  async function expectAudible(window: Page): Promise<string> {
+    await expect(stopButton(window)).toBeVisible({ timeout: 30_000 })
+    await expect.poll(async () => (await cleaned(window)).time).toBeGreaterThan(0.3)
+    const now = await cleaned(window)
+    expect(now.paused).toBe(false)
+    expect(now.file).toContain('imagii-preview')
+    return now.file!
+  }
+
+  async function makeTone(outPath: string, seconds: number): Promise<void> {
+    const result = await runBinary(ffmpegPath, [
+      '-y', '-f', 'lavfi', '-i', `sine=frequency=440:duration=${seconds}`, '-ac', '1', outPath
+    ])
+    if (result.code !== 0) throw new Error(result.stderr.slice(-800))
+  }
+
+  test('Hear it cleaned plays, stops, replays, follows the settings and leaves no file (T-145)', async () => {
+    const studio = await openStudio('hear')
+    try {
+      const { window } = studio
+      const long = path.join(studio.root, 'source', 'long-tone.wav')
+      await makeTone(long, 40)
+      await dropOnImporter(window, long, 'long-tone.wav')
+      await expect(playButton(window)).toBeEnabled({ timeout: 30_000 })
+
+      await hearButton(window).click()
+      const first = await expectAudible(window)
+      await expect(window.getByText('Playing the cleaned sound from 0:00.00')).toBeVisible()
+      expect((await probeFile(first)).duration).toBeCloseTo(15, 0)
+
+      await stopButton(window).click()
+      await expect(hearButton(window)).toBeVisible()
+      expect((await cleaned(window)).paused).toBe(true)
+
+      // Nothing changed: the same file again, not a new render.
+      await hearButton(window).click()
+      expect(await expectAudible(window)).toBe(first)
+
+      // A setting changes: it stops, and nothing starts by itself.
+      await window.locator(LEVELS).getByRole('checkbox', { name: /Even volume/ }).check()
+      await expect(hearButton(window)).toBeVisible()
+      expect((await cleaned(window)).paused).toBe(true)
+      await window.waitForTimeout(1500)
+      expect((await cleaned(window)).paused).toBe(true)
+
+      await hearButton(window).click()
+      const second = await expectAudible(window)
+      expect(second).not.toBe(first)
+      expect(existsSync(first), 'the new preview replaced the last').toBe(false)
+
+      // The two never sound together, either way round.
+      await playButton(window).click()
+      const pause = window.locator(WAVEFORM).getByRole('button', { name: 'Pause', exact: true })
+      await expect(pause).toBeVisible()
+      await expect(hearButton(window)).toBeVisible()
+      expect((await cleaned(window)).paused).toBe(true)
+      await hearButton(window).click()
+      await expect(playButton(window)).toBeVisible()
+      // The playhead moved with the original, so this is a fresh render.
+      const third = await expectAudible(window)
+
+      await window.getByRole('button', { name: 'Close', exact: true }).click()
+      await expect(window.getByText('Drop audio or video here')).toBeVisible()
+      await expect.poll(() => existsSync(third)).toBe(false)
+    } finally {
+      await closeStudio(studio)
+    }
+  })
+
+  test('Cancel and a setting change both stop a preview being made, and nothing plays later (T-145)', async () => {
+    const studio = await openStudio('hear-cancel')
+    try {
+      const { window } = studio
+      const hour = path.join(studio.root, 'source', 'hour.mp3')
+      await makeLongMp3(hour)
+      await dropOnImporter(window, hour, 'hour.mp3')
+      await expect(playButton(window)).toBeEnabled({ timeout: 60_000 })
+      const evenVolume = window.locator(LEVELS).getByRole('checkbox', { name: /Even volume/ })
+      await evenVolume.check()
+
+      const cancel = window.locator(WAVEFORM).getByRole('button', { name: 'Cancel', exact: true })
+      const bar = window.getByRole('progressbar', { name: 'Preview progress' })
+      await hearButton(window).click()
+      await expect(window.locator(WAVEFORM).getByText('Measuring loudness…')).toBeVisible()
+      // A real number from ffmpeg's clock.
+      await expect.poll(async () => Number(await bar.getAttribute('aria-valuenow'))).toBeGreaterThan(0)
+      await cancel.click()
+      await expect(hearButton(window)).toBeVisible()
+      await expect(bar).toHaveCount(0)
+
+      await hearButton(window).click()
+      await expect(cancel).toBeVisible()
+      await evenVolume.uncheck()
+      await expect(hearButton(window)).toBeVisible()
+
+      // Long enough for either abandoned render to have finished.
+      await window.waitForTimeout(4000)
+      await expect(stopButton(window)).toHaveCount(0)
+      expect((await cleaned(window)).file).toBeNull()
+    } finally {
+      await closeStudio(studio)
+    }
+  })
+
+  test('a preview that fails says what happened and leaves the button usable; leaving removes the file (T-145)', async () => {
+    const studio = await openStudio('hear-fail')
+    try {
+      const { window } = studio
+      await dropAndWaitReady(studio)
+      await hearButton(window).click()
+      const file = await expectAudible(window)
+      await window.locator('a', { hasText: 'Home' }).first().click()
+      await expect.poll(() => existsSync(file)).toBe(false)
+      await window.locator('a', { hasText: 'Audio Studio' }).first().click()
+      await expect(playButton(window)).toBeEnabled({ timeout: 30_000 })
+
+      rmSync(studio.fixture)
+      await hearButton(window).click()
+      await expect
+        .poll(() => readToastLog(window))
+        .toContain(
+          "Couldn't make the preview. A file imagii needs isn't there. It may have been moved or deleted."
+        )
+      await expect(hearButton(window)).toBeEnabled()
+    } finally {
+      await closeStudio(studio)
+    }
+  })
+
+  test('quitting removes the preview file (T-145)', async () => {
+    const studio = await openStudio('hear-quit')
+    let open = true
+    try {
+      await dropAndWaitReady(studio)
+      await hearButton(studio.window).click()
+      const file = await expectAudible(studio.window)
+      // No unmount runs on a quit: this is main's own removal.
+      await studio.app.close()
+      open = false
+      expect(existsSync(file)).toBe(false)
+    } finally {
+      if (open) await closeStudio(studio)
+      else rmSync(studio.root, { recursive: true, force: true })
     }
   })
 })

@@ -2466,3 +2466,19 @@ container); a real camera stays a hand-test.
 | Element | End state covered |
 |---|---|
 | Recording preview (the only one, T-144) | stream attached, playing, `videoWidth > 0` during a take, and again on a second take; exactly one `<video>` in the view; with the webcam on, its pixels are in the chosen corner; the camera track is ended after Stop, and when it cannot join the take |
+
+## Dispositions — T-145 (hear the cleaned sound before exporting)
+
+`tests/e2e/audio.spec.ts`, real renders. Sound is proven by the preview player's clock advancing while
+it is not paused. Speakers are an OS boundary.
+
+| Element | End state covered |
+|---|---|
+| Audio - Waveform - "Hear it cleaned" | a 15 s file named by main plays; an unchanged setting and playhead replays the same file; a failure (source gone) shows the toast and leaves the button enabled; everything cut says so (media.spec.ts) |
+| Same button as "Stop" | player paused, label back |
+| Same button as "Cancel" (with the progress bar) | a real percentage on an hour-long file, then nothing plays and no file is named |
+| Play / Pause beside it | pressing either one stops the other |
+| Any setting, Close, leaving the studio, quitting | playback or render stops; the file is removed (Close, leaving, quit and replacement each checked on disk) |
+
+What the sound IS is Layer 5's: media.spec.ts "Hear it cleaned matches the export". Unit:
+`previewWindow` in `audio.test.ts`; `audioPreviewIpc.test.ts`.

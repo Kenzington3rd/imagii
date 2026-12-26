@@ -306,6 +306,14 @@ Drop in audio, or any video, and imagii extracts its audio.
 - Drag across the waveform to mark a part to remove. It comes out when you
   export; click a mark to put it back. `Ctrl+Z` / `Ctrl+Y` step back and
   forward through the cleanup chain.
+- **Hear it cleaned**, beside Play, plays about 15 seconds from where the
+  playhead is, the way the export will sound: your settings, the second track
+  and the removed parts included. Even volume is measured on the whole file, so
+  the first listen to a long recording takes a moment (**Cancel** stops it);
+  after that it is quicker. **Stop** ends it, and so does changing a setting or
+  pressing Play on the original. Near the end of the file it starts early enough
+  to have something to play. With a second track, the preview's level can differ
+  very slightly from the export.
 - **Export** to MP3, WAV, FLAC, or AAC. AAC is saved as an `.m4a` file. From a
   video, **Re-attach to video** writes an `.mp4`; if you removed parts, the
   picture is re-encoded to match, which takes longer.

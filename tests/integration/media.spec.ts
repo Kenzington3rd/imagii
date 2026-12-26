@@ -12,6 +12,8 @@ import {
   runAudioExport,
   runAudioMux,
   runAudioReattach,
+  runAudioPreview,
+  discardAudioPreview,
   cancelAudioJob
 } from '../../src/main/audio/process'
 import { probeVideo } from '../../src/main/ffmpeg/probe'
@@ -2736,6 +2738,251 @@ describe('audio mix bus, levels and re-attach (real ffmpeg, T-111)', () => {
     const v = out.streams.find((s) => s.codec_type === 'video')
     expect([v?.width, v?.height]).toEqual([640, 358])
   }, 120_000)
+})
+
+describe('Hear it cleaned matches the export (real ffmpeg, T-145)', () => {
+  let dir = ''
+  let halves = '' // 40 s: 20 s quiet then 20 s loud (close enough for one gain)
+  let peaky = '' // quiet halves and one loud click: no single gain fits
+  let marked = '' // 100 s of 300 Hz, 1 kHz at 74-76 s, 3 kHz at 80-81 s
+  let voice = '' // 100 s, on and off every 2 s
+  let music = '' // a different pitch every 5 s
+  const PITCHES = [500, 800, 1200, 1800, 2700, 4000, 6000, 9000]
+
+  const wav = async (name: string, expr: string, secs = 40): Promise<string> => {
+    const file = path.join(dir, name)
+    await ff(['-y', '-f', 'lavfi', '-i', `aevalsrc='${expr}':s=48000:d=${secs}`, file])
+    return file
+  }
+
+  beforeAll(async () => {
+    dir = path.join(workDir, 't145')
+    await mkdir(dir, { recursive: true })
+    halves = await wav('halves.wav', 'if(lt(t,20),0.06,0.18)*sin(2*PI*300*t)')
+    peaky = await wav(
+      'peaky.wav',
+      'if(lt(t,20),0.02,0.06)*sin(2*PI*300*t)+between(t,35,35.05)*0.8*sin(2*PI*900*t)'
+    )
+    marked = await wav(
+      'marked.wav',
+      '0.2*sin(2*PI*if(between(t,74,76),1000,if(between(t,80,81),3000,300))*t)',
+      100
+    )
+    voice = await wav('voice.wav', 'if(lt(mod(t,4),2),0.2,0.002)*sin(2*PI*300*t)', 100)
+    const steps = PITCHES.map((hz, i) => `eq(mod(floor(t/5),8),${i})*${hz}`).join('+')
+    music = await wav('music.wav', `0.2*sin(2*PI*(${steps})*t)`, 100)
+  })
+
+  afterAll(async () => {
+    await discardAudioPreview()
+  })
+
+  let seq = 0
+  /** The preview at `playhead` and the whole export of the same chain. */
+  async function both(
+    sourcePath: string,
+    playhead: number,
+    patch: Partial<ChainSpec>
+  ): Promise<{ preview: string; exported: string; startSec: number }> {
+    const n = seq++
+    const chain = { ...DEFAULT_CHAIN_SPEC, ...patch }
+    const exported = path.join(dir, `export-${n}.wav`)
+    await runAudioExport(
+      { jobId: `t145-e${n}`, sourcePath, outputPath: exported, chain, format: 'wav' },
+      () => {}
+    )
+    const res = await runAudioPreview(
+      { jobId: `t145-p${n}`, sourcePath, chain, startSec: playhead },
+      () => {}
+    )
+    const preview = path.join(dir, `preview-${n}.wav`)
+    await copyFile(res.outputPath, preview)
+    return { preview, exported, startSec: res.startSec }
+  }
+
+  async function level(file: string, start: number, len: number, hz?: number): Promise<number> {
+    const band = hz ? `bandpass=f=${hz}:width_type=q:w=5,` : ''
+    const { stderr } = await ff([
+      '-hide_banner', '-ss', String(start), '-t', String(len), '-i', file,
+      '-af', `${band}volumedetect`, '-f', 'null', '-'
+    ])
+    const m = stderr.match(/mean_volume:\s*(-?[\d.]+)\s*dB/)
+    if (!m) throw new Error('no volumedetect output')
+    return Number(m[1])
+  }
+
+  /** Largest level gap, second by second, between preview and export. */
+  async function worstGap(
+    r: { preview: string; exported: string },
+    exportStart: number
+  ): Promise<{ gap: number; detail: string }> {
+    let gap = 0
+    const rows: string[] = []
+    for (let t = 0; t < 15; t++) {
+      const p = await level(r.preview, t + 0.1, 0.8)
+      const e = await level(r.exported, exportStart + t + 0.1, 0.8)
+      rows.push(`${t}s ${p}/${e}`)
+      gap = Math.max(gap, Math.abs(p - e))
+    }
+    return { gap, detail: `preview/export dB: ${rows.join(', ')}` }
+  }
+
+  const seconds = async (file: string): Promise<number> => (await probeAudio(file)).duration
+
+  it.each([
+    ['the quiet half', 2],
+    ['a span over the change', 14]
+  ])('Even volume uses the gain of the whole file (%s)', async (_name, playhead) => {
+    const r = await both(halves, playhead, { loudnorm: true })
+    expect(Math.abs((await seconds(r.preview)) - 15)).toBeLessThan(0.1)
+    const { gap, detail } = await worstGap(r, playhead)
+    console.info(`[T-145] linear, from ${playhead} s: worst ${gap.toFixed(2)} dB`)
+    expect(gap, detail).toBeLessThan(0.5)
+  })
+
+  it.each([2, 14, 22])(
+    'Even volume that has to adapt still sounds like the export (from %i s)',
+    async (playhead) => {
+      const r = await both(peaky, playhead, { loudnorm: true })
+      // Proof this fixture is the adapting case: the export's halves are no
+      // longer 9.5 dB apart, so no single gain was used.
+      const apart = (await level(r.exported, 28, 4)) - (await level(r.exported, 5, 4))
+      expect(apart, `halves ${apart} dB apart`).toBeLessThan(7)
+      const { gap, detail } = await worstGap(r, playhead)
+      console.info(`[T-145] adapting, from ${playhead} s: worst ${gap.toFixed(2)} dB`)
+      expect(gap, detail).toBeLessThan(1.5)
+    }
+  )
+
+  it('adapting Even volume stays close when reading cannot start at 0:00', async () => {
+    const long = await wav(
+      'long.wav',
+      'if(lt(mod(t,40),20),0.02,0.06)*sin(2*PI*300*t)+between(mod(t,40),35,35.05)*0.8*sin(2*PI*900*t)',
+      150
+    )
+    const r = await both(long, 100, { loudnorm: true })
+    const { gap, detail } = await worstGap(r, 100)
+    console.info(`[T-145] adapting, long file: worst ${gap.toFixed(2)} dB`)
+    expect(gap, detail).toBeLessThan(1.5)
+  })
+
+  it.each(['wav', 'mp3'])(
+    'a removed part inside the span is removed at the same moment (%s source)',
+    async (kind) => {
+      let source = marked
+      if (kind === 'mp3') {
+        source = path.join(dir, 'marked.mp3')
+        await ff(['-y', '-i', marked, '-b:a', '192k', source])
+      }
+      const r = await both(source, 70, { cutRegions: [{ startSec: 74, endSec: 76 }] })
+      expect(r.startSec).toBeCloseTo(70, 2)
+      expect(Math.abs((await seconds(r.preview)) - 15)).toBeLessThan(0.1)
+      // The 1 kHz part is gone...
+      for (let t = 0; t < 15; t++) {
+        const at1k = await level(r.preview, t + 0.2, 0.6, 1000)
+        expect(at1k, `1 kHz at ${t} s of the preview`).toBeLessThan(-35)
+      }
+      // ...and the 3 kHz mark (source 80 s, 78 s of the export) has moved up.
+      for (const [hz, t] of [[3000, 8.2], [300, 6], [300, 10]] as const) {
+        const p = await level(r.preview, t, 0.6, hz)
+        const e = await level(r.exported, 70 + t, 0.6, hz)
+        expect(Math.abs(p - e), `${hz} Hz at ${t} s: preview ${p}, export ${e}`).toBeLessThan(1)
+        expect(p).toBeGreaterThan(-30)
+      }
+    }
+  )
+
+  const bed = (patch: Partial<NonNullable<ChainSpec['secondaryTrack']>> = {}) => ({
+    filePath: music,
+    fileName: 'music.wav',
+    role: 'music' as const,
+    gainDb: 0,
+    duckUnderPrimary: false,
+    ...patch
+  })
+
+  it.each([false, true])('a second track is at the same moment of the music (duck: %s)', async (duck) => {
+    const r = await both(voice, 82, { secondaryTrack: bed({ duckUnderPrimary: duck }) })
+    // Music at 82 s is the 500 Hz step (80-85 s), then 800, then 1200.
+    for (const [t, hz] of [[0.2, 500], [5.2, 800], [10.2, 1200]] as const) {
+      const p = await level(r.preview, t, 1.5, hz)
+      const e = await level(r.exported, 82 + t, 1.5, hz)
+      expect(Math.abs(p - e), `${hz} Hz at ${t} s: preview ${p}, export ${e}`).toBeLessThan(1)
+    }
+  })
+
+  it.each([
+    ['levelled mix', { loudnorm: true }, {}],
+    ['matched loudness', {}, { matchLoudness: true }],
+    ['levelled, matched and ducked', { loudnorm: true }, { matchLoudness: true, duckUnderPrimary: true }]
+  ])('a second track that adapts stays close to the export (%s)', async (name, chain, track) => {
+    const r = await both(voice, 82, { ...chain, secondaryTrack: bed(track) })
+    const { gap, detail } = await worstGap(r, 82)
+    console.info(`[T-145] ${name}: worst ${gap.toFixed(2)} dB`)
+    expect(gap, detail).toBeLessThan(1.5)
+  })
+
+  it('music that ends before the span leaves the voice, at its own level', async () => {
+    const short = path.join(dir, 'short.wav')
+    await ff(['-y', '-i', music, '-t', '4', short])
+    const r = await both(voice, 70, { secondaryTrack: bed({ filePath: short, duckUnderPrimary: true }) })
+    expect(Math.abs((await seconds(r.preview)) - 15)).toBeLessThan(0.1)
+    const { gap, detail } = await worstGap(r, 70)
+    expect(gap, detail).toBeLessThan(0.5)
+  })
+
+  it('a silent take previews unlevelled, and says so', async () => {
+    const silent = path.join(dir, 'silent.wav')
+    await ff(['-y', '-f', 'lavfi', '-i', 'anullsrc=r=48000:cl=mono', '-t', '4', silent])
+    const res = await runAudioPreview(
+      { jobId: 't145-silent', sourcePath: silent, chain: { ...DEFAULT_CHAIN_SPEC, loudnorm: true }, startSec: 4 },
+      () => {}
+    )
+    expect(res.loudnessSkipped).toBe(true)
+    expect(Math.abs((await seconds(res.outputPath)) - 4)).toBeLessThan(0.1)
+  })
+
+  it('measures once, keeps one preview file, and discards it', async () => {
+    const chain = { ...DEFAULT_CHAIN_SPEC, loudnorm: true, gainDb: -1 }
+    const run = async (jobId: string, startSec: number, patch: Partial<ChainSpec> = {}) => {
+      const passes = new Set<string>()
+      const res = await runAudioPreview(
+        { jobId, sourcePath: halves, chain: { ...chain, ...patch }, startSec },
+        (p) => passes.add(p.pass)
+      )
+      return { passes, file: res.outputPath }
+    }
+    const first = await run('t145-c1', 0)
+    expect(first.passes).toContain('measure')
+    const second = await run('t145-c2', 5, { gainDb: -3 })
+    // Gain is applied after the measure, so it does not spoil it.
+    expect(second.passes).not.toContain('measure')
+    expect(existsSync(first.file)).toBe(false)
+    const third = await run('t145-c3', 5, { rumbleHighpass: true })
+    expect(third.passes).toContain('measure')
+    expect(await readdir(path.dirname(third.file))).toEqual([path.basename(third.file)])
+    await discardAudioPreview()
+    expect(existsSync(third.file)).toBe(false)
+  })
+
+  it('a cancelled preview rejects as canceled and leaves no file', async () => {
+    await discardAudioPreview()
+    const chain = { ...DEFAULT_CHAIN_SPEC, loudnorm: true, denoise: 'medium' as const }
+    const job = runAudioPreview(
+      { jobId: 't145-cancel', sourcePath: peaky, chain, startSec: 0 },
+      () => cancelAudioJob('t145-cancel')
+    )
+    await expect(job).rejects.toThrow(/cancel/i)
+    const dirOfPreviews = path.join(os.tmpdir(), 'imagii-preview')
+    expect(existsSync(dirOfPreviews) ? await readdir(dirOfPreviews) : []).toEqual([])
+  })
+
+  it('says plainly when everything is marked to be removed', async () => {
+    const chain = { ...DEFAULT_CHAIN_SPEC, cutRegions: [{ startSec: 0, endSec: 40 }] }
+    await expect(
+      runAudioPreview({ jobId: 't145-none', sourcePath: halves, chain, startSec: 0 }, () => {})
+    ).rejects.toThrow(/nothing to hear/)
+  })
 })
 
 describe('subtitles path escaping (real ffmpeg)', () => {

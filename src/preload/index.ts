@@ -6,6 +6,7 @@ import type {
   AudioExportSpec,
   AudioJobProgress,
   AudioMuxSpec,
+  AudioPreviewSpec,
   ChainSpec
 } from '../shared/audio'
 import type { ImageSaveManyRequest, ImageSaveRequest } from '../shared/canvas'
@@ -111,6 +112,8 @@ const api: ImagiiApi = {
     export: (spec: AudioExportSpec) => ipcRenderer.invoke('audio:export', spec),
     mux: (spec: AudioMuxSpec) => ipcRenderer.invoke('audio:mux', spec),
     cancel: (jobId: string) => ipcRenderer.invoke('audio:cancel', jobId),
+    preview: (spec: AudioPreviewSpec) => ipcRenderer.invoke('audio:preview', spec),
+    discardPreview: () => ipcRenderer.invoke('audio:discardPreview'),
     revealInFolder: (filePath: string) => ipcRenderer.invoke('audio:revealInFolder', filePath),
     suggestOutputName: (sourcePath: string, format: string) =>
       ipcRenderer.invoke('audio:suggestOutputName', sourcePath, format),

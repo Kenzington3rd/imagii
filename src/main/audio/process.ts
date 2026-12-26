@@ -1,4 +1,9 @@
 import { spawn, type ChildProcess } from 'node:child_process'
+import { unlinkSync } from 'node:fs'
+import { mkdir, stat, unlink } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import path from 'node:path'
+import { nanoid } from 'nanoid'
 import { ffmpegPath } from '../ffmpeg/paths'
 import { cancelledOr, killAsCancelled } from '../ffmpeg/cancelMark'
 import { guardOutput } from '../ffmpeg/partialOutput'
@@ -19,9 +24,13 @@ import type {
   AudioJobResult,
   AudioMuxSpec,
   AudioOutputFormat,
-  CutRegion
+  AudioPreviewResult,
+  AudioPreviewSpec,
+  CutRegion,
+  PreviewWindow
 } from '../../shared/audio'
-import { DEFAULT_DUCK_PARAMS } from '../../shared/audio'
+import { DEFAULT_DUCK_PARAMS, previewWindow } from '../../shared/audio'
+import { PREVIEW_DIR_NAME } from '../tempCleanup'
 import { assert } from '../../shared/assert'
 import { CancelledError } from '../../shared/cancel'
 
@@ -126,9 +135,15 @@ export function runAudioExport(
   return latched(spec.jobId, () => exportAudio(spec, onProgress))
 }
 
+// T-145: the last preview's loudness measure, so the second listen is quick.
+// `value` null is a silent take.
+let measured: { key: string; value: LoudnormMeasurement | null } | null = null
+
+/** `preview` renders only that span of the same chain (T-145). */
 async function exportAudio(
   spec: AudioExportSpec,
-  onProgress: AudioProgressListener
+  onProgress: AudioProgressListener,
+  preview?: PreviewWindow
 ): Promise<AudioJobResult> {
   const startedAt = Date.now()
   if (isCancelled(spec.jobId)) throw new CancelledError()
@@ -145,22 +160,35 @@ async function exportAudio(
   const upmix = secondary && probe.channels === 1 ? 'pan=stereo|c0=c0|c1=c0,' : ''
 
   if (chain.needsTwoPass && chain.filterPass1) {
-    const args = [
-      '-y',
-      '-i',
-      spec.sourcePath,
-      '-af',
-      `${upmix}${chain.filterPass1}`,
-      '-f',
-      'null',
-      '-progress',
-      'pipe:1',
-      '-nostats',
-      '-'
-    ]
-    const { stderr } = await runFfmpegJob(args, spec.jobId, probe.duration, 'measure', onProgress, true)
-    const parsed = parseLoudnormJson(stderr)
-    if (parsed) measurement = parsed
+    // The WHOLE file, with the cuts where the user made them, preview or not.
+    const filter = `${upmix}${chain.filterPass1}`
+    let key: string | null = null
+    if (preview) {
+      const file = await stat(spec.sourcePath)
+      key = JSON.stringify([spec.sourcePath, file.mtimeMs, file.size, filter])
+    }
+    let value: LoudnormMeasurement | null
+    if (key !== null && measured?.key === key) {
+      value = measured.value
+    } else {
+      const args = [
+        '-y',
+        '-i',
+        spec.sourcePath,
+        '-af',
+        filter,
+        '-f',
+        'null',
+        '-progress',
+        'pipe:1',
+        '-nostats',
+        '-'
+      ]
+      const { stderr } = await runFfmpegJob(args, spec.jobId, probe.duration, 'measure', onProgress, true)
+      value = parseLoudnormJson(stderr)
+      if (key !== null) measured = { key, value }
+    }
+    if (value) measurement = value
     else silent = true
   }
 
@@ -177,19 +205,37 @@ async function exportAudio(
   // With a second track the gain moves to the end of the mix too, after its
   // levelling, so the slider is audible whatever else is on (T-111).
   const cutAfterMix = Boolean(secondary)
+  // A preview reads from part way in, where the clock starts again at 0.
+  const cutRegions = preview ? preview.cutRegions : spec.chain.cutRegions
   const finalChain = buildChain(
     {
       ...spec.chain,
+      cutRegions,
       ...(secondary ? { cutRegions: [], gainDb: 0 } : {}),
       // A silent take cannot be measured, so it is not levelled (T-111).
       loudnorm: spec.chain.loudnorm && !silent
     },
     measurement
   )
-  const mixCut = cutAfterMix ? aselectForCuts(spec.chain.cutRegions) : null
-  const args: string[] = ['-y', '-i', spec.sourcePath]
+  const mixCut = cutAfterMix ? aselectForCuts(cutRegions) : null
+  // Both inputs are sought to the same moment, so the music is where the
+  // export will have it.
+  const span = preview ? ['-ss', preview.seekSec.toFixed(3), '-t', preview.readSec.toFixed(3)] : []
+  const args: string[] = ['-y', ...span, '-i', spec.sourcePath]
   if (secondary) {
-    args.push('-i', secondary.filePath)
+    // Music that is over before the span starts is silence, not a seek past
+    // the end of the file. An unreadable one is left for ffmpeg to report.
+    const over =
+      preview !== undefined &&
+      (await probeAudio(secondary.filePath).then(
+        (p) => p.duration > 0 && p.duration <= preview.seekSec,
+        () => false
+      ))
+    args.push(
+      ...(over
+        ? ['-f', 'lavfi', '-t', preview.readSec.toFixed(3), '-i', 'anullsrc=r=48000:cl=stereo']
+        : [...span, '-i', secondary.filePath])
+    )
   }
   args.push('-vn')
   if (secondary) {
@@ -274,6 +320,12 @@ async function exportAudio(
   } else {
     args.push('-af', finalChain.filterPass2)
   }
+  // Trim the pre-roll and post-roll off the preview.
+  // simplification: a levelled second track (and Even volume when loudnorm
+  // cannot use one constant gain) adapts from where reading starts, not from
+  // 0:00, so deep into a long file the preview can sit up to about 1 dB from
+  // the export. A longer pre-roll is the fix, at the cost of a slower preview.
+  if (preview) args.push('-ss', preview.skipSec.toFixed(3), '-t', preview.lengthSec.toFixed(3))
   args.push(
     ...codecArgsFor(spec.format, spec.bitrate),
     '-ar',
@@ -285,7 +337,8 @@ async function exportAudio(
   )
   const discardPartial = await guardOutput(spec.outputPath)
   try {
-    await runFfmpegJob(args, spec.jobId, probe.duration, 'render', onProgress)
+    const total = preview ? preview.lengthSec : probe.duration
+    await runFfmpegJob(args, spec.jobId, total, 'render', onProgress)
   } catch (err) {
     await discardPartial()
     throw err
@@ -299,6 +352,68 @@ async function exportAudio(
     // With a second track the mix is still levelled, so nothing was skipped.
     loudnessSkipped: silent && !secondary
   }
+}
+
+// ─── T-145: preview files ─────────────────────────────────────────────────
+// Main names every one and removes it: the next preview, `discard`, quit, and
+// (after a crash) the launch sweep of imagii-preview in tempCleanup.ts.
+const previewFiles = new Set<string>()
+const previewJobs = new Set<string>()
+
+/** Render the 15 seconds at the playhead exactly as the export would. */
+export function runAudioPreview(
+  spec: AudioPreviewSpec,
+  onProgress: AudioProgressListener
+): Promise<AudioPreviewResult> {
+  return latched(spec.jobId, async () => {
+    // Only the newest request matters.
+    for (const jobId of previewJobs) cancelAudioJob(jobId)
+    previewJobs.add(spec.jobId)
+    try {
+      const { duration } = await probeAudio(spec.sourcePath)
+      const span = previewWindow(spec.startSec, duration, spec.chain.cutRegions)
+      if (!span) {
+        throw new Error(
+          'Everything is marked to be removed, so there is nothing to hear. Click a mark to put a part back.'
+        )
+      }
+      const dir = path.join(tmpdir(), PREVIEW_DIR_NAME)
+      await mkdir(dir, { recursive: true })
+      const outputPath = path.join(dir, `${nanoid(10)}.wav`)
+      const { loudnessSkipped } = await exportAudio(
+        { jobId: spec.jobId, sourcePath: spec.sourcePath, outputPath, chain: spec.chain, format: 'wav' },
+        onProgress,
+        span
+      )
+      if (isCancelled(spec.jobId)) {
+        await unlink(outputPath).catch(() => {})
+        throw new CancelledError()
+      }
+      // Listed before the last one goes, so a discard meanwhile finds it.
+      previewFiles.add(outputPath)
+      await removePreviewFiles(outputPath)
+      return { jobId: spec.jobId, outputPath, startSec: span.startSec, loudnessSkipped }
+    } finally {
+      previewJobs.delete(spec.jobId)
+    }
+  })
+}
+
+async function removePreviewFiles(keep?: string): Promise<void> {
+  for (const file of previewFiles) {
+    if (file === keep) continue
+    // One still held open (Windows) stays listed for the next try.
+    await unlink(file).then(
+      () => previewFiles.delete(file),
+      (err: NodeJS.ErrnoException) => err.code === 'ENOENT' && previewFiles.delete(file)
+    )
+  }
+}
+
+/** Stop any preview being made and remove the files of finished ones. */
+export function discardAudioPreview(): Promise<void> {
+  for (const jobId of previewJobs) cancelAudioJob(jobId)
+  return removePreviewFiles()
 }
 
 /**
@@ -512,4 +627,13 @@ export function cancelAllAudioJobs(): void {
   for (const jobId of pendingJobs) cancelledJobs.add(jobId)
   for (const [, child] of activeJobs) killAsCancelled(child)
   activeJobs.clear()
+  // T-145: synchronous, because the process is about to go.
+  for (const file of previewFiles) {
+    try {
+      unlinkSync(file)
+    } catch {
+      /* in use or gone: the launch sweep has it */
+    }
+  }
+  previewFiles.clear()
 }
