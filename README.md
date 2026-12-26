@@ -99,7 +99,7 @@ If imagii previously crashed or was force-quit mid-edit, you'll see a banner: *"
 
 ### 🔴 Record
 1. Click "Pick a screen or window" → choose from the live thumbnail grid.
-2. Check "Record microphone" and pick your input device. Optionally enable webcam preview.
+2. Check "Record microphone" and pick your input device. Optionally include your webcam, recorded into the corner you choose.
 3. Choose whether to convert to MP4 on save (slower; better compatibility) or keep WebM.
 4. Click ● Start. Stop button appears in the header.
 5. On stop, save the recording somewhere. Canceling the dialog keeps the take until you save or discard it.

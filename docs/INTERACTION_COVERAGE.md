@@ -2465,5 +2465,4 @@ container); a real camera stays a hand-test.
 
 | Element | End state covered |
 |---|---|
-| Screen preview | stream attached, playing, `videoWidth > 0` during a take, and again on a second take |
-| Webcam preview | the same with the webcam on; absent when there is no camera, or when it cannot join the take (and the camera track is ended) |
+| Recording preview (the only one, T-144) | stream attached, playing, `videoWidth > 0` during a take, and again on a second take; exactly one `<video>` in the view; with the webcam on, its pixels are in the chosen corner; the camera track is ended after Stop, and when it cannot join the take |

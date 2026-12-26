@@ -14,6 +14,27 @@ Entries are grouped by date. Most recent first.
 
 ---
 
+## 2026-12-26 — T-144: the webcam showed twice while recording
+
+**Symptoms.** With a webcam in the take, the recording view showed it in the preview and again in a second
+thumbnail over the bottom right of it, which read as two webcams in the file and could cover part of the picture.
+
+**Root cause.** The thumbnail dates from when the webcam was preview-only. Once the compositor put the webcam
+into the recorded picture, the main preview carried it too. Both were black until T-143, so nobody saw the pair.
+
+**Fix.** The thumbnail, its ref and its wrapper are gone; the one preview is the composed stream the recorder
+gets. The camera stream is still held so Stop and a failed join turn the camera off. The webcam card's text
+no longer promises an overlay.
+
+**Test.** `record.spec.ts` "with the webcam on, one preview shows the picture being recorded, webcam in its
+corner (T-143, T-144)": one `<video>` in the view, magenta camera pixels in the chosen corner, camera ended
+after Stop (red before: 2 videos where 1 was expected).
+
+**Lesson.** **When a preview-only feature reaches the output, remove its stand-in.** A test that asks whether
+each element works will not ask whether both should exist.
+
+---
+
 ## 2026-12-22 — T-142: the crop guides drew a centre strip no vertical file would use
 
 **Symptoms.** With "Facecam over gameplay" set, "Crop guides" still drew the centre 9:16 strip and shaded the
