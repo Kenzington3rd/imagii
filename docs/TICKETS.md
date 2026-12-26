@@ -2988,7 +2988,7 @@ IMG-PREC.
 - **Acceptance criteria:** nothing leaves its button or panel at 1100,
   1366 and 1920 px wide; the meter follows whichever sound is playing;
   E2E for both, red first; LESSONS, ledger row.
-- **Status:** done (this commit)
+- **Status:** done (60f9571)
 
 ---
 
