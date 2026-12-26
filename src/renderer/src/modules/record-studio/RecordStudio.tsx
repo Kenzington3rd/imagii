@@ -283,14 +283,11 @@ export function RecordStudio(): JSX.Element {
     }
   }
 
-  // T-143: the preview <video>s only exist while `phase` is 'recording', after
-  // the streams are already open, so each one is fed as it mounts. Stable
-  // callbacks: an inline ref would re-attach on every tick of the clock.
+  // T-143: the preview <video> only exists while `phase` is 'recording', after
+  // the streams are already open, so it is fed as it mounts. A stable
+  // callback: an inline ref would re-attach on every tick of the clock.
   const attachPreview = useCallback((el: HTMLVideoElement | null) => {
     playStream(el, streamRef.current)
-  }, [])
-  const attachCamPreview = useCallback((el: HTMLVideoElement | null) => {
-    playStream(el, camStreamRef.current)
   }, [])
 
   function stopAllStreams(): void {
@@ -377,7 +374,7 @@ export function RecordStudio(): JSX.Element {
           })
           compositorRef.current = compositor
           videoTrackSource = compositor.outputStream
-          // Set only once the webcam is really in the take: it drives the preview.
+          // Kept so stopAllStreams turns the camera off when the take ends.
           camStreamRef.current = camStream
         } catch (err) {
           // Not in the take, so turn the camera (and its light) off now.
@@ -906,9 +903,8 @@ export function RecordStudio(): JSX.Element {
                 </label>
               ) : null}
               <p className="text-xs text-ink-dim">
-                Webcam is composited into the recording at the chosen corner. The
-                preview overlay in the recording view shows the cam alongside the
-                screen for monitoring.
+                Your webcam is recorded into the video at the corner you choose.
+                The preview while recording shows it there.
               </p>
             </div>
             <div className="card p-4 flex flex-col gap-3 text-sm">
@@ -972,28 +968,14 @@ export function RecordStudio(): JSX.Element {
       ) : null}
 
       {phase === 'recording' ? (
-        // B11 fix (round 16): the cam preview is `absolute`, but without a
-        // positioned ancestor it climbed to the page root, which on a tall
-        // window made the thumbnail drift far below the main preview. Mark
-        // this wrapper `relative` so the cam thumbnail anchors inside it.
-        <div className="relative flex flex-col gap-4">
-          <video
-            ref={attachPreview}
-            data-testid="record-preview"
-            className="w-full max-h-[60vh] bg-bg-base rounded"
-            muted
-            playsInline
-          />
-          {showCam && camStreamRef.current ? (
-            <video
-              ref={attachCamPreview}
-              data-testid="record-cam-preview"
-              className="absolute bottom-8 right-8 w-48 rounded shadow-xl border-2 border-accent"
-              muted
-              playsInline
-            />
-          ) : null}
-        </div>
+        // T-144: one preview, the picture going into the file (webcam included).
+        <video
+          ref={attachPreview}
+          data-testid="record-preview"
+          className="w-full max-h-[60vh] bg-bg-base rounded"
+          muted
+          playsInline
+        />
       ) : null}
 
       {view === 'kept' && take ? (

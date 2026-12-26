@@ -179,14 +179,14 @@ Drop a video in (or click **Choose file…**), then:
   preset uses its own frame rate), and each platform's card shows the size and
   rate you will get (**1920×1080 · 60 fps**).
   Add a **watermark** by typing your handle in the **Watermark** field and
-  choosing a corner. Your handle and corner are saved when you export, and they
-  fill in again next time. GIF, reframe, compilation and picture-in-picture
-  don't take one.
+  choosing a corner. Your handle and corner are saved as you set them, and they
+  fill in again next time. Clip Kit, GIF, reframe and compilation stamp it too;
+  picture-in-picture doesn't take one.
 - **Clip Kit** — one click exports a clip for every platform, including a
   YouTube Short, plus three thumbnails into a single folder. The thumbnails are
   1280×720 and show your crop. If your clip is vertical, the kit skips YouTube
-  1080p, keeps X and Facebook vertical, and tells you. It stamps the watermark you last exported
-  with, and it asks once before it starts only if the clip is longer than a
+  1080p, keeps X and Facebook vertical, and tells you. It stamps the handle in the
+  **Watermark** field, and it asks once before it starts only if the clip is longer than a
   platform's typical limit. It never asks about cropping: each platform takes a
   centered cut of your picture (a vertical clip is kept whole on X and
   Facebook).
@@ -306,6 +306,14 @@ Drop in audio, or any video, and imagii extracts its audio.
 - Drag across the waveform to mark a part to remove. It comes out when you
   export; click a mark to put it back. `Ctrl+Z` / `Ctrl+Y` step back and
   forward through the cleanup chain.
+- **Hear it cleaned**, beside Play, plays about 15 seconds from where the
+  playhead is, the way the export will sound: your settings, the second track
+  and the removed parts included. Even volume is measured on the whole file, so
+  the first listen to a long recording takes a moment (**Cancel** stops it);
+  after that it is quicker. **Stop** ends it, and so does changing a setting or
+  pressing Play on the original. Near the end of the file it starts early enough
+  to have something to play. With a second track, the preview's level can differ
+  very slightly from the export.
 - **Export** to MP3, WAV, FLAC, or AAC. AAC is saved as an `.m4a` file. From a
   video, **Re-attach to video** writes an `.mp4`; if you removed parts, the
   picture is re-encoded to match, which takes longer.
@@ -387,9 +395,8 @@ Gather inspiration and grab ready-made stream assets. References has three tabs.
   and Clip Kit files go into the output folder you choose, and never replace a
   file that is already there: a repeat gets ` (2)`, ` (3)` and so on (a second
   Clip Kit of the same clip on the same day gets its own folder). Audio exports, caption
-  files, burned-in videos, and projects ask where to save them. Recordings save
-  themselves into your recordings folder.
-  Stream Graphics images are the exception: they download without asking.
+  files, burned-in videos, projects, and Stream Graphics images ask where to save
+  them. Recordings save themselves into your recordings folder.
 
 ---
 

@@ -43,13 +43,13 @@ export function CleanupPanel(): JSX.Element {
 
       <div>
         <div className="text-xs text-ink-muted mb-1.5">Quieter background (strength)</div>
-        <div className="grid grid-cols-5 gap-1.5 text-xs">
+        <div className="flex flex-wrap gap-1.5 text-xs">
           {DENOISE_OPTIONS.map((opt) => (
             <button
               key={opt.value}
               title={opt.description}
               aria-pressed={chain.denoise === opt.value}
-              className={`px-2 py-1.5 rounded border ${
+              className={`flex-1 px-2 py-1.5 rounded border ${
                 chain.denoise === opt.value
                   ? 'bg-accent text-bg-base border-accent'
                   : 'bg-bg-hover border-ink-dim/30 hover:border-accent'

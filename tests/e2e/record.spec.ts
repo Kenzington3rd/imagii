@@ -552,6 +552,32 @@ function previewState(window: Page, testId: string): Promise<unknown> {
 
 const LIVE = { attached: true, sized: true, playing: true }
 
+/**
+ * Whether the magenta stand-in webcam is in the preview's top-left and
+ * bottom-right corner boxes, sampled at the centre of where the compositor
+ * puts it (a fifth of the width, 16:9, 1% margin).
+ */
+function webcamCorners(window: Page): Promise<unknown> {
+  return window.getByTestId('record-preview').evaluate((el) => {
+    const v = el as HTMLVideoElement
+    const canvas = document.createElement('canvas')
+    canvas.width = v.videoWidth
+    canvas.height = v.videoHeight
+    const ctx = canvas.getContext('2d') as CanvasRenderingContext2D
+    ctx.drawImage(v, 0, 0)
+    const w = Math.round(canvas.width * 0.2)
+    const h = Math.round(w * (9 / 16))
+    const margin = Math.max(16, Math.round(canvas.width * 0.01))
+    const magenta = (x: number, y: number): boolean => {
+      const [r, g, b] = ctx.getImageData(x, y, 1, 1).data
+      return r! > 200 && g! < 60 && b! > 200
+    }
+    const dx = margin + Math.round(w / 2)
+    const dy = margin + Math.round(h / 2)
+    return { topLeft: magenta(dx, dy), bottomRight: magenta(canvas.width - dx, canvas.height - dy) }
+  })
+}
+
 async function waitForHome(window: Page): Promise<void> {
   await window.waitForLoadState('domcontentloaded')
   await expect(window.locator('h1', { hasText: 'imagii' })).toBeVisible({ timeout: 30_000 })
@@ -834,7 +860,7 @@ test.describe('T-27 Record Studio', () => {
       await expect(window.getByText(/REC 00:00/)).toBeVisible()
       // T-143: the screen is shown, and no empty box stands in for the webcam.
       await expect.poll(() => previewState(window, 'record-preview'), { timeout: 15_000 }).toEqual(LIVE)
-      await expect(window.getByTestId('record-cam-preview')).toHaveCount(0)
+      await expect(window.locator('main video')).toHaveCount(1)
       // Let a real second of chunks land — stopping at 00:00 finalizes an
       // empty session, which is a different (already-covered) path.
       await expect(window.getByText(/REC 00:0[1-9]/)).toBeVisible({ timeout: 15_000 })
@@ -1374,7 +1400,7 @@ test.describe('T-27 Record Studio', () => {
   // 4. The full capture loop
   // ------------------------------------------------------------------
 
-  test('with the webcam on, the screen and the webcam are both on screen while recording (T-143)', async () => {
+  test('with the webcam on, one preview shows the picture being recorded, webcam in its corner (T-143, T-144)', async () => {
     test.setTimeout(180_000)
     ensureScreenshots()
     const root = makeRoot('preview')
@@ -1384,10 +1410,12 @@ test.describe('T-27 Record Studio', () => {
     const app = await launchApp(userDataDir)
     try {
       const window = await app.firstWindow()
+      // A failure mid-take must not hang app.close() behind the quit confirm.
+      await stubSaveDialog(app, null)
       await waitForHome(window)
       await stubCameras(window)
       // There is no camera here: asked for the fake one by id, hand back a
-      // canvas that keeps drawing, which is a real video track.
+      // canvas that keeps drawing solid magenta, which is a real video track.
       await window.evaluate(() => {
         const md = navigator.mediaDevices
         const next = md.getUserMedia.bind(md)
@@ -1398,12 +1426,13 @@ test.describe('T-27 Record Studio', () => {
           canvas.width = 320
           canvas.height = 180
           const ctx = canvas.getContext('2d') as CanvasRenderingContext2D
-          let n = 0
           window.setInterval(() => {
-            ctx.fillStyle = n++ % 2 ? 'white' : 'black'
+            ctx.fillStyle = 'rgb(255, 0, 255)'
             ctx.fillRect(0, 0, 320, 180)
           }, 33)
-          return Promise.resolve(canvas.captureStream(30))
+          const stream = canvas.captureStream(30)
+          ;(window as unknown as { __camTrack: MediaStreamTrack }).__camTrack = stream.getTracks()[0]!
+          return Promise.resolve(stream)
         }
       })
       await window.getByRole('link', { name: /Record/ }).first().click()
@@ -1412,21 +1441,33 @@ test.describe('T-27 Record Studio', () => {
       await window.getByRole('checkbox').nth(0).uncheck()
       await window.getByRole('checkbox').nth(1).check()
       await window.getByRole('checkbox').nth(2).uncheck()
+      // Not the default corner, so the pixels prove the chosen one.
+      await window.getByRole('combobox', { name: /corner/i }).selectOption('top-left')
       await window.getByRole('button', { name: 'Refresh sources' }).click()
       await expect(window.locator('img[alt]').first()).toBeVisible({ timeout: 20_000 })
 
-      // Twice: the preview elements are new on the second take and must be fed again.
+      // Twice: the preview element is new on the second take and must be fed again.
       for (let take = 0; take < 2; take++) {
         await window.getByRole('button', { name: /Start recording/ }).click()
         await expect(window.getByRole('button', { name: 'Stop' })).toBeVisible({ timeout: 30_000 })
         await expect.poll(() => previewState(window, 'record-preview'), { timeout: 15_000 }).toEqual(LIVE)
-        await expect.poll(() => previewState(window, 'record-cam-preview'), { timeout: 15_000 }).toEqual(LIVE)
+        // T-144: one picture in the recording view, and the webcam is in it.
+        await expect(window.locator('main video')).toHaveCount(1)
+        await expect
+          .poll(() => webcamCorners(window), { timeout: 15_000 })
+          .toEqual({ topLeft: true, bottomRight: false })
         await expect(window.getByText(/REC 00:0[1-9]/)).toBeVisible({ timeout: 15_000 })
         if (take === 0) {
           await window.screenshot({ path: path.join(SCREENSHOTS, 'record-11-preview.png') })
         }
         await window.getByRole('button', { name: 'Stop' }).click()
         await expect(window.getByRole('button', { name: /Start recording/ })).toBeVisible({ timeout: 60_000 })
+        // Stop releases the camera.
+        expect(
+          await window.evaluate(
+            () => (window as unknown as { __camTrack: MediaStreamTrack }).__camTrack.readyState
+          )
+        ).toBe('ended')
       }
     } finally {
       await app.close()
@@ -1434,7 +1475,7 @@ test.describe('T-27 Record Studio', () => {
     }
   })
 
-  test('a webcam that cannot join the take is switched off and gets no preview box (T-143)', async () => {
+  test('a webcam that cannot join the take is switched off and left out of the preview (T-143)', async () => {
     test.setTimeout(180_000)
     const root = makeRoot('camfail')
     const userDataDir = path.join(root, 'userData')
@@ -1469,7 +1510,7 @@ test.describe('T-27 Record Studio', () => {
       await expect(window.getByRole('button', { name: 'Stop' })).toBeVisible({ timeout: 45_000 })
       expect((await readToastLog(window)).join(' | ')).toContain('Recording screen only.')
       await expect.poll(() => previewState(window, 'record-preview'), { timeout: 15_000 }).toEqual(LIVE)
-      await expect(window.getByTestId('record-cam-preview')).toHaveCount(0)
+      await expect(window.locator('main video')).toHaveCount(1)
       const camState = await window.evaluate(
         () => (window as unknown as { __camTrack: MediaStreamTrack }).__camTrack.readyState
       )

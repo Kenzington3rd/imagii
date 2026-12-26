@@ -1,8 +1,10 @@
-import { useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import WaveSurfer from 'wavesurfer.js'
 import RegionsPlugin, { type Region } from 'wavesurfer.js/dist/plugins/regions.esm.js'
 import { useAudioStore } from './state/audioStore'
-import { audioCodecLabel } from '@shared/audio'
+import { AUDIO_PASS_LABELS, audioCodecLabel } from '@shared/audio'
+import { ProgressBar } from '../../components/ProgressBar'
+import { useCleanedPreview } from './useCleanedPreview'
 import { VolumeMeter } from './VolumeMeter'
 import { Icon } from '../../components/Icon'
 import { ACCENT, ACCENT_MUTED, EMBER, withAlpha } from '../../styles/tokens'
@@ -42,6 +44,19 @@ export function WaveformView(): JSX.Element | null {
   const [time, setTime] = useState(0)
   const [ready, setReady] = useState(false)
   const [mediaEl, setMediaEl] = useState<HTMLMediaElement | null>(null)
+  const previewRef = useRef<HTMLAudioElement | null>(null)
+  const [previewEl, setPreviewEl] = useState<HTMLAudioElement | null>(null)
+  const attachPreview = useCallback((el: HTMLAudioElement | null) => {
+    previewRef.current = el
+    setPreviewEl(el)
+  }, [])
+  const preview = useCleanedPreview(previewRef)
+  const stopPreview = preview.stop
+
+  // The two never sound together: the original playing stops the preview.
+  useEffect(() => {
+    if (playing) stopPreview()
+  }, [playing, stopPreview])
 
   useEffect(() => {
     if (!source || !containerRef.current) return
@@ -149,7 +164,19 @@ export function WaveformView(): JSX.Element | null {
   if (!source) return null
 
   function togglePlay(): void {
+    // Also here, not only on 'play': a render still in the works must not
+    // start over the original.
+    preview.stop()
     wsRef.current?.playPause()
+  }
+
+  function toggleCleaned(): void {
+    if (preview.state.phase !== 'idle') {
+      preview.stop()
+      return
+    }
+    wsRef.current?.pause()
+    preview.start(wsRef.current?.getCurrentTime() ?? 0)
   }
 
   return (
@@ -165,6 +192,18 @@ export function WaveformView(): JSX.Element | null {
         >
           <Icon name={playing ? 'pause' : 'play'} size={16} />
         </button>
+        <button
+          type="button"
+          className="btn-ghost px-3 py-2"
+          onClick={toggleCleaned}
+          title="Play 15 seconds from the playhead the way the export will sound"
+        >
+          {preview.state.phase === 'preparing'
+            ? 'Cancel'
+            : preview.state.phase === 'playing'
+              ? 'Stop'
+              : 'Hear it cleaned'}
+        </button>
         <div className="font-mono text-ink-muted">
           {formatTime(time)} / {formatTime(source.probe.duration)}
         </div>
@@ -172,7 +211,39 @@ export function WaveformView(): JSX.Element | null {
           {source.probe.sampleRate} Hz · {source.probe.channels} ch · {audioCodecLabel(source.probe.codec)}
         </div>
       </div>
-      <VolumeMeter audioElement={mediaEl} />
+      {preview.state.phase === 'preparing' ? (
+        <div className="flex items-center gap-3 text-xs text-ink-muted">
+          <span className="w-36" role="status">
+            {preview.state.pass === 'measure' && (preview.state.percent ?? 0) < 90
+              ? AUDIO_PASS_LABELS.measure
+              : 'Preparing the preview…'}
+          </span>
+          <ProgressBar label="Preview progress" percent={preview.state.percent} />
+          {preview.state.percent !== null ? (
+            <span className="font-mono w-10 text-right">{Math.round(preview.state.percent)}%</span>
+          ) : null}
+        </div>
+      ) : preview.state.phase === 'playing' ? (
+        <p className="text-xs text-ink-muted" role="status">
+          Playing the cleaned sound from {formatTime(preview.state.fromSec)}
+        </p>
+      ) : null}
+      {/* crossOrigin: a meter reads silence, and plays it, from a file served
+          without the CORS answer (T-146). */}
+      <audio
+        ref={attachPreview}
+        crossOrigin="anonymous"
+        data-testid="cleaned-preview"
+        onEnded={preview.stop}
+      />
+      {/* One meter per player, both kept mounted: a player can be metered only
+          once, and unmounting its meter would mute it. */}
+      <div className={preview.state.phase === 'playing' ? 'hidden' : undefined}>
+        <VolumeMeter audioElement={mediaEl} />
+      </div>
+      <div className={preview.state.phase === 'playing' ? undefined : 'hidden'}>
+        <VolumeMeter audioElement={previewEl} />
+      </div>
       {cutRegions.length > 0 ? (
         <div className="flex flex-wrap gap-2 text-xs">
           <span className="text-ink-muted">Removed when you export:</span>

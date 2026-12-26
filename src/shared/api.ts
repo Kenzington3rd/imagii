@@ -13,6 +13,8 @@ import type {
   AudioJobProgress,
   AudioJobResult,
   AudioMuxSpec,
+  AudioPreviewSpec,
+  AudioPreviewResult,
   ChainSpec
 } from './audio'
 import type { SearchResponse, MoodBoardCollection, SearchResult } from './search'
@@ -207,6 +209,9 @@ export interface ImagiiApi {
     extractFromVideo(videoPath: string): Promise<string>
     export(spec: AudioExportSpec): Promise<AudioJobResult>
     mux(spec: AudioMuxSpec): Promise<AudioJobResult>
+    /** T-145: render the 15 seconds at the playhead; main names the file. */
+    preview(spec: AudioPreviewSpec): Promise<AudioPreviewResult>
+    discardPreview(): Promise<void>
     cancel(jobId: string): Promise<boolean>
     revealInFolder(filePath: string): Promise<void>
     suggestOutputName(sourcePath: string, format: string): Promise<string>

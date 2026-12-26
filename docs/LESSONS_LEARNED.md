@@ -14,6 +14,43 @@ Entries are grouped by date. Most recent first.
 
 ---
 
+## 2026-12-26 — T-146: labels spilled out of their buttons at every common window size
+
+- **Bug.** Audio Studio's "Medium", "Aggressive" and "Custom" ran past their buttons, and the Platform menu ran past its panel.
+- **Root cause.** `grid-cols-5` gives five equal columns whatever the words need, and a flex `<select>` will not shrink below its longest option without `min-w-0`.
+- **Fix.** The buttons wrap (`flex flex-wrap`, `flex-1`); the menu has `min-w-0`. The preview player has its own meter, kept mounted: a media element can be metered once, and closing its audio context mutes it.
+- **Test.** `audio.spec.ts` "nothing spills out of its button or panel at laptop and desktop sizes (T-146)" measures the text, not the box. The T-145 test reads a real level from the meter.
+- **Lesson.** **Every test clicked these buttons and none looked at them.** Playwright calls a spilling label visible. Measure the text against its box, and look at a screenshot before calling UI work done.
+
+## 2026-12-26 — the user guide said GIFs, Reframe and Compile carry no watermark, and a test kept it that way
+
+- **Bug.** The README and USER_GUIDE told streamers that GIF, reframe and compilation files take no watermark. They have since T-120 and T-124.
+- **Root cause.** `truthInCopy.test.ts` pinned the sentence, not the fact, so when the code changed the test defended the old claim.
+- **Fix.** Both guides now name every file that is stamped, and say the handle is saved as you type it.
+- **Test.** `truthInCopy.test.ts` "carries a watermark … as the guide says" reads each panel for `buildWatermark(`, so a panel gaining or losing one fails until the guide agrees.
+- **Lesson.** **A copy test must check the code behind the sentence.** Pinning wording alone protects a lie as firmly as a truth.
+
+## 2026-12-26 — T-144: the webcam showed twice while recording
+
+**Symptoms.** With a webcam in the take, the recording view showed it in the preview and again in a second
+thumbnail over the bottom right of it, which read as two webcams in the file and could cover part of the picture.
+
+**Root cause.** The thumbnail dates from when the webcam was preview-only. Once the compositor put the webcam
+into the recorded picture, the main preview carried it too. Both were black until T-143, so nobody saw the pair.
+
+**Fix.** The thumbnail, its ref and its wrapper are gone; the one preview is the composed stream the recorder
+gets. The camera stream is still held so Stop and a failed join turn the camera off. The webcam card's text
+no longer promises an overlay.
+
+**Test.** `record.spec.ts` "with the webcam on, one preview shows the picture being recorded, webcam in its
+corner (T-143, T-144)": one `<video>` in the view, magenta camera pixels in the chosen corner, camera ended
+after Stop (red before: 2 videos where 1 was expected).
+
+**Lesson.** **When a preview-only feature reaches the output, remove its stand-in.** A test that asks whether
+each element works will not ask whether both should exist.
+
+---
+
 ## 2026-12-22 — T-142: the crop guides drew a centre strip no vertical file would use
 
 **Symptoms.** With "Facecam over gameplay" set, "Crop guides" still drew the centre 9:16 strip and shaded the

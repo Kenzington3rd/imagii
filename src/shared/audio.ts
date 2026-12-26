@@ -193,6 +193,105 @@ export interface AudioMuxSpec {
   chain: ChainSpec
 }
 
+// ─── T-145: hear the cleaned sound before exporting ──────────────────────
+
+/** How much kept sound "Hear it cleaned" plays. */
+export const PREVIEW_SECONDS = 15
+/** Kept sound rendered before and after the span, then trimmed off, so the
+ *  filters that adapt over time are where the export would have them. */
+export const PREVIEW_PREROLL_SECONDS = 60
+export const PREVIEW_POSTROLL_SECONDS = 5
+
+export interface PreviewWindow {
+  /** Source time of the first sound heard. */
+  startSec: number
+  /** Kept seconds heard. */
+  lengthSec: number
+  /** Source time ffmpeg starts reading at (start minus the pre-roll). */
+  seekSec: number
+  /** Source seconds read from there. */
+  readSec: number
+  /** Kept seconds of pre-roll to trim from the front of the render. */
+  skipSec: number
+  /** The cuts, timed from `seekSec` and clipped to what is read. */
+  cutRegions: CutRegion[]
+}
+
+/**
+ * Which part of a `totalSec` file to play from `playheadSec`: 15 seconds of
+ * what the export KEEPS, from past a removed part if the playhead is inside
+ * one, and earlier when there is not that much left after the playhead. Null
+ * when the cuts leave nothing.
+ */
+export function previewWindow(
+  playheadSec: number,
+  totalSec: number,
+  cuts: CutRegion[]
+): PreviewWindow | null {
+  const kept: Array<[number, number]> = []
+  let at = 0
+  for (const cut of [...cuts].sort((a, b) => a.startSec - b.startSec)) {
+    if (cut.endSec <= cut.startSec) continue
+    const from = Math.min(totalSec, cut.startSec)
+    if (from > at) kept.push([at, from])
+    at = Math.max(at, Math.min(totalSec, cut.endSec))
+  }
+  if (totalSec > at) kept.push([at, totalSec])
+  const keptTotal = kept.reduce((sum, [a, b]) => sum + (b - a), 0)
+  if (keptTotal < 0.05) return null
+
+  // Source time <-> "seconds of kept sound so far". A boundary belongs to the
+  // part after the cut for a start, and to the part before it for an end.
+  const toKept = (t: number): number =>
+    kept.reduce((sum, [a, b]) => sum + Math.min(b - a, Math.max(0, t - a)), 0)
+  const toSource = (keptSec: number, isEnd: boolean): number => {
+    let left = keptSec
+    for (const [a, b] of kept) {
+      if (isEnd ? left <= b - a : left < b - a) return a + left
+      left -= b - a
+    }
+    return kept[kept.length - 1]![1]
+  }
+
+  const lengthSec = Math.min(PREVIEW_SECONDS, keptTotal)
+  const playhead = Number.isFinite(playheadSec) ? playheadSec : 0
+  const pos = Math.max(0, Math.min(toKept(playhead), keptTotal - lengthSec))
+  const skipSec = Math.min(PREVIEW_PREROLL_SECONDS, pos)
+  const seekSec = toSource(pos - skipSec, false)
+  const endSec = toSource(Math.min(keptTotal, pos + lengthSec + PREVIEW_POSTROLL_SECONDS), true)
+  const readSec = endSec - seekSec
+  return {
+    startSec: toSource(pos, false),
+    lengthSec,
+    seekSec,
+    readSec,
+    skipSec,
+    cutRegions: cuts
+      .map((c) => ({
+        startSec: Math.max(0, c.startSec - seekSec),
+        endSec: Math.min(readSec, c.endSec - seekSec)
+      }))
+      .filter((c) => c.endSec > c.startSec)
+  }
+}
+
+/** Main names the output file; the renderer never passes a path to write. */
+export interface AudioPreviewSpec {
+  jobId: string
+  sourcePath: string
+  chain: ChainSpec
+  /** The playhead. */
+  startSec: number
+}
+
+export interface AudioPreviewResult {
+  jobId: string
+  outputPath: string
+  /** Source time of the first sound in the file. */
+  startSec: number
+  loudnessSkipped?: boolean
+}
+
 export interface AudioJobProgress {
   jobId: string
   pass: 'measure' | 'render' | 'mux'
