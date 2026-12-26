@@ -101,8 +101,8 @@ If imagii previously crashed or was force-quit mid-edit, you'll see a banner: *"
 1. Click "Pick a screen or window" → choose from the live thumbnail grid.
 2. Check "Record microphone" and pick your input device. Optionally include your webcam, recorded into the corner you choose.
 3. Choose whether to convert to MP4 on save (slower; better compatibility) or keep WebM.
-4. Click ● Start. Stop button appears in the header.
-5. On stop, save the recording somewhere. Canceling the dialog keeps the take until you save or discard it.
+4. Click ● Start. Stop button appears in the header. From inside a game, `Ctrl+Shift+F9` stops and `Ctrl+Shift+F8` drops a marker.
+5. On stop, the recording saves itself into your recordings folder (`Videos/imagii` until you change it), ready to open in Video Studio, rename, or save elsewhere.
 
 ### 🎬 Video Studio
 1. **Import.** Drop a video onto the window or click "Choose file…". Recent files dropdown remembers the last 10. Supports MP4, MOV, AVI, MKV, WEBM, M4V.
@@ -110,11 +110,11 @@ If imagii previously crashed or was force-quit mid-edit, you'll see a banner: *"
 3. **Optional: crop.** Check "Crop" above the player to draw a box; pick an aspect ratio preset (16:9 / 9:16 / 1:1 / 4:5). Your crop is the picture: each platform you export to takes a centered cut of it in its own shape, never stretched.
 4. **Optional: crop guides.** The "Crop guides" toggle in the player overlays ghosted 9:16 / 1:1 / 4:5 rectangles so you can frame the action to survive future crops.
 5. **Optional: per-clip color, speed, effects.** The Color & motion panel has brightness / contrast / saturation / temperature sliders plus auto-zoom and hype-shake toggles. The clip list has a speed slider (0.25× to 4×) per selected clip.
-6. **Optional: text overlays + watermark.** Watermark field stamps your @handle on the batch export and, once you have exported with one, on Clip Kit, reframe and compilation (GIF and PiP take none). Filename template controls how exports are named (tokens: `{source} {clip} {preset} {date} {time} {handle}`).
+6. **Optional: text overlays + watermark.** Watermark field stamps your @handle on the batch export and, once you have exported with one, on Clip Kit, reframe, GIF and compilation (PiP takes none). Filename template controls how exports are named (tokens: `{source} {clip} {preset} {date} {time} {handle}`).
 7. **Pick platforms.** Check the platforms you want; success indicator shows green/yellow/red per platform, and a red one says why ("Wrong shape", "Too long").
 8. **Click Export.** The button says how many files it will write ("Export 3 files"). Sequential render with a progress bar; cancel any time.
 
-The sidebar also has: Output preview, Smart highlight finder (audio peaks), Chat spike finder (paste a Twitch chat log), Reframe to 9:16 (center crop), GIF export, Compile clips into a montage, PiP composite (overlay video), Captions, Posting helpers (title patterns + hashtag packs + posting diary).
+The sidebar also has: Output preview, Smart highlight finder (audio peaks), Chat spike finder (paste a Twitch chat log), Reframe to 9:16 (a center, left or right strip, or facecam over gameplay), GIF export, Compile clips into a montage, PiP composite (overlay video), Captions, Posting helpers (title patterns + hashtag packs + posting diary).
 
 **Player hotkeys:** `Space` play/pause · `← →` nudge 0.1 s · `, .` frame step · `I O` set in/out · `?` show all shortcuts
 
