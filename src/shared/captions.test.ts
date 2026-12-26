@@ -3,12 +3,19 @@ import { randomUUID } from 'node:crypto'
 import path from 'node:path'
 import {
   ASS_PLAY_RES_Y,
+  CAPTION_STYLE_PRESETS,
+  alignmentForPosition,
+  buildForceStyle,
+  captionsSkippedMessage,
+  kitCaptionsOutcomeMessage,
+  hexToAssColor,
+  isValidCaptionStyle,
+  rechunkSrt,
   burnInDoneMessage,
   captionPhaseLabel,
   captionsReadyMessage,
   captionSizeReadout,
   DEFAULT_CAPTION_STYLE,
-  effectiveCaptionPx,
   escapeSubtitlesPath,
   isShiftedSrtName,
   shiftedSrtPath,
@@ -204,54 +211,186 @@ describe('shiftedSrtPath / isShiftedSrtName — the temp copy and its sweep agre
   })
 })
 
-describe('effectiveCaptionPx — the size control says what it makes (T-89)', () => {
-  // libass scales force_style FontSize against a 288-line script (PlayResY),
-  // so the number on the slider is a fraction of the frame, not pixels. The
-  // expected values below are worked by hand from the ratio 1080 / 288 = 3.75
-  // — NOT read back from the helper — and the first two are the measurements
-  // the T-11 entry recorded from real renders (a nominal 24 painted ~90 px on
-  // 1080p).
-  it('is size x 1080 / 288 on a 1080p frame', () => {
-    expect(effectiveCaptionPx(24)).toBe(90)
-    expect(effectiveCaptionPx(32)).toBe(120)
-    expect(effectiveCaptionPx(16)).toBe(60)
-    expect(effectiveCaptionPx(56)).toBe(210)
-    expect(effectiveCaptionPx(96)).toBe(360)
+/** `key=value,key=value` of a force_style string. */
+function styleFields(forceStyle: string): Record<string, string> {
+  return Object.fromEntries(forceStyle.split(',').map((kv) => kv.split('=') as [string, string]))
+}
+
+describe('buildForceStyle — the size is pixels on the output (T-118)', () => {
+  // libass reads lengths against a 288-line script, so the figures below are
+  // px * 288 / height, worked by hand.
+  const landscape = { width: 1920, height: 1080 }
+  const portrait = { width: 1080, height: 1920 }
+
+  it('converts the size for a 1920x1080 and a 1080x1920 output', () => {
+    // 64 * 288 / 1080 = 17.07, 64 * 288 / 1920 = 9.6
+    expect(styleFields(buildForceStyle(DEFAULT_CAPTION_STYLE, landscape)).FontSize).toBe('17')
+    expect(styleFields(buildForceStyle(DEFAULT_CAPTION_STYLE, portrait)).FontSize).toBe('10')
   })
 
-  it('is never the raw number — the label that said "px" was wrong at every setting', () => {
-    for (let size = 16; size <= 96; size += 8) {
-      expect(effectiveCaptionPx(size)).not.toBe(size)
-      expect(effectiveCaptionPx(size)).toBeGreaterThan(size)
+  it('keeps the bottom margin at 10% of a portrait frame and 5% of a landscape one', () => {
+    // 54 px * 288 / 1080 = 14.4; 192 px * 288 / 1920 = 28.8
+    expect(styleFields(buildForceStyle(DEFAULT_CAPTION_STYLE, landscape)).MarginV).toBe('14')
+    expect(styleFields(buildForceStyle(DEFAULT_CAPTION_STYLE, portrait)).MarginV).toBe('29')
+  })
+
+  it('uses no margin in the middle, and the outline follows the text size', () => {
+    const fields = styleFields(
+      buildForceStyle({ ...DEFAULT_CAPTION_STYLE, position: 'middle' }, landscape)
+    )
+    expect(fields.MarginV).toBe('0')
+    expect(fields.Alignment).toBe('10')
+    // 64 * 0.07 * 288 / 1080
+    expect(fields.Outline).toBe('1.19')
+    expect(fields.PrimaryColour).toBe('&H00ffffff&')
+    expect(fields.OutlineColour).toBe('&H00000000&')
+  })
+
+  it('clamps the size to 24..160 px', () => {
+    const size = (fontSize: number): string | undefined =>
+      styleFields(buildForceStyle({ ...DEFAULT_CAPTION_STYLE, fontSize }, landscape)).FontSize
+    expect(size(4)).toBe('6') // 24 px
+    expect(size(900)).toBe('43') // 160 px
+  })
+
+  it('accepts every preset, none of them over 110 px', () => {
+    for (const preset of CAPTION_STYLE_PRESETS) {
+      expect(preset.style.fontSize).toBeLessThanOrEqual(110)
+      expect(isValidCaptionStyle(preset.style)).toBe(true)
+      expect(buildForceStyle(preset.style, portrait)).toMatch(/FontSize=\d+,/)
     }
   })
 
-  it('scales with the frame, because the 288 is the script and the frame is the picture', () => {
-    expect(effectiveCaptionPx(32, 720)).toBe(80)
-    expect(effectiveCaptionPx(32, 2160)).toBe(240)
-    expect(effectiveCaptionPx(32, 288)).toBe(32)
-  })
-
-  it('rounds to whole pixels', () => {
-    // 17 x 3.75 = 63.75
-    expect(effectiveCaptionPx(17)).toBe(64)
-    expect(Number.isInteger(effectiveCaptionPx(33))).toBe(true)
-  })
-
-  it('pins the constant it is built on', () => {
+  it('pins the script height it converts against', () => {
     expect(ASS_PLAY_RES_Y).toBe(288)
   })
 
-  it('refuses a size or a frame that is not a positive number', () => {
-    expect(() => effectiveCaptionPx(0)).toThrow()
-    expect(() => effectiveCaptionPx(Number.NaN)).toThrow()
-    expect(() => effectiveCaptionPx(32, 0)).toThrow()
+  it('the readout beside the slider names the number as pixels on the export', () => {
+    expect(captionSizeReadout(DEFAULT_CAPTION_STYLE.fontSize)).toBe(
+      '64 px tall on the exported video'
+    )
+  })
+})
+
+describe('hexToAssColor and alignmentForPosition', () => {
+  it('translates RGB hex to ASS BGR with leading alpha 00', () => {
+    expect(hexToAssColor('#ff0000')).toBe('&H000000ff&')
+    expect(hexToAssColor('#0000ff')).toBe('&H00ff0000&')
+    expect(hexToAssColor('123456')).toBe('&H00563412&')
   })
 
-  it('the readout beside the slider says it in words, for the default and the extremes', () => {
-    expect(captionSizeReadout(DEFAULT_CAPTION_STYLE.fontSize)).toBe('about 120 px tall on 1080p')
-    expect(captionSizeReadout(16)).toBe('about 60 px tall on 1080p')
-    expect(captionSizeReadout(96)).toBe('about 360 px tall on 1080p')
+  it('rejects invalid input', () => {
+    expect(() => hexToAssColor('not-a-color')).toThrow()
+    expect(() => hexToAssColor('#abc')).toThrow()
+    expect(() => hexToAssColor('#1234567')).toThrow()
+  })
+
+  it('maps to libass INTERNAL alignments, not the numpad values (T-11)', () => {
+    expect(alignmentForPosition('bottom')).toBe(2)
+    expect(alignmentForPosition('middle')).toBe(10)
+    expect(alignmentForPosition('top')).toBe(6)
+  })
+})
+
+describe('isValidCaptionStyle — the IPC shape check (T-118)', () => {
+  it('refuses anything that could write into the filter graph', () => {
+    expect(isValidCaptionStyle(DEFAULT_CAPTION_STYLE)).toBe(true)
+    for (const bad of [
+      null,
+      { ...DEFAULT_CAPTION_STYLE, fontSize: '64' },
+      { ...DEFAULT_CAPTION_STYLE, fontSize: Number.NaN },
+      { ...DEFAULT_CAPTION_STYLE, position: "bottom',movie=x" },
+      { ...DEFAULT_CAPTION_STYLE, primaryColor: 'white' },
+      { ...DEFAULT_CAPTION_STYLE, outlineColor: undefined }
+    ]) {
+      expect(isValidCaptionStyle(bad)).toBe(false)
+    }
+  })
+})
+
+describe('rechunkSrt — short cues (T-118)', () => {
+  const words = (n: number): string =>
+    Array.from({ length: n }, (_, i) => `w${i + 1}`).join(' ')
+
+  it('splits a 14-word cue into 3 cues whose spans tile the original', () => {
+    const out = rechunkSrt(`1\n00:00:10,000 --> 00:00:17,000\n${words(14)}\n`)
+    const times = [...out.matchAll(/(\S+) --> (\S+)/g)].map((m) => [
+      tsToSeconds(m[1]!),
+      tsToSeconds(m[2]!)
+    ])
+    expect(times).toHaveLength(3)
+    expect(times[0]![0]).toBe(10)
+    expect(times[2]![1]).toBe(17)
+    expect(times[0]![1]).toBe(times[1]![0])
+    expect(times[1]![1]).toBe(times[2]![0])
+    const texts = out.split(/\n\n/).map((b) => b.trim().split('\n')[2]!)
+    expect(texts.join(' ')).toBe(words(14))
+    expect(Math.max(...texts.map((t) => t.split(' ').length))).toBeLessThanOrEqual(6)
+  })
+
+  it('leaves a 5-word cue alone', () => {
+    const srt = `1\n00:00:01,000 --> 00:00:02,000\n${words(5)}\n`
+    expect(rechunkSrt(srt)).toBe(srt)
+  })
+
+  it('keeps CRLF and survives extra blank lines', () => {
+    const srt = `\r\n\r\n1\r\n00:00:01,000 --> 00:00:02,000\r\nhi\r\n\r\n\r\n2\r\n00:00:02,000 --> 00:00:04,000\r\n${words(8)}\r\n`
+    const out = rechunkSrt(srt)
+    expect(out.match(/-->/g)).toHaveLength(3)
+    expect(out.replace(/\r\n/g, '')).not.toContain('\n')
+    expect(out).toContain('1\r\n00:00:01,000 --> 00:00:02,000\r\nhi\r\n\r\n2\r\n')
+  })
+
+  it('rejoins a cue of more than 2 lines, and is stable run twice', () => {
+    const once = rechunkSrt('1\n00:00:00,000 --> 00:00:01,000\na\nb\nc\n')
+    expect(once).toContain('\na b c\n')
+    expect(rechunkSrt(once)).toBe(once)
+  })
+
+  it('keeps an empty file empty', () => {
+    expect(rechunkSrt('')).toBe('')
+  })
+})
+
+describe('shiftSrtToRange at an export speed (T-118)', () => {
+  it('divides the clip times by the speed', () => {
+    const out = shiftSrtToRange('1\n00:00:12,000 --> 00:00:14,000\nhi\n', 10, 20, 2)
+    expect(out).toContain('00:00:01,000 --> 00:00:02,000')
+  })
+})
+
+describe('captionsSkippedMessage (T-118)', () => {
+  it('counts the files in plain words', () => {
+    expect(captionsSkippedMessage(1)).toBe(
+      "No captions fall inside the clip's time range, so 1 file was saved without captions."
+    )
+    expect(captionsSkippedMessage(3)).toContain('3 files were saved without captions.')
+  })
+})
+
+describe('kitCaptionsOutcomeMessage (T-123)', () => {
+  it('says the captions are in the videos when they were burned in', () => {
+    expect(kitCaptionsOutcomeMessage({ burn: true, skippedVideos: 0, noCueInRange: false })).toBe(
+      'Captions are burned into the videos, so no separate captions file was added.'
+    )
+  })
+
+  it('says once that nothing was said, when captions were to be burned in', () => {
+    expect(kitCaptionsOutcomeMessage({ burn: true, skippedVideos: 6, noCueInRange: false })).toBe(
+      'No captions fall inside this clip, so the videos were saved without them.'
+    )
+  })
+
+  it('says nothing extra when the captions file was bundled', () => {
+    expect(
+      kitCaptionsOutcomeMessage({ burn: false, skippedVideos: 0, noCueInRange: false })
+    ).toBeNull()
+  })
+
+  it('says why there is no captions file when nothing was said', () => {
+    expect(kitCaptionsOutcomeMessage({ burn: false, skippedVideos: 0, noCueInRange: true })).toBe(
+      'No captions fall inside this clip, so no captions file was added to your Clip Kit.'
+    )
   })
 })
 

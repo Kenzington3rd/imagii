@@ -30,10 +30,10 @@ imagii is a `react-router` app; each studio is a route.
 
 | Studio | Route | What it does |
 |---|---|---|
-| **Record** | `/record` | Capture a screen or window to one video, with an optional webcam and mic. The webcam composites into the recording (picture-in-picture, user-chosen corner). Game and desktop sound are not captured. Saves MP4 or WebM locally. |
-| **Video Studio** | `/video` | Trim and clip video; export per-platform (YouTube, Reels, TikTok, X, Facebook). Smart highlight finder, Chat spike finder, reframe to 9:16 (a fixed center/left/right strip — it tracks nothing), captions, color grading, GIF export, compilation, picture-in-picture, Clip Kit batch export. |
+| **Record** | `/record` | Capture a screen or window to one video, with an optional webcam and mic. The webcam composites into the recording (picture-in-picture, user-chosen corner). Game and desktop sound are not captured. Stop saves MP4 or WebM straight into the recordings folder (default `Videos/imagii`), and a card keeps the last one a click from Video Studio. Two global hotkeys work from inside a game, only while recording: Ctrl+Shift+F9 stops and Ctrl+Shift+F8 drops a marker; Video Studio turns a recording's markers into clips. |
+| **Video Studio** | `/video` | Trim and clip video; export per-platform (YouTube, YouTube Shorts, Reels, TikTok, X, Facebook). Smart highlight finder, Chat spike finder, reframe to 9:16 (a fixed center/left/right strip, or "Facecam over gameplay": two boxes you place, webcam on top third and game below — it tracks nothing; the 9:16 platform exports and Clip Kit's vertical files use it too, wide ones do not), captions (saved as .srt, burned into a copy of the original, or into the platform exports and Clip Kit), color grading, GIF export, compilation, picture-in-picture, Clip Kit batch export. "Even volume" brings exports, Clip Kit, Compile and Reframe to the same loudness (-14 LUFS); on by default when only short-form platforms are ticked, and for Reframe until you choose otherwise. On TikTok, Reels and Shorts files (and Reframe's) the watermark keeps its corner but moves in past the area the apps' buttons cover. |
 | **Audio Studio** | `/audio` | Clean noise, level volume, denoise, sidechain-duck a secondary track, and polish raw audio to podcast quality. A "fix wizard" picks settings for non-experts. |
-| **Stream Graphics** | `/image` | A Konva canvas editor for thumbnails, Twitch overlays, banners, and emotes. Templates-first: pick a preset (1080p / 2K / 4K), edit, export PNG/JPG. |
+| **Stream Graphics** | `/image` | A Konva canvas editor for thumbnails, Twitch overlays, banners, and emotes. Templates-first: pick a preset (1080p / 2K / 4K), edit, export PNG/JPG. The Export card says how big the file will be and offers JPG when a thumbnail PNG is over YouTube's 2 MB. |
 | **References** | `/references` | Search inspiration (DuckDuckGo image search, SafeSearch locked on), save mood boards, and drop a curated CC0 stream asset straight onto the Stream Graphics canvas. |
 
 A **project** (`.imagii.json`) captures the full state of every studio
@@ -45,13 +45,21 @@ and round-trips through Save / Open and autosave.
 
 1. **$0 to the user, forever.** No paid services, no subscriptions, no
    cloud spend. If a feature would cost money to run, it doesn't ship.
-2. **Local-first.** Everything runs on the user's machine, except the two
-   online things named below. No accounts, no telemetry, no upload. FFmpeg and Whisper.cpp run as local
-   sidecars. The only network traffic is user-triggered: References
-   searches (DuckDuckGo), the search-result thumbnails those return
-   (loaded over https, no referrer), saving a result to a mood board
-   (caches its thumbnail locally), and the one-click Whisper model
-   download (SHA-256 verified).
+2. **Local-first.** Everything runs on the user's machine, except what is
+   named here. No accounts, no telemetry, no upload. FFmpeg and Whisper.cpp
+   run as local sidecars. The only network traffic is user-triggered:
+   - References searches (DuckDuckGo), and the search-result thumbnails those
+     return (loaded over https, no referrer, generic browser user agent).
+   - Saving a result to a mood board (caches its thumbnail locally;
+     "Refresh thumbnails" fetches missing ones again).
+   - The one-click Whisper model download from Hugging Face (SHA-256
+     verified).
+   - Two links in the captions panel that open in the user's own browser:
+     the whisper.cpp releases page on GitHub and the model page on Hugging
+     Face.
+
+   Nothing goes out on launch. The spellchecker is off with an empty language
+   list, because Electron otherwise downloads a dictionary from Google.
 3. **Streamer-shaped.** Features, presets, and defaults target the
    streaming workflow. Generic "image editor" features lose to
    "thumbnail maker" features.
@@ -75,7 +83,12 @@ and round-trips through Save / Open and autosave.
   Whisper.cpp for transcription (model auto-installed on first use).
 - **Canvas** — Konva (`react-konva`) for Stream Graphics.
 - **Build** — `electron-vite` + `electron-builder` → a portable Windows
-  `.exe`.
+  `.exe` carrying only the Windows x64 media binaries.
+- **Shell** — one instance (a second launch brings the window forward); a
+  crashed window reloads, says so, and keeps any recording on disk; the
+  window only ever shows the app and is granted camera, mic, screen capture
+  and clipboard writing. The packaged app has no menu (Ctrl +, - and 0 still
+  zoom).
 
 ---
 

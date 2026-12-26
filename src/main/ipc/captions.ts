@@ -1,9 +1,10 @@
 import { ipcMain, dialog, BrowserWindow, shell } from 'electron'
 import path from 'node:path'
-import { copyFile } from 'node:fs/promises'
+import { copyFile, readFile, writeFile } from 'node:fs/promises'
 import { existsSync } from 'node:fs'
 import {
   cancelBurnIn,
+  cancelTranscribe,
   cancelWhisperModelInstall,
   getCaptionsStatus,
   installWhisperModel,
@@ -11,13 +12,20 @@ import {
   runTranscribe
 } from '../sidecars/whisperManager'
 import { captionsOutputDir } from '../sidecars/paths'
-import type { TranscribeRequest, BurnInRequest } from '../../shared/captions'
 import {
+  isValidCaptionStyle,
+  shiftSrtToRange,
+  type TranscribeRequest,
+  type BurnInRequest
+} from '../../shared/captions'
+import {
+  assertFiniteNonNeg,
   assertNonEmptyString,
   assertOptionalTimeRange,
   assertPlainObject
 } from '../../shared/validators'
 import { assertSafeAbsolutePath } from '../../shared/pathSafety'
+import { assert } from '../../shared/assert'
 
 export function registerCaptionsIpc(): void {
   ipcMain.handle('captions:status', () => getCaptionsStatus())
@@ -42,6 +50,11 @@ export function registerCaptionsIpc(): void {
     // (inverted, NaN, a lone startSec) silently became a burn over the whole
     // video; now it is refused before any file is read or ffmpeg spawned.
     assertOptionalTimeRange(req.startSec, req.endSec, 'captions:burnIn req')
+    // T-118: the style is written into the filter graph.
+    assert(
+      req.style === undefined || isValidCaptionStyle(req.style),
+      'captions:burnIn req.style malformed'
+    )
     return runBurnIn(req, (p) => e.sender.send('captions:progress', p))
   })
 
@@ -105,6 +118,12 @@ export function registerCaptionsIpc(): void {
   // Tech-debt fix: cancel an in-flight model download.
   ipcMain.handle('captions:cancelInstall', () => cancelWhisperModelInstall())
 
+  // T-112: the panel's Cancel while a transcription runs.
+  ipcMain.handle('captions:cancelTranscribe', (_e, jobId: string) => {
+    assertNonEmptyString(jobId, 'captions:cancelTranscribe jobId')
+    return cancelTranscribe(jobId)
+  })
+
   // Round 17 B6: per-job cancel for the CaptionsPanel "Cancel burn-in" button.
   // No jobId required — only one burn-in runs at a time (the renderer's
   // `running` flag guards re-entry); cancelBurnIn() with no arg kills the lot.
@@ -114,6 +133,8 @@ export function registerCaptionsIpc(): void {
   // Used by Clip Kit to bundle the SRT alongside the per-platform mp4s.
   // Returns { ok, reason? } so the kit's UI can render a clear error if
   // the source SRT is missing.
+  // T-122: with `range`, the copy is re-timed to that clip's own clock (and
+  // speed); a clip with no cue gets no file.
   //
   // Bug fix (path-traversal): restrict srcPath to the captions output
   // directory. Even though the only current caller passes a path
@@ -125,7 +146,11 @@ export function registerCaptionsIpc(): void {
     'captions:copySrtTo',
     async (
       _e,
-      params: { srcPath: string; destPath: string }
+      params: {
+        srcPath: string
+        destPath: string
+        range?: { startSec: number; endSec: number; speed?: number }
+      }
     ): Promise<{ ok: true } | { ok: false; reason: string }> => {
       assertNonEmptyString(params.srcPath, 'srcPath')
       assertNonEmptyString(params.destPath, 'destPath')
@@ -133,6 +158,17 @@ export function registerCaptionsIpc(): void {
       // other IPC output-path field has — srcPath was confined but destPath
       // could have been aimed anywhere the app can write.
       assertSafeAbsolutePath(params.destPath, 'destPath')
+      const { range } = params
+      if (range !== undefined) {
+        assertPlainObject(range, 'range')
+        assertFiniteNonNeg(range.startSec, 'range.startSec')
+        assertFiniteNonNeg(range.endSec, 'range.endSec')
+        assert(range.endSec > range.startSec, 'range.endSec must be greater than startSec')
+        assert(
+          range.speed === undefined || (Number.isFinite(range.speed) && range.speed > 0),
+          'range.speed must be finite > 0'
+        )
+      }
       const allowedRoot = path.resolve(captionsOutputDir())
       const resolvedSrc = path.resolve(params.srcPath)
       // path.relative returns a path that starts with `..` if the source
@@ -145,7 +181,14 @@ export function registerCaptionsIpc(): void {
         return { ok: false, reason: 'source SRT not found' }
       }
       try {
-        await copyFile(resolvedSrc, params.destPath)
+        if (!range) {
+          await copyFile(resolvedSrc, params.destPath)
+          return { ok: true }
+        }
+        const source = await readFile(resolvedSrc, 'utf8')
+        const shifted = shiftSrtToRange(source, range.startSec, range.endSec, range.speed)
+        if (!shifted) return { ok: false, reason: 'no cue in range' }
+        await writeFile(params.destPath, shifted, 'utf8')
         return { ok: true }
       } catch (err) {
         return {

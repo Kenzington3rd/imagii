@@ -1,4 +1,12 @@
-import type { CropRect, ExportJobSpec, ExportProgress, ExportResult } from './clip'
+import type {
+  Clip,
+  CompileSegment,
+  CropRect,
+  ExportJobSpec,
+  ExportProgress,
+  ExportResult,
+  WatermarkSpec
+} from './clip'
 import type {
   AudioProbe,
   AudioExportSpec,
@@ -20,8 +28,10 @@ import type {
   ImagiiProject,
   ChainPreset,
   RecordingSource,
-  RecordingSpec,
+  RecordingFile,
+  RecordingSaveCancelled,
   RecordingFinalizeSpec,
+  RecordingHotkeys,
   RecordingResult
 } from './workspace'
 import type { CustomPreset } from './customPresets'
@@ -46,9 +56,16 @@ export type SettingsKey =
   // T-43: the MP4-vs-WebM choice, the last Record preference that used to
   // reset on every visit.
   | 'record.convertToMp4'
+  // T-130: where Stop saves recordings. Unset means Videos/imagii.
+  | 'recordings.outputDir'
+  // T-132: global keys held while recording. Unset means the defaults.
+  | 'hotkeys.stopRecording'
+  | 'hotkeys.marker'
   // INIT-E (round 15): persist the last-used output folders so a user
   // exporting many clips doesn't have to re-pick on every batch.
   | 'export.lastOutputDir'
+  // T-131: the Even volume box, once the user has set it themselves.
+  | 'export.evenVolume'
   | 'clipKit.lastOutputDir'
   // T-47: the window's own geometry, written by main on move/resize/close
   // and validated against the connected displays on the next launch.
@@ -84,10 +101,15 @@ export interface ImagiiApi {
     probe(filePath: string): Promise<VideoProbe>
     pickFile(): Promise<string | null>
     /** Round 20: transcode a non-native container to an mp4 working copy. */
-    convertForImport(filePath: string): Promise<string>
-    pickOutputDir(): Promise<string | null>
+    convertForImport(filePath: string, jobId?: string): Promise<string>
+    cancelConvert(jobId: string): Promise<boolean>
+    /** `percent` is absent when the source's length is unknown. */
+    onConvertProgress(handler: (p: { jobId: string; percent?: number }) => void): Unsubscribe
+    pickOutputDir(title?: string): Promise<string | null>
     fileUrl(filePath: string): string
-    exportBatch(jobs: ExportJobSpec[]): Promise<ExportResult[]>
+    exportBatch(jobs: ExportJobSpec[], batchId?: string): Promise<ExportResult[]>
+    /** Stop one batch (its running job, its thumbnails and all not yet started). */
+    cancelBatch(batchId: string): Promise<void>
     cancel(jobId: string): Promise<boolean>
     cancelAll(): Promise<void>
     revealInFolder(filePath: string): Promise<void>
@@ -98,10 +120,17 @@ export interface ImagiiApi {
       sourcePath: string
       outDir: string
       position: 'left' | 'center' | 'right'
-      startSec: number
-      endSec: number
+      /** T-129: 'stacked' puts the `facecam` box over the `gameplay` box. */
+      layout?: 'strip' | 'stacked'
+      facecam?: CropRect
+      gameplay?: CropRect
+      /** The clip itself (T-120): its recipe and its name go into the file. */
+      clip: Clip
+      watermark?: WatermarkSpec | null
       targetWidth: number
       targetHeight: number
+      /** T-140: bring the audio to -14 LUFS. */
+      evenVolume?: boolean
     }): Promise<{ outputPath: string }>
     // Round 17 B1-B5: per-job cancel buttons in each long-running panel.
     cancelReframe(jobId: string): Promise<boolean>
@@ -124,6 +153,10 @@ export interface ImagiiApi {
       sourcePath: string
       timeSec: number
       outputPath: string
+      batchId?: string
+      cropRect?: CropRect | null
+      width?: number
+      height?: number
     }): Promise<{ outputPath: string }>
     makeKitDir(params: { parentDir: string; clipName: string }): Promise<string>
     onHighlightProgress(
@@ -133,13 +166,13 @@ export interface ImagiiApi {
       jobId?: string
       sourcePath: string
       outDir: string
-      startSec: number
-      endSec: number
+      /** The clip as it is (T-124): crop, grade, text, effects. */
+      clip: Clip
+      watermark?: WatermarkSpec | null
       width: number
       fps: number
+      /** Replaces the clip's own speed. */
       speed: number
-      /** The clip's manual crop (T-96): the GIF is made from that rectangle. */
-      cropRect?: CropRect | null
     }): Promise<{ outputPath: string }>
     listCustomPresets(): Promise<CustomPreset[]>
     saveCustomPreset(preset: Omit<CustomPreset, 'id'>): Promise<CustomPreset>
@@ -148,16 +181,14 @@ export interface ImagiiApi {
       jobId?: string
       sourcePath: string
       outDir: string
-      segments: Array<{
-        startSec: number
-        endSec: number
-        name: string
-        /** The clip's manual crop (T-96): the segment is made from that rectangle. */
-        cropRect?: CropRect | null
-      }>
+      /** The clips as they are (T-120): crop, speed, grade, text, effects. */
+      segments: CompileSegment[]
+      watermark?: WatermarkSpec | null
       fadeMs: number
       width: number
       height: number
+      /** T-131: bring every clip to -14 LUFS. */
+      evenVolume?: boolean
     }): Promise<{ outputPath: string }>
     pipComposite(params: {
       jobId?: string
@@ -195,6 +226,8 @@ export interface ImagiiApi {
     save(req: ImageSaveRequest): Promise<string | null>
     /** One folder picker, then every file in it. `null` when canceled. */
     saveMany(req: ImageSaveManyRequest): Promise<{ dir: string; count: number } | null>
+    /** Store a large imported picture as a file; resolves to its path. */
+    storeAsset(req: { dataUrl: string }): Promise<string>
   }
   search: {
     images(query: string): Promise<SearchResponse>
@@ -208,11 +241,14 @@ export interface ImagiiApi {
     copySrtTo(params: {
       srcPath: string
       destPath: string
+      /** T-122: re-time the copy to this clip of the source, at its speed. */
+      range?: { startSec: number; endSec: number; speed?: number }
     }): Promise<{ ok: true } | { ok: false; reason: string }>
     pickBurnInOutput(defaultName: string): Promise<string | null>
     openBinFolder(): Promise<void>
     openModelsFolder(): Promise<void>
     // Round 17 B6
+    cancelTranscribe(jobId: string): Promise<boolean>
     cancelBurnIn(): Promise<boolean>
     onProgress(handler: (p: CaptionsProgress) => void): Unsubscribe
     installModel(): Promise<{ ok: true; path: string } | { ok: false; reason: string }>
@@ -224,8 +260,14 @@ export interface ImagiiApi {
     create(name: string): Promise<MoodBoardCollection>
     delete(id: string): Promise<void>
     rename(id: string, name: string): Promise<MoodBoardCollection | null>
-    addItem(collectionId: string, result: SearchResult): Promise<MoodBoardCollection | null>
+    /** `added` is false when the picture was already on the board (T-76). */
+    addItem(
+      collectionId: string,
+      result: SearchResult
+    ): Promise<{ collection: MoodBoardCollection; added: boolean } | null>
     removeItem(collectionId: string, itemId: string): Promise<MoodBoardCollection | null>
+    /** T-110 — fetch again any of a board's thumbnails that left the cache. */
+    refreshThumbs(id: string): Promise<MoodBoardCollection | null>
     /** T-58 — make the boards on disk match this list exactly. The inverse
      *  the references undo history steps through; see restoreCollections. */
     restore(collections: MoodBoardCollection[]): Promise<void>
@@ -270,16 +312,32 @@ export interface ImagiiApi {
   }
   recording: {
     listSources(): Promise<RecordingSource[]>
-    save(spec: RecordingSpec): Promise<RecordingResult | null>
     // Round 18 H1: streaming save protocol. begin opens a temp-file write
     // stream in main; appendChunk streams each MediaRecorder chunk as it
     // arrives (call order = byte order); finalize closes the stream and
-    // runs the same dialog + convert/copy flow as save; abandon reaps a
-    // partial temp file on failure/discard paths.
-    begin(): Promise<{ id: string }>
+    // runs the save dialog + convert/remux. T-108: a failed or cancelled save
+    // keeps the take (finalize can be called again); abandon is the Discard.
+    begin(): Promise<{ id: string; path: string; hotkeys: RecordingHotkeys }>
+    /** T-132: the recorder has stopped; main gives the global keys back. */
+    ended(id: string): Promise<void>
+    /** T-132: marker times saved beside a recording; empty when none. */
+    markers(filePath: string): Promise<number[]>
+    onHotkeyStop(handler: () => void): Unsubscribe
+    onMarkerAdded(handler: (count: number) => void): Unsubscribe
     appendChunk(id: string, chunk: ArrayBuffer): Promise<void>
-    finalize(id: string, spec: RecordingFinalizeSpec): Promise<RecordingResult | null>
+    finalize(
+      id: string,
+      spec: RecordingFinalizeSpec
+    ): Promise<RecordingResult | RecordingSaveCancelled | null>
     abandon(id: string): Promise<boolean>
+    /** T-130: the folder Stop saves into. */
+    outputDir(): Promise<string>
+    /** `preferred` if it is still there, else the folder's newest, else null. */
+    latest(preferred?: string): Promise<RecordingFile | null>
+    /** Resolves to the new path. */
+    rename(filePath: string, name: string): Promise<string>
+    /** "Save as…": move a saved file. Null when the dialog was closed. */
+    saveAs(filePath: string): Promise<string | null>
     // M6 fix (round 15): expose conversion progress + cancel to the renderer.
     cancelSave(): Promise<boolean>
     onProgress(

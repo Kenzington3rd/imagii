@@ -26,13 +26,15 @@ const MAINS_OPTIONS: Array<{ value: MainsHz; label: string }> = [
 export function CleanupPanel(): JSX.Element {
   const chain = useAudioStore((s) => s.chain)
   const patchChain = useAudioStore((s) => s.patchChain)
+  const endGesture = useAudioStore((s) => s.endGesture)
 
   const params = chain.denoiseParams ?? DEFAULT_DENOISE_PARAMS
   // A chain saved before 50 Hz existed has no humHz and was always 60.
   const mains: MainsHz = chain.humHz === 50 ? 50 : 60
 
   function updateParam(patch: Partial<DenoiseParams>): void {
-    patchChain({ denoiseParams: { ...params, ...patch } })
+    // One undo step per drag of each slider.
+    patchChain({ denoiseParams: { ...params, ...patch } }, `denoise:${Object.keys(patch)[0]}`)
   }
 
   return (
@@ -46,6 +48,7 @@ export function CleanupPanel(): JSX.Element {
             <button
               key={opt.value}
               title={opt.description}
+              aria-pressed={chain.denoise === opt.value}
               className={`px-2 py-1.5 rounded border ${
                 chain.denoise === opt.value
                   ? 'bg-accent text-bg-base border-accent'
@@ -75,7 +78,8 @@ export function CleanupPanel(): JSX.Element {
             step={1}
             value={Math.min(-20, params.noiseFloorDb)}
             onChange={(noiseFloorDb) => updateParam({ noiseFloorDb })}
-            hint="Set the level below which signal is treated as noise. -25 ≈ medium preset."
+            onGestureEnd={() => endGesture()}
+            hint="Set the level below which signal is treated as noise. -25 ≈ Light preset."
           />
           <ParamSlider
             label="Reduction"
@@ -85,6 +89,7 @@ export function CleanupPanel(): JSX.Element {
             step={1}
             value={Math.max(1, params.reductionDb)}
             onChange={(reductionDb) => updateParam({ reductionDb })}
+            onGestureEnd={() => endGesture()}
             hint="How much noise to actually remove. Higher = harsher but quieter result."
           />
         </div>
@@ -111,7 +116,7 @@ export function CleanupPanel(): JSX.Element {
           <label className="flex items-center gap-2 text-xs -mt-1 ml-6">
             <span className="text-ink-muted">Power-line frequency</span>
             <select
-              className="bg-bg-base rounded px-2 py-1 flex-1"
+              className="input px-2 py-1 flex-1"
               value={mains}
               onChange={(e) => patchChain({ humHz: Number(e.target.value) === 50 ? 50 : 60 })}
               aria-label="Power-line frequency"
@@ -145,11 +150,12 @@ interface ParamSliderProps {
   step: number
   value: number
   onChange: (next: number) => void
+  onGestureEnd: () => void
   hint: string
 }
 
 function ParamSlider(props: ParamSliderProps): JSX.Element {
-  const { label, unit, min, max, step, value, onChange, hint } = props
+  const { label, unit, min, max, step, value, onChange, onGestureEnd, hint } = props
   return (
     <label className="flex items-center gap-2" title={hint}>
       <span className="text-ink-muted w-24">{label}</span>
@@ -160,6 +166,10 @@ function ParamSlider(props: ParamSliderProps): JSX.Element {
         step={step}
         value={value}
         onChange={(e) => onChange(Number(e.target.value))}
+        // No onBlur: the slider losing focus blurs AFTER this one's first input,
+        // which split the next drag into two steps (T-78).
+        onPointerUp={onGestureEnd}
+        onKeyUp={onGestureEnd}
         className="flex-1"
         aria-label={label}
         aria-valuetext={`${value.toFixed(step < 1 ? 1 : 0)}${unit ? ` ${unit}` : ''}`}

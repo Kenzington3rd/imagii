@@ -1,11 +1,17 @@
 import { useEffect, useRef } from 'react'
+import toast from 'react-hot-toast'
+import { ERROR_TOAST_MS } from '@shared/userFacingError'
+import { createSaveScheduler, createTooBigNotice, watchStudios } from './autosaveSchedule'
 import { useVideoStore } from '../modules/video-studio/store/videoStore'
 import { useAudioStore } from '../modules/audio-studio/state/audioStore'
 import { useCanvasStore } from '../modules/image-studio/state/canvasStore'
 import { captureProject } from '../modules/project/ProjectIO'
 
-const AUTOSAVE_DEBOUNCE_MS = 5000
 const AUTOSAVE_MIN_INTERVAL_MS = 5000
+
+const reportTooBig = createTooBigNotice((message) => {
+  toast.error(message, { duration: ERROR_TOAST_MS })
+})
 
 interface SuppressHandle {
   current: boolean
@@ -33,14 +39,14 @@ interface AutosaveOptions {
  * debounced autosave. Each save is gated by:
  *   - serialization round-trip (skip if state is identical to last save)
  *   - main-process safety guards (size cap, schema validation, "no studio" check)
- *   - debounce (5 s) and minimum interval between writes (5 s)
+ *   - debounce (5 s), a 30 s maximum wait, and a 5 s minimum interval
  *   - global suppress flag (active during project restore)
  *
- * Failures are silent — they're surfaced to the console but never thrown.
+ * Failures go to the console and are never thrown; a project too big to save
+ * is also told to the user, once.
  */
 export function useAutosave(options: AutosaveOptions = {}): void {
   const enabled = options.enabled ?? true
-  const debounceTimer = useRef<number | null>(null)
   const lastWriteTime = useRef<number>(0)
   const lastHash = useRef<string>('')
 
@@ -68,14 +74,10 @@ export function useAutosave(options: AutosaveOptions = {}): void {
     if (!enabled) return
     if (typeof window === 'undefined' || !window.api?.autosave) return
 
+    const scheduler = createSaveScheduler(() => void doSave())
     function scheduleSave(): void {
       if (suppressRef.current) return
-      if (debounceTimer.current !== null) {
-        window.clearTimeout(debounceTimer.current)
-      }
-      debounceTimer.current = window.setTimeout(() => {
-        void doSave()
-      }, AUTOSAVE_DEBOUNCE_MS)
+      scheduler.poke()
     }
 
     async function doSave(): Promise<void> {
@@ -108,7 +110,7 @@ export function useAutosave(options: AutosaveOptions = {}): void {
           lastWriteTime.current = now
         } else {
           // "no studio state" is an expected condition early in the session — don't spam console
-          if (!/no studio state/.test(result.reason)) {
+          if (!reportTooBig(result.reason) && !/no studio state/.test(result.reason)) {
             console.warn('[autosave] write rejected:', result.reason)
           }
         }
@@ -117,15 +119,14 @@ export function useAutosave(options: AutosaveOptions = {}): void {
       }
     }
 
-    const unsubVideo = useVideoStore.subscribe(scheduleSave)
-    const unsubAudio = useAudioStore.subscribe(scheduleSave)
-    const unsubCanvas = useCanvasStore.subscribe(scheduleSave)
+    const unwatch = watchStudios(
+      [useVideoStore, useAudioStore, useCanvasStore] as Parameters<typeof watchStudios>[0],
+      scheduleSave
+    )
 
     return () => {
-      unsubVideo()
-      unsubAudio()
-      unsubCanvas()
-      if (debounceTimer.current !== null) window.clearTimeout(debounceTimer.current)
+      unwatch()
+      scheduler.cancel()
     }
   }, [enabled])
 }

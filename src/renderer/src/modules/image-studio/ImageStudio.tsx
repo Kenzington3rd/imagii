@@ -10,7 +10,7 @@ const TOOL_LABELS: Record<string, string> = {
 }
 import { HomeLink } from '../../components/HomeLink'
 import { Icon } from '../../components/Icon'
-import { isModalOpen } from '../../components/Modal'
+import { hasDialogClaim } from '../../hooks/useFocusTrap'
 import { Canvas } from './Canvas'
 import { Toolbar } from './Toolbar'
 import { LayerPanel } from './LayerPanel'
@@ -33,10 +33,10 @@ export function ImageStudio(): JSX.Element {
   const setTool = useCanvasStore((s) => s.setTool)
   const removeLayer = useCanvasStore((s) => s.removeLayer)
   const selectedLayerId = useCanvasStore((s) => s.selectedLayerId)
-  const layers = useCanvasStore((s) => s.doc.layers)
-  // T-86: held until the canvas has a layer (a template picked, an image
-  // imported) — the picker alone is not a canvas to tour.
-  const tutorial = useTutorial(imageTutorial, layers.length > 0)
+  const hasDocument = useCanvasStore((s) => s.hasDocument)
+  // T-86: held until there is a canvas (a template picked, an image imported,
+  // a blank one made) — the picker alone is not a canvas to tour.
+  const tutorial = useTutorial(imageTutorial, hasDocument)
 
   // T-15: undo/redo moved to the shared hook; this listener keeps the
   // canvas-only bindings (delete + tool switching).
@@ -44,10 +44,10 @@ export function ImageStudio(): JSX.Element {
 
   useEffect(() => {
     function onKey(e: KeyboardEvent): void {
-      // T-68: a dialog is a claim over the window. Without this, Delete
-      // removed the selected layer behind the Variants/Templates scrim and
+      // T-68/T-75: a dialog or tour coachmark is a claim over the window.
+      // Without this, Delete removed the selected layer behind its scrim and
       // R/O/L/P switched the tool on a canvas the user could not see.
-      if (isModalOpen()) return
+      if (hasDialogClaim()) return
       const tag = (e.target as HTMLElement).tagName
       if (tag === 'INPUT' || tag === 'TEXTAREA') return
       const ctrl = e.ctrlKey || e.metaKey
@@ -73,11 +73,11 @@ export function ImageStudio(): JSX.Element {
   }, [selectedLayerId, removeLayer, setTool])
 
   return (
-    <div className="h-full overflow-hidden px-6 py-5 flex flex-col gap-4">
+    <main className="h-full overflow-hidden max-lg:overflow-auto [@media(max-height:720px)]:overflow-auto px-6 py-5 flex flex-col gap-4">
       <header className="flex items-center justify-between flex-shrink-0">
         <div>
           <HomeLink />
-          <h1 className="text-2xl font-semibold mt-1">Stream Graphics</h1>
+          <h1 tabIndex={-1} className="text-2xl font-semibold mt-1">Stream Graphics</h1>
         </div>
         <div className="flex items-center gap-2 text-sm">
           <button
@@ -102,14 +102,14 @@ export function ImageStudio(): JSX.Element {
         </div>
       </header>
 
-      {layers.length === 0 ? (
+      {!hasDocument ? (
         <ImportPanel />
       ) : (
         <>
           <ImportPanel />
           <Toolbar />
-          <div className="flex-1 grid grid-cols-1 lg:grid-cols-[1fr_clamp(260px,16%,380px)] gap-4 min-h-0">
-            <div className="flex flex-col gap-3 min-h-0">
+          <div className="flex-1 grid grid-cols-1 lg:grid-cols-[minmax(0,1fr)_clamp(300px,22%,380px)] gap-4 min-h-0 max-lg:flex-none [@media(max-height:720px)]:flex-none">
+            <div className="flex flex-col gap-3 min-h-0 min-w-0">
               <Canvas />
               <ExportDialog />
             </div>
@@ -124,6 +124,6 @@ export function ImageStudio(): JSX.Element {
       {tutorial.active ? (
         <Tutorial def={tutorial.def} onClose={tutorial.stop} />
       ) : null}
-    </div>
+    </main>
   )
 }

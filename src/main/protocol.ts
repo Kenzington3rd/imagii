@@ -116,6 +116,19 @@ function parseByteRange(header: string | null, size: number): ByteRange | 'full'
   return { start, end: Math.min(end, size - 1) }
 }
 
+/**
+ * T-115 — the canvas loads stored pictures with crossOrigin="anonymous" so it
+ * can still be exported, and Chromium wants an answer naming the caller. T-110:
+ * name only this app's page (`file://`, sent as that or `null`; the dev server
+ * under `npm run dev`), never a wildcard.
+ */
+function corsHeaders(origin: string | null): Record<string, string> {
+  const dev = process.env.ELECTRON_RENDERER_URL
+  const ours =
+    origin === 'file://' || origin === 'null' || (!!dev && origin === new URL(dev).origin)
+  return ours ? { 'Access-Control-Allow-Origin': origin! } : {}
+}
+
 /** Inclusive-range file body as a web stream, for a `Response`. */
 function bodyStream(filePath: string, start: number, end: number): ReadableStream {
   assert(start >= 0 && end >= start, 'bodyStream needs an inclusive forward range')
@@ -130,7 +143,8 @@ function bodyStream(filePath: string, start: number, end: number): ReadableStrea
  * `currentTime` assignment clamps to 0. Honouring `Range` here is what
  * makes frame steps, arrow nudges and scrubbing land.
  */
-async function serveFile(filePath: string, rangeHeader: string | null): Promise<Response> {
+async function serveFile(filePath: string, request: Request): Promise<Response> {
+  const rangeHeader = request.headers.get('range')
   assert(isSafeAbsolutePath(filePath), 'serveFile got an unvalidated path')
   let size: number
   try {
@@ -142,7 +156,8 @@ async function serveFile(filePath: string, rangeHeader: string | null): Promise<
   }
   const headers: Record<string, string> = {
     'Content-Type': mimeTypeFor(filePath),
-    'Accept-Ranges': 'bytes'
+    'Accept-Ranges': 'bytes',
+    ...corsHeaders(request.headers.get('origin'))
   }
   const range = parseByteRange(rangeHeader, size)
   if (range === 'unsatisfiable') {
@@ -188,6 +203,6 @@ export function registerFileProtocol(): void {
     if (decoded === null || !isSafeAbsolutePath(decoded)) {
       return new Response('Forbidden', { status: 403, statusText: 'Path rejected' })
     }
-    return serveFile(decoded, request.headers.get('range'))
+    return serveFile(decoded, request)
   })
 }

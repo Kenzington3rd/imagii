@@ -41,25 +41,42 @@ function kitJobs(handle: unknown, corner: unknown) {
   })
 }
 
+/** The graph, plus the text main would write into its textfile (T-107). */
 function graphFor(job: ReturnType<typeof kitJobs>[number]): string {
-  return buildVideoFilter(
+  const texts: string[] = []
+  const graph = buildVideoFilter(
     job.clip,
     PLATFORM_PRESETS[job.preset],
     { width: SOURCE.width, height: SOURCE.height },
-    job.watermark
+    job.watermark,
+    (text) => {
+      texts.push(text)
+      return '/tmp/wm.txt'
+    }
   )
+  return [graph, ...texts].join('\n')
+}
+
+/** T-139: the margins past each app's buttons; other platforms keep 20 px. */
+const TOP_LEFT_Y: Record<string, number> = { tiktok: 135, reels: 231, 'youtube-shorts': 308 }
+const BOTTOM_RIGHT: Record<string, [number, number]> = {
+  tiktok: [150, 404],
+  reels: [128, 442],
+  'youtube-shorts': [193, 596]
 }
 
 describe('the kit\'s jobs, through main\'s filter graph', () => {
   it('every platform file gets a watermark drawtext with the saved handle', () => {
     const jobs = kitJobs('@kit_unit', 'top-left')
-    expect(jobs).toHaveLength(5)
+    expect(jobs).toHaveLength(6)
     for (const job of jobs) {
       const graph = graphFor(job)
       expect(graph, `${job.preset} graph`).toMatch(/drawtext=/)
       expect(graph, `${job.preset} graph carries the handle`).toContain('@kit_unit')
-      // The saved corner: top-left anchors at the 20 px padding on both axes.
-      expect(graph, `${job.preset} graph uses the saved corner`).toMatch(/:x=20:y=20:/)
+      // The saved corner; on the short-form three it starts below their tabs.
+      expect(graph, `${job.preset} graph uses the saved corner`).toContain(
+        `:x=20:y=${TOP_LEFT_Y[job.preset] ?? 20}:`
+      )
     }
   })
 
@@ -74,7 +91,8 @@ describe('the kit\'s jobs, through main\'s filter graph', () => {
 
   it('an unrecognised saved corner cannot reach the graph: it draws bottom-right', () => {
     for (const job of kitJobs('@a', 'sideways')) {
-      expect(graphFor(job), job.preset).toMatch(/x=w-tw-20:y=h-th-20/)
+      const [x, y] = BOTTOM_RIGHT[job.preset] ?? [20, 20]
+      expect(graphFor(job), job.preset).toContain(`x=w-tw-${x}:y=h-th-${y}:`)
     }
   })
 })

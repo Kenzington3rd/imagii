@@ -476,7 +476,7 @@ IPC error text + stranded half-written .mp4] — UPGRADED round 32: calm
 "Recording discarded." toast (trash icon, no error styling), partial
 output unlinked, recordings dir empty; see the round-32 section. Show ->
 `shell.showItemInFolder` recorded in main with the exact output path.
-Edit in Video Studio -> navigation + `take.mp4` loaded and visible.
+Open in Video Studio -> navigation + the saved file loaded and visible.
 HomeLink idle (navigates silently) + capture-phase confirm (exact copy
 pinned from the live dialog; dismiss branch keeps the take rolling).
 Streaming save proven: exactly one session `.webm` under
@@ -624,36 +624,45 @@ ticket).
    -> One file: screen video, webcam corner, mic audio, all in sync,
    no drift at the 30 s mark.
 6. **Esc stop.** Start a recording, press Esc (focus anywhere, not on
-   a button). -> Stops immediately, saving card appears. Esc again
-   while idle -> nothing happens.
-7. **Convert on.** Leave "Convert to MP4" ticked, record 30 s, save.
-   -> Save dialog defaults to `.mp4` with an MP4 filter; progress bar
-   advances; result opens in Windows Media Player / Photos.
-8. **Convert off.** Untick it, record 30 s, save. -> Dialog offers
-   `.webm`, save is near-instant with no progress phase, file plays in
-   a browser.
+   a button). -> Stops immediately, saving card appears, then
+   "Recording saved". No dialog.
+7. **Convert on.** Leave "Convert to MP4" ticked, record 30 s, stop.
+   -> Progress bar advances; the `.mp4` in `Videos/imagii` opens in
+   Windows Media Player / Photos.
+8. **Convert off.** Untick it, record 30 s, stop. -> A `.webm`,
+   near-instant with no progress phase, plays in a browser.
 9. **Discard mid-save.** Record 60 s with convert ON, Stop, click
    "Discard recording" while the bar is moving. -> A calm "Recording
-   discarded." message (no error styling) and NO file at the chosen
-   path (T-44, fixed round 32); `%APPDATA%/imagii/recordings` empty
-   afterwards. A raw IPC/ffmpeg error toast or a stranded unplayable
-   `.mp4` is a regression.
-10. **Cancel the save dialog.** Record, Stop, Cancel in the native
-    dialog. -> "Recording discarded." toast, no file written,
-    recordings dir empty, nothing in Video Studio's recents.
-11. **Toast actions.** Complete a save. -> Toast reads `Saved N.N MB.`
-    with Show and Edit in Video Studio. Show -> Explorer opens with
-    the file selected. Redo, Edit in Video Studio -> lands in Video
-    Studio with the recording loaded, correct duration, scrubbable.
+   discarded." message (no error styling) and NO file in the recordings
+   folder (T-44); `%APPDATA%/imagii/recordings` empty afterwards. A raw
+   IPC/ffmpeg error toast or a stranded unplayable `.mp4` is a
+   regression.
+10. **Save fails.** Set "Change…" to a USB drive, pull it, record,
+    Stop. -> Card with Retry, "Save as…", "Show in folder" and "Discard
+    recording"; the take still under `%APPDATA%/imagii/recordings`.
+    Cancel in "Save as…" keeps the card.
+11. **Recording card.** After a save: Show in folder -> Explorer opens
+    with the file selected. "Rename…" while the file plays in another
+    app -> a plain-words refusal. "Save as…" to another drive -> the
+    file moves there. Open in Video Studio -> the recording is loaded,
+    correct duration, scrubbable.
 12. **Leave mid-recording.** Start recording, click Home. -> Native
     confirm: "A recording is in progress. Stop and save it before
     leaving? (Cancel keeps recording.)" Cancel -> still recording,
     clock running. Again, OK -> stops and runs the normal save flow;
     the take is kept. (E2E covers the copy and the Cancel branch; OK
     needs the native dialog.)
-13. **Quit mid-recording.** Start recording, close with the X. -> App
-    exits, no orphaned `ffmpeg.exe` in Task Manager, no multi-GB
-    `.webm` partials under `%APPDATA%/imagii/recordings`.
+13. **Quit mid-recording.** Start recording, close with the X. ->
+    Native box "A recording is in progress. Quit and discard it?" with
+    "Keep recording" focused. Keep (or Esc) -> still recording. Quit ->
+    app exits, no orphaned `ffmpeg.exe`, no `.webm` partials under
+    `%APPDATA%/imagii/recordings`.
+13a. **Close the captured window.** Record a game or app window, then
+    close it. -> Toast "The window you were recording closed —
+    recording stopped", then the save dialog. (E2E fires the track's
+    `ended` event itself; only Windows can prove Chromium fires it.)
+13b. **Minimised PiP.** Record with the webcam, minimise imagii for
+    30 s, save. -> Screen and webcam both keep moving in the file.
 14. **OS capture indicator.** Record with the webcam on, Stop. -> The
     Windows "screen is being shared" / camera-in-use indicator clears
     within a second or two. If it lingers, `screenStreamRef` /
@@ -1327,6 +1336,12 @@ existing control's end state is allowed to be.
 - **Video 4i ColorGradePanel ([T-80], verified not changed):** sliders,
   two checkboxes and a button only — no text entry — so its bare
   `onPointerUp={endGesture}` is already correct and was left alone.
+- **Video 4i ColorGradePanel sliders and Reset color ([T-125]):** E2E.
+  video-core.spec.ts "dragging one grade slider right after another, or
+  after Reset, is one undo step" drags Brightness then Contrast with real
+  presses, one Ctrl+Z restores Contrast alone, then Reset, drag, Ctrl+Z
+  keeps the Reset. The key-up end of the gesture has no E2E of its own;
+  the per-slider key is unit-tested in videoStore.test.ts.
 
 
 ## Dispositions — round 49 (T-81 + T-82: two ffmpeg exports that were valid and wrong)
@@ -1777,7 +1792,7 @@ HL-whisper — the whisper binary is not installed in any test environment, so t
 
 - **Captions - setup card ([T-89], copy and path changed):** names `whisper-cli.exe`, says in one line what is manual and what is automatic and that the download goes online, once; "save it exactly here" frames the resources path (kept visible). video-pipelines.spec.ts "the not-ready branch names what is missing..." asserts the exact line, that every `<code>` reads `whisper-cli.exe`, that `whisper.exe` appears nowhere, and the first path ends `whisper-cli.exe`. Main accepts BOTH names: paths.test.ts (new) — either alone resolves, both prefers `whisper-cli.exe`, neither reports the preferred name as the missing path. Red-first: `Expected pattern: /whisper-cli\.exe$/ / Received: ".../resources/bin/whisper.exe"`. DISPOSITION: placing the binary and the 141 MB download are HL-whisper / HL-network; the "Download model" button is still not clicked.
 - **Captions - Size slider (was "Font px") ([T-89], label, readout and accessible name changed):** stored semantics unchanged. video-pipelines.spec.ts "with an SRT restored from a project file..." asserts the label "Size", that "Font px" is gone, the readout for the default (120), three presets (210, 105) and a dragged value (72 -> 270), and the slider's `aria-valuetext`. The accessible name moved from "Caption font size in pixels" to "Caption size" (it claimed pixels). Unit: captions.test.ts `effectiveCaptionPx` / `captionSizeReadout`, with the expected values worked by hand from 1080/288 and the two measurements the T-11 entry recorded from real renders; mutation (derivation returns the raw value) -> 5 named reds, byte-identical restore.
-- **Captions - progress row ([T-89], labels and bar changed):** each phase reads in plain words ("Extracting audio…", "Transcribing…", "Building captions…", "Burning in…", "Done"); a phase with no `percent` is an indeterminate bar (`role="progressbar"`, no `aria-valuenow`, the `.progress-indeterminate` segment, no percentage text). video-pipelines.spec.ts "progress reads in plain words..." sends the events from MAIN on the real channel and asserts all five phases, that six transcribing events in a row never put a number on the bar, that burn-in keeps its real 40% with its Cancel button, and that the upper-cased ids are gone. Main: captionsProgress.test.ts drives the real `runTranscribe` with a fake child — no event but `done` carries `percent`, across 60 engine lines. Red-first: 6 of 7 fail against the old whisperManager (the `Math.random` jitter; no `captioned`). DISPOSITION: the engine's own output is HL-whisper; the fake child is the deepest layer that produces transcribing events. FOUND, NOT FIXED: burn-in's and the MP4 convert's percentages are still positions estimated from encode time (no total duration is known to main); they move monotonically, so they were left, but they are the same family. The row is also not cleared after a cancelled or failed burn-in (it keeps "Burning in… N%" and a Cancel button that reaches nothing).
+- **Captions - progress row ([T-89], labels and bar changed):** each phase reads in plain words ("Extracting audio…", "Transcribing…", "Building captions…", "Burning in…", "Done"); a phase with no `percent` is an indeterminate bar (`role="progressbar"`, no `aria-valuenow`, the `.progress-indeterminate` segment, no percentage text). video-pipelines.spec.ts "progress reads in plain words..." sends the events from MAIN on the real channel and asserts all five phases, that six transcribing events in a row never put a number on the bar, that burn-in keeps its real 40% with its Cancel button, and that the upper-cased ids are gone. Main: captionsProgress.test.ts drives the real `runTranscribe` with a fake child — no event but `done` carries `percent`, across 60 engine lines. Red-first: 6 of 7 fail against the old whisperManager (the `Math.random` jitter; no `captioned`). DISPOSITION: the engine's own output is HL-whisper; the fake child is the deepest layer that produces transcribing events. FOUND, NOT FIXED: the MP4 convert's percentage is still a position estimated from encode time; it moves monotonically, so it was left. (Burn-in's percentage is a measurement since T-107: output time over the probed duration, or an indeterminate bar when the probe fails.) The row is also not cleared after a cancelled or failed burn-in (it keeps "Burning in… N%" and a Cancel button that reaches nothing).
 - **Captions - Burn into video ([T-89], end state changed; was DISPOSITIONED as not clicked):** UPGRADED to E2E — burn-in is ffmpeg only, so it runs for real. video-pipelines.spec.ts "a ranged burn with no cue in its range says so; with a cue it says "burned in"": a project supplies an SRT and two clips, the save chooser is stubbed in main; the clip with no cue in range writes a ~1 s file and toasts "No captions in this range — exported without captions." with its own warning icon and never "Captions burned in"; selecting the clip that holds the cue and pressing the same button toasts "Captions burned in". Layer 5 (`npm run test:media`, "caption burn-in") asserts the `captioned` flag beside the luma reads it must agree with (true on the two painted cases, false on the cue-less window). Red-first: `Received: ["Captions burned in"]`. The IPC handler passes the flag through (captionsBurnIn.test.ts).
 - **Captions - Transcribe / model download toasts ([T-89], copy changed):** "Captions ready (N lines)" via the shared plural helper; "Caption model downloaded". HL-whisper / HL-network for the click paths; `captionsReadyMessage` and `burnInDoneMessage` are unit-tested and the strings are pinned in truthInCopy.test.ts.
 - **Captions - the two explanatory lines ([T-89], copy added):** "Captions are English only." and "Captions burn into the original video, not the platform exports." are always on the panel (before setup, before and after a transcription). Asserted in both captions E2E tests; the old "the model file you choose determines languages" is asserted gone.
@@ -1959,3 +1974,496 @@ filter graphs** (Compile's per-segment graph and the GIF's), so Layer 5 is part 
 - **A cancel in the first moments of a Compile or a cropped GIF finds nothing to kill.** Both now probe the source
   before they spawn, and the job id is registered only at the spawn (a platform export and Reframe already
   behave this way); the window is the length of an ffprobe call.
+
+## T-115 — loading over work, stored pictures, the restore offer (2026-12-22)
+
+| Element | End state | Coverage |
+|---|---|---|
+| "Replace your current work?" dialog: Keep my work (focused), Replace, Enter | Keep leaves the studio as it was; Replace loads | E2E continuity.spec.ts "a second load asks first"; Escape and outside click are the shared Modal contract (home-chrome.spec.ts) |
+| Home - Open project over work | Asks; studios absent from the file reset | same E2E; ProjectIO.test.ts |
+| Video Studio - Clean audio | Same video: back to the cleanup in progress. Another video over edits: asks | E2E "Clean audio keeps the cleanup in progress" |
+| Record - Edit in Video Studio over work; AutosaveRestore - Restore over work | Asks before loading | Asking pinned structurally (interactionWiring.test.ts) and by replaceWork.test.ts; hand-off end state record.spec.ts, restore continuity.spec.ts. Not driven with work present |
+| AutosaveRestore - offer and Later | Previous session only; Later holds for the session | E2E "the restore offer is for the last session only" |
+| Stream Graphics - Import image over 2 MB | Stored as a file; project saves small, reopens with the picture, canvas still exports | E2E "a project with a large imported picture"; assetStore.test.ts |
+| Home - Save project over the size limit; autosave over the limit | Refusal naming the cause; autosave tells once | project.test.ts, autosave.test.ts, autosaveSchedule.test.ts (a 50 MB project is not built in E2E) |
+## Dispositions — round 58 (T-112 + T-98 + T-100: running jobs, batch Cancel, leftovers)
+
+E2E names are in `video-pipelines.spec.ts` "running jobs (T-112 / T-98 / T-100)" unless stated.
+
+- **Video 4t ExportPanel - Export / Cancel (end state changed):** state survives a studio switch, Export stays
+  disabled while its batch runs, Cancel stops that batch only, Canceled rows are neutral and leave no file.
+  E2E: "leaving the studio and coming back", "a Cancel landing between two jobs", and the T-84 multi-job test.
+- **Video 4p ClipKit - button / Cancel (end state changed):** survives a studio switch; Cancel stops the kit
+  only, thumbnails included, while an Export batch keeps running. E2E "Clip Kit keeps running across
+  studios", which also selects a second clip: the button names the clip being made and keeps its Cancel.
+  SRT-left-out toast in plain words: E2E "a canceled
+  burn-in says so".
+- **Video 4a Importer - conversion progress bar + Cancel (NEW):** measured percentage, survives a studio
+  switch, Cancel returns to the empty importer; Choose file is disabled while converting. E2E "an import
+  conversion shows a measured percentage". Real-ffmpeg: Layer 5 "cancelled work leaves nothing half-written".
+- **Video 4o Captions - transcribe Cancel (NEW) + stopped label:** E2E "Transcribe has a Cancel" (also the
+  replaced-video drop). HL-whisper: the engine is not installed, so main's three handlers are stood in;
+  main's real cancel latch is unit-covered in `cancelSentinel.test.ts`.
+- **Video 4o Captions - burn-in Cancel (end state changed):** the bar clears and reads "Burn-in canceled". E2E
+  "a canceled burn-in says so".
+- **Video 4j HighlightPanel Scan / Cancel, 4g chat log box (end state extended):** survive a studio switch.
+  E2E "a highlight scan and a pasted chat log".
+- **Video 4k ReframePanel - progress (label changed):** phases in words, no percentage before rendering. E2E in
+  the existing reframe cancel test; unit `videoJobs.test.ts`.
+- **Video 4l GifPanel / 4m CompilationPanel - buttons (end state extended):** running state now survives a
+  studio switch. Store-backed; no dedicated E2E for the switch (same mechanism as Export).
+- **Audio ExportDialog - Export / Cancel (end state changed):** survives leaving the studio, one continuous
+  labeled bar, "Canceled" / "Failed" on the row. E2E `audio.spec.ts` "Cancel on a long render".
+- **Audio WaveformView - format readout (text):** E2E `audio.spec.ts` import test reads "WAV".
+- **Closed from round 57:** a cancel during the Compile / cropped-GIF probe now latches.
+- **Video 4n PipPanel - Composite / Cancel running state (T-100 follow-up):** the picks, the folder, the
+  running bar (no number: a composite has no measured progress) and Cancel survive a studio switch, and
+  Composite stays disabled while its job runs. E2E `video-pipelines.spec.ts` "picks both inputs, composites
+  them for real, and cancels a long one"; unit `videoJobs.test.ts`. A Cancel while the base video is still
+  being probed starts no encode: unit `leftovers.test.ts`.
+
+## Dispositions — T-108 (Record: the take is kept until you save or discard it)
+
+Supersedes the earlier "Cancel discards it" rows for the Record save dialog and the "nothing left behind" end
+state of a failed convert.
+
+- **Record - Start recording:** disabled while setup is in flight. record.spec.ts "Start is off while setting
+  up, asks for a gameplay bitrate, and a closed window stops the take" (also asserts the
+  `videoBitsPerSecond` handed to MediaRecorder, and the `ended` toast and card). HL: the real window-close
+  event (HAND-TEST 13a).
+- **Record - Stop (button and Esc):** ends on the save dialog; closing it shows the kept card. "cancelling the
+  save dialog keeps the take..." stops with Esc and asserts the file survives a second Esc.
+- **Record - kept card: Save recording / Retry, Show in folder, Convert to MP4 checkbox, Discard recording:**
+  Save writes a probed file with a duration after a trip to Home and back; "a convert that really crashes...
+  keeps the take to retry" drives the failure copy with the kept path, Show in folder (HL-shell: the recorded
+  call) and Retry to a real mp4. The checkbox is the Output card's own control, persisted the same way.
+- **Record - Discard recording (card and mid-convert):** asks "Discard this recording?"; both answers driven
+  on both surfaces.
+- **Record - native save dialog:** titled "Save recording". HL-dialog for the chrome; the options object is
+  asserted.
+- **Window X and app quit with an unsaved take:** "closing or quitting with an unsaved take asks first..."
+  drives `BrowserWindow.close()` and `app.quit()` with the native box stubbed in main: Keep leaves window and
+  file, Quit closes and reaps. Unit: recordingStream.test.ts (buttons, default, message). HL-dialog for the
+  box itself (HAND-TEST 13).
+- **Mid-take write failure:** "a disk that fills mid-take stops the recording and keeps what was captured"
+  (main's append handler throws ENOSPC on the third chunk; Retry writes a probed file).
+## Dispositions — T-111 (the audio mix bus, levels and the Fix Wizard)
+
+- **Audio - Fix Wizard - questions and answer buttons (changed: four questions):** hum is its own question
+  ("I don't know, or no hum" / 60 Hz / 50 Hz), off unless a frequency is picked. "A little" noise applies Light;
+  music gets Light (never Aggressive) and a -14 target. audio.spec.ts "Fix Wizard reconfigures Cleanup and
+  Levels…" drives every run through the hum question and reads the panels; `fixWizard.test.ts` runs all 54
+  combinations. home-chrome.spec.ts "Modal contract (FixWizard)".
+- **Audio - Levels - loudness target box (changed: a draft, settled on blur or Enter):** audio.spec.ts "every
+  Levels control writes through to the chain" types it key by key, sees -2 settle at -5, and junk keep the
+  previous number. Unit: `audio.test.ts` (`clampLufsTarget`), `audioLufsClamp.test.ts` (the IPC clamp).
+- **Audio - Levels - Manual gain slider (behavior changed):** applied to the finished audio. Layer 5 measures
+  -6 dB as 5-7 LU quieter with Even volume on, with and without a second track.
+- **Audio - Export with a silent take (new toast):** audio.spec.ts "a silent take with Even volume on still
+  exports, and says why it was not levelled". Layer 5 covers the bytes.
+- **Audio - Second track - Duck under your voice:** the "dips whenever you talk" line shows only while it is on
+  (audio.spec.ts). Layer 5 covers voice level and export length, ducked and unducked.
+- **Audio - Re-attach to video with cuts (behavior changed):** Layer 5 on a variable-frame-rate and an
+  odd-sized recording.
+- **Audio - Cleanup - strength buttons / Custom noise-floor hint:** filter values and hint text changed; end
+  states unchanged (audio.spec.ts). Layer 5 "a stronger noise setting removes more noise".
+
+## T-110 — nothing goes online unasked (2026-12-22)
+
+- **References - Mood boards - "Refresh thumbnails" (NEW, shown only while a board is missing one):**
+  references.spec.ts "a cleared thumbnail shows a placeholder, refuses the canvas, and refreshes": offline
+  error toast with the placeholder kept, then the success toast and the picture decoded; the button goes.
+  Only MAIN's thumbnail transport is stood in. Unit: `moodboard.test.ts`.
+- **References - mood-board tile (changed):** a missing file is a "No thumbnail" placeholder, never the
+  remote address; same test asserts the renderer requested nothing over http(s). Replaces the T-79 fallback.
+- **References - "-> Canvas" (changed):** refuses with "This picture isn't cached yet" when the file is gone;
+  otherwise the layer holds a stored copy (same test; "a saved item goes to the canvas…").
+- **References - result Save (changed, T-76):** a picture already on the board toasts `Already on "X"`,
+  not `Saved to "X"`; the board keeps one item and no undo step is added. references.spec.ts "saving a
+  result with no board yet..." saves twice and asserts both toasts; `referencesStore.test.ts` and
+  `moodboard.test.ts` cover the undo stack and simultaneous saves.
+- **References - result Save (changed):** a failed save toasts the board name and the cause (first-save
+  test). Thumbnail bytes are stood in because only `https:` is fetched.
+- **References - board Create / Rename (failure toast, NEW):** DISPOSITION: the call is asserted
+  structurally (`failurePathLanguage.test.ts`); no E2E forces those two writes to fail.
+- **Home - Open project (changed):** web-address layers and files over 100 MB are refused with their own
+  sentence: `projectValidation.test.ts`. The open dialog itself is HL-dialog.
+
+## Dispositions — T-119 (platform presets and the kit)
+
+- **Video 4t ExportPanel - platform checkboxes:** now six platforms (YouTube Shorts added)
+  plus custom presets; `video-pipelines.spec.ts` checks and unchecks all six. The card's
+  frame rate follows the source up to 60: `presetTablesInSync.test.ts` (grid and encoder
+  agree), Layer 5 "a 60 fps source exports at 60 fps".
+- **Video 4p ClipKit - button:** "Clip Kit (6 + thumbs)", or 5 on a vertical clip. The queue
+  (Short from any clip; vertical keeps X / Facebook's shape, skips YouTube 1080p) is pinned in
+  `clipKit.test.ts`; the full six-file run and 1280x720 thumbnails in `video-pipelines.spec.ts`;
+  cropped thumbnail pixels in Layer 5. The bundled captions file (T-122): video-pipelines.spec.ts "the kit's .srt
+  is timed for the clip..." asserts its first cue time on a clip with a non-zero In at 2x, then selects a clip with
+  nothing said and asserts the toast "No captions fall inside this clip, so no captions file was added to your Clip
+  Kit." (on the success toast, the only one about captions) and that no `.srt` is in that folder. With burn on
+  (T-123), "with \"Burn captions into exports\" on, the kit adds no .srt..." asserts six MP4s and no `.srt`, the
+  "Captions are burned into the videos..." toast, and on a silent clip "...the videos were saved without them.";
+  both specs assert the button title (", with a captions file" / ", with captions burned in"); sentence selection
+  in `captions.test.ts`; the handler's refusals are in `captionsCopySrt.test.ts`. DISPOSITION: the vertical-clip success toast and label
+  have no E2E; the deepest layer covered is the queue unit test.
+- **Video 4t ExportPanel Presets / OutputPreview platform selects:** gain the Shorts option
+  from the same `ALL_PLATFORM_IDS` list (pinned by `presetTablesInSync.test.ts`).
+- **Hook badge (not interactive):** window start is unit-tested in `HookIndicator.test.ts`.
+
+## Dispositions — T-114 (2026-12-22)
+
+All `image.spec.ts` "Image Studio — T-114" unless named. No HL rows.
+
+- **Image · Transformer handles on an imported picture (resize):** "an imported image has handles the moment
+  it lands, keeps them across tools, and resizes" (also: handles survive R then V, accent colour, corner keeps
+  shape). A locked layer gets no handles.
+- **Image · Properties W / H number fields (NEW; text has W only):** the image test types both and reads the
+  stage node; the text W is typed in "layer rows select by keyboard...".
+- **Image · Properties stroke / stroke px on Line and Pencil (NEW for those types):** "layer rows select by
+  keyboard, and line and pencil strokes can be edited".
+- **Image · Layer row name button (NEW):** same test, focus + Enter, `aria-pressed`. Mouse select of the row is
+  the existing layer-panel test.
+- **Image · Blank canvas button (start screen and import strip), dialog preset buttons, Width, Height,
+  See-through checkbox, Create, the size refusal (NEW):** "blank canvas: preset and custom sizes; removing the
+  last layer keeps the tools" (preset, custom, refusal text, Undo, the last layer removed). The same test
+  checks See-through (background node transparent) and Close; Escape and scrim are the shared Modal, covered
+  by the Templates dialog test.
+- **Image · + Add text (ink follows the background):** "new text is readable on a dark template and on a white
+  blank canvas".
+- **Image · studio scroll below lg / short windows:** "a 1024x640 window: nothing paints over the panels and
+  Export can be scrolled to", run at 1024 and at 1008 (below lg).
+- **References · board row name button (NEW):** references.spec.ts "mood boards: create by button and by
+  Enter, select, delete (dismiss then accept)", focus + Enter.
+- **Image · Undo of the first canvas step:** now leaves an empty canvas with its tools, not the start
+  screen (home-chrome.spec.ts global Undo order).
+
+## Dispositions — T-113 (wrong-file bugs in Video Studio)
+
+E2E names are "T-113: ..." in `video-core.spec.ts` unless stated.
+
+- **Video 4q - "+ Add text" (default changed to `#ffffff`):** video-pipelines.spec.ts "\"+ Add text\" then Export
+  is accepted and reaches the encoder". On Linux the bundled ffmpeg has no drawtext, so the end state there is
+  the encoder's refusal of that filter; a written file is asserted on win32 only.
+- **Video 4q - Color (changed: native colour picker, was a text box):** "text overlays: add, edit every field,
+  remove" and the preview test. The picker's popup is the OS's; the value is set on the input.
+- **Video 4q - Font menu (changed: seven fonts, each a real file):** preview test (CSS family); `filters.test.ts`
+  and Layer 5 (the font file in the graph). Glyph pixels in each font: win32 only, no test.
+- **Video 4q - Size, X, Y and time fields (changed: draft, saved on blur or Enter):** "typing a number into a
+  field never rewrites it mid-typing"; `clampDraft.test.ts`. The same component serves the PiP width and margin
+  (PiP test) and the two chat-spike fields (ChatHighlightPanel tests).
+- **Video 4h - Output preview text (new):** "\"+ Add text\" shows on the output preview, and only inside its
+  time window": text, colour, family, position, hidden outside the window.
+- **Video 4c - Play clip (new button) and clip selection seeking:** "selecting a clip jumps to its In, and Play
+  clip stops at its Out".
+- **Video 4c/4e - Space, I, O, `,`, `.` (now studio-wide):** "Space, I, O and frame keys work from anywhere in
+  the studio" (also: a text field and an open dialog keep them); `transportKeys.test.ts`. The open tutorial
+  coachmark blocks them by the same flag; no test of its own.
+- **Video 4e - Trim handles (now sliders):** "the trim handles are sliders"; the drag tests, unchanged in
+  behavior.
+- **Video 4k - Export with no folder (behavior changed):** video-pipelines.spec.ts "asks for a folder when none
+  is chosen" (backing out, then picking).
+- **Video 4k - Watermark field and position (now saved as changed):** video-pipelines.spec.ts "clearing the
+  watermark field is remembered" and the T-49 relaunch test.
+- **Video 4g - Find chat spikes (merge changed):** `chatLog.test.ts`; the existing panel tests.
+
+
+## Dispositions — T-117 (names, outputs, refusals)
+
+- **Video 4c - "+ Add clip" (naming changed):** takes the lowest "Clip N" not in use, and a clip added by hand is
+  never retired by a highlight scan: `videoStore.test.ts` "default clip names are never reused while in use",
+  `clip.test.ts`. The button's E2E rows are unchanged.
+- **Video 4k - Export / Clip Kit, 4g - GIF, Compile, Reframe, PiP (a repeat no longer replaces the file):**
+  media.spec.ts "a second job never overwrites the first" (two runs, two files, the first byte-identical);
+  `paths.test.ts`; the Clip Kit folder in `frame.test.ts`.
+- **Video 4k - Export refusal (negative):** `videoCropPayload.test.ts` "video:exportBatch refuses what it must not
+  write" asserts the exact toast sentence for a path-shaped file name and for a damaged crop, and that no job ran.
+  The panel cannot build a bad file name, and a damaged crop needs a hand-edited project, so there is no E2E.
+- **`addScannedClip` is now the only range-to-clip store action;** the `addClipFromRange` mentions in older rows
+  above are history.
+
+## Dispositions — T-109 (the shell's guards)
+
+- **Renderer-crash dialog ("imagii had a problem and reloaded." / OK, Show recording):** shell.spec.ts "a
+  crashed renderer reloads, says so, and keeps the recording" crashes the real renderer with the native box
+  stubbed in main, then reads the reloaded page and the kept file. HL-dialog for the box itself. The
+  "keeps running into a problem" variant (Close imagii / Try again) and Show recording (OS shell) are not
+  driven; `shellHardening.test.ts` is the layer under them.
+- **Second launch:** shell.spec.ts "a second launch quits and leaves one window" (the raise-to-front itself
+  is window-manager behavior; the `focus()` call is asserted).
+- **Dropping or following a link away from the app (refused) and the Copy buttons under the permission
+  list:** shell.spec.ts "the window cannot be navigated away, and Copy still reaches the clipboard".
+- **Ctrl +, Ctrl -, Ctrl 0 (packaged app only, replacing the menu):** `shellGuards.test.ts`
+  (`zoomLevelForKey`). The packaged wiring is HL (E2E runs unpackaged); driven once by hand against an
+  `electron-builder --dir` build with native input events.
+
+## Dispositions — T-118 (captions sized in pixels, and on exports)
+
+- **Video - Export - "Burn captions into exports" checkbox (NEW, shown only when the video has a
+  transcript):** video-pipelines.spec.ts '"Burn captions into exports" puts the transcript...' opens a
+  project with an SRT, exports one TikTok file unchecked and one checked, and reads changed pixels in the
+  lower fifth; then deletes the SRT and asserts the plain-words toast. Absence without a transcript is
+  asserted in the not-ready captions test.
+- **Video - Clip Kit button (title says ", with captions burned in" when the box is on, T-123):** title asserted in the same
+  spec; the jobs carrying the transcript are pinned by clipKit.test.ts. The kit's captioned files are not
+  rendered in E2E; the same runner is driven by Layer 5 "captions on exports".
+- **Video 4o Captions - Size slider (range 24-160 px, readout "N px tall on the exported video") and the four
+  style presets (values changed):** same spec as before, new values.
+- **Video 4o Captions - explanatory line (copy changed):** says which button captions the original and which
+  box captions the exports; truthInCopy.test.ts and the not-ready E2E.
+- **Toast "No captions fall inside the clip's time range...":** `captionsSkippedMessage` unit test and the
+  `captionsSkipped` flag in Layer 5; the toast itself is not driven.
+
+## Dispositions — T-120 (Compile, GIF and Reframe run the clip the user built)
+
+- **Video 4m Compile card - per-clip verdict line (new, read-only):** video-pipelines.spec.ts "gif: a 20 s clip at
+  2x…" draws a 1:1 crop and reads the trimmed-height sentence in the list "Clips that lose picture"; the wording is
+  the export grid's (`presets.test.ts` "evaluateSuccess picture only").
+- **Video 4m CompilationPanel - Compile N clips (end state changed):** speed (picture and sound), colour, text,
+  zoom, shake, crop and watermark now reach the file. media.spec.ts "Compile and Reframe run the clip the user
+  built"; `videoCropPayload.test.ts` for the IPC gate. Text and watermark pixels need `drawtext` (win32), so here
+  they are covered by the shared builder's own tests.
+- **Video 4k ReframePanel - Reframe to 9:16 (end state changed):** same recipe; the file is
+  `<source>_<clip>_vertical_<position>.mp4`. media.spec.ts, and the existing E2E reads the new name.
+- **Video 4k ReframePanel - crop note (new, read-only):** says the strip comes out of the clip's crop, or that a
+  crop already 9:16 or narrower makes the three positions alike. Same E2E; the narrow-crop sentence is not driven.
+- **Video 4l GifPanel - Speed select and long-GIF warning (changed):** starts at the clip's speed (a clip speed not
+  in the list is added to it); the warning measures the GIF. Same E2E; `presets.test.ts` "gifRunsLong".
+- **Video 4l GifPanel - Export GIF ([T-124], end state changed):** the GIF now carries the clip's colour, text,
+  zoom, shake and the saved watermark as well as its crop, at the panel's speed. media.spec.ts "a GIF runs the
+  clip the user built" (grade, zoom, shake, speed); video-pipelines.spec.ts "gif: the crop drawn for the clip
+  reaches the GIF" proves the panel hands over the clip. Text and watermark pixels need `drawtext`: a win32-gated
+  Layer 5 case, plus `gif.test.ts` for the graph.
+
+## Dispositions — T-116 (renderer-wide focus, names, states, toasts, landmarks)
+
+Markup-wide rules (every field has `.input` and a name; chosen buttons carry `aria-pressed`/`aria-current`;
+one `ProgressBar`; hover actions appear on focus; one heading per dialog; one `<main>` and focusable `<h1>`
+per page; one filled button per view) are read from the source by `inputClass.test.ts` and
+`accessibleMarkup.test.ts`. Existing rows' end-state specs still drive the same controls.
+
+- **Record - Start recording, disabled with no source (T-116 follow-up):** the button is never
+  silently off; the line "Pick a screen or window above, then Start recording turns on." sits under
+  it until a source is chosen. record.spec.ts asserts the line beside the `toBeDisabled` check.
+- **Video - Export as GIF panel copy (T-124 follow-up):** the panel says the GIF keeps the clip's
+  crop, color, text and effects plus the watermark, the same promise Compile and Reframe make.
+  `truthInCopy.test.ts` reads the sentence; Layer 5 "T-124" proves the grade reaches the GIF.
+
+- **All - keyboard focus ring (NEW, global):** references.spec.ts canvas test asserts a ring on a tabbed-to
+  button. Its look on other controls, the accent-coloured native checkboxes/sliders/scrollbars and the field
+  borders are CSS, pinned by the stylesheet test; not pixel-asserted.
+- **All - change of page focuses the `<h1>` (NEW):** home-chrome.spec.ts '... focuses its heading, and the
+  first page does not (T-116)', all five studios and back, plus Home centred at 3840 wide.
+- **All - action toast "Show in folder" / "Edit in Video Studio" (no timer now) and "Dismiss" (NEW):**
+  video-pipelines.spec.ts gif test: still there after 10 s, gone on Dismiss. "Edit in Video Studio" closing
+  its own toast: `savedToast.test.tsx`.
+- **Video - Export queue bar (now a named `progressbar`):** video-pipelines.spec.ts T-84 failed-export test
+  (value, red tone, 100 on success).
+- **Video - Captions, Reframe, PiP, Importer bars; Audio export bar:** existing specs by role.
+- **Video - Highlight scan bar, Captions model download bar; Record saving bar (now `progressbar`s):** role
+  declared once in `ProgressBar.tsx`; these three instances are not asserted by role. The model download is
+  live network.
+- **Video - preview column stays in view (NEW layout):** video-core.spec.ts '... Export stays reachable
+  (T-116)' at 1920x1080 and 2560x1440.
+- **References - mood board "Add to canvas" (renamed from "-> Canvas", revealed on focus):** references.spec.ts
+  tabs to it, checks it is visible, presses Enter. The search result "Save" overlay shares the class; its
+  results need live network (source test only).
+- **Tutorial - step text (`aria-live`):** home-chrome.spec.ts Video tutorial run. The reduced-motion scroll
+  is source-pinned only (HL: OS preference).
+- **aria-pressed / aria-label additions:** source tests; the screen-reader output itself is HL.
+- **Video - Player keyboard area (now named "Video preview"):** existing transport specs.
+- **Audio - all eight mix sliders: Noise floor, Reduction, Manual gain, second-track Gain, Threshold, Ratio,
+  Attack, Release ([T-78], undo behavior changed):** one drag or one arrow tap is one undo step. audio.spec.ts
+  "dragging any mix slider is one undo step, and two drags are two" really drags each, presses Ctrl+Z with the
+  slider still focused, and reads the pre-drag value.
+- **Stream Graphics - Layer opacity slider ([T-78], undo behavior changed):** image.spec.ts "one drag of the
+  opacity slider is one undo step, and two drags are two" (Ctrl+Z, then the header Undo button).
+- **All studios - Ctrl+Z / Ctrl+Y from a focused slider, tick box or radio ([T-78], changed):** now undoes and
+  redoes; typed fields still keep their own. `useUndoRedoHotkeys.test.ts`; driven by the two specs above.
+- **Stream Graphics - Properties typed fields: Name, x, y, W, H, Rotation, Fill, Stroke, Stroke px, Text, Size,
+  Color ([T-126], undo behavior changed):** one visit to a field is one undo step, ended by leaving it or Enter
+  (in Text, Enter is a new line). image.spec.ts "a typed layer name is one undo step" drives Name through Tab,
+  Enter and Ctrl+Z; `canvasStore.test.ts` covers the store. The other fields share the same `endsOnLeave` wiring
+  and have no undo test of their own.
+- **Video Studio - text overlay fields ([T-126], undo behavior changed):** one field edit is one step; Enter ends
+  it. video-core.spec.ts "a typed caption is one undo step, and Enter ends it"; `videoStore.test.ts`.
+- **Video Studio - clip name, speed slider and Reset, trim handles, text overlay fields ([T-128], undo behavior
+  changed):** leaving a control ends only its own undo step, so a slider drag begun while another control has focus
+  is one step. video-core.spec.ts "a speed drag begun from the name field is one undo step" drives the name box,
+  a real speed drag, Ctrl+Z, then keyboard Reset and an arrow press as two steps. The trim handles and overlay
+  fields share the keyed end; no drag-from-focus test of their own.
+
+
+- **Image / Video / Audio / References - studio hotkeys under a tutorial coachmark ([T-75]):** image.spec.ts
+  "T-75: studio hotkeys are inert under an open tutorial coachmark" drives Delete, Backspace, R/O/L/P and
+  Ctrl+Z under the tour (canvas and tool unchanged), `?` still toggling the shortcut list, then the same keys
+  after the tour closes. Video transport keys and the other studios' Ctrl+Z share the same
+  `hasDialogClaim()` reader; no test of their own.
+- **Stream Graphics - Ctrl+V paste under a tutorial coachmark or dialog ([T-127], changed):** adds no layer
+  while either is open, and pastes once it closes. image.spec.ts "T-127: Ctrl+V adds no layer under a
+  tutorial coachmark or dialog, and pastes once it closes" (real Electron clipboard image and a real Ctrl+V;
+  coachmark and Blank canvas dialog).
+
+## Dispositions — T-77 (the app behind a dialog is inert)
+
+- **Any dialog or coachmark open - the studio behind it:** inert and out of the
+  accessibility tree until the last one closes. E2E home-chrome.spec.ts "T-77 …"
+  reads the tree for the coachmark, the `?` overlay stacked over it (closing the
+  overlay does not release) and the overlay alone, and checks focus returns to
+  the opener; useFocusTrap.test.ts pins the claim count in both close orders.
+- **Toasts while a dialog is open:** outside the inert root, so still announced
+  and pressable; the same E2E checks where the toaster mounts.
+
+## Dispositions — T-103 (sample text notice, Include in export)
+
+- **Image - Properties - "Include in export" checkbox (NEW, every layer):** image.spec.ts "unchecking
+  Include in export leaves an ordinary layer out of the file" (the accent bar's pixel reads as plain
+  background, the Layers row gains the hint tag) and "checking Include in export keeps a hint layer in the
+  file" (the face guide's red is in the pixels, the tag goes). The same test hides the layer and reads
+  "This layer is hidden, so it won't export either way." Unit: `canvasStore.test.ts` (one undo step;
+  retyping never overrides the choice), `ProjectIO.test.ts` (survives save and load). Red-first: the
+  checkbox did not exist.
+- **Image - Export button, "Export anyway" (label changes while sample text remains):** image.spec.ts "a
+  fresh template says which sample text is still there, and retyping clears it": the notice names Title,
+  the button saves a file, retyping removes notice and label; a three-layer template names all three.
+  Unit: `canvas.test.ts` (which layers count, the sentence), `templateTruth.test.ts`.
+- **Image - Thumbnail variants dialog (notice added, no new control):** the same E2E reads the sentence in
+  the dialog.
+- **DISPOSITION, projects saved earlier:** no `sample` flag, so no notice; mood-board references from
+  before round 55 carry no `hint` and still export (indistinguishable from the user's own pictures, so no
+  migration). Include in export leaves either out by hand.
+
+## Dispositions — T-134 (thumbnail file size and the JPG nudge)
+
+- **Image - Export card, file size readout (NEW, display) and "Use JPG" button (NEW):** image.spec.ts
+  "T-134: the dialog says the file size, and offers JPG when a thumbnail PNG is over 2 MB" fills a template
+  with a noise picture, reads the size and the sentence, clicks Use JPG (format reads JPG, quality 90%,
+  focus moves to the format select, the sentence goes), exports, and the written JPG is within 10% of the
+  readout; the quality slider then changes the readout. Unit: `ExportDialog.test.ts` (blob bytes, the
+  stale-result guard since T-136,
+  KB/MB wording, the 2,000,000 threshold, shape). Red-first: no readout element, none of the functions.
+- **DISPOSITION, not driven end to end:** the "Try a lower Quality or a smaller Scale." sentence (a JPG
+  over 2 MB) and the emote pack's "in all" total; the sentence is pinned in the unit test.
+
+## Dispositions — T-129 (Reframe layout "Facecam over gameplay")
+
+- **Video 4k ReframePanel - "Facecam over gameplay" button (NEW):** video-pipelines.spec.ts 'reframe: "Facecam
+  over gameplay" stacks the two boxes…' (`aria-pressed`, the boxes appear, Center hides them and choosing the
+  layout again brings them back where they were). The export writes `<source>_<clip>_vertical_stacked.mp4`;
+  the test reads red from its top third and green below. media.spec.ts "Reframe stacks the facecam over the
+  gameplay".
+- **Video 4a Player - Facecam and Gameplay boxes, drag and resize (NEW):** same E2E, real mouse: both boxes are
+  dragged (the exported pixels prove it), one drag is one undo and redo step, and a corner resize of the Facecam
+  box keeps the slot's shape. Resizing the Gameplay box shares the code and has no drag of its own. Like the
+  crop rectangle, the boxes are pointer-only.
+- **Video 4k Output preview - stacked picture and its sentence (changed):** same E2E reads the canvas (red over
+  green) and, on YouTube, the line that says to pick a vertical platform. Since T-138 the
+  9:16 platform exports and Clip Kit use this layout too (below).
+
+## Dispositions — T-138 (stacked layout in platform exports)
+
+- **Video 4t ExportPanel - Export button, stacked clip (changed):** the video-pipelines.spec.ts "Facecam over
+  gameplay" case ticks TikTok, sees no "Wrong shape" on the grid, presses "Export 1 file" and reads red in the
+  top third and green below from the written file. media.spec.ts "Platform exports keep the stacked layout".
+- **Video 4p Clip Kit button, stacked clip (changed):** no new control; media.spec.ts runs the six jobs
+  `buildKitQueue` builds and reads which are stacked. The button's own run is the existing Clip Kit E2E.
+- **Video 4k Output preview sentence (changed):** read by the same facecam E2E.
+- **Video - Export pre-flight and grid verdicts (changed):** `ExportPanel.test.ts` and `presets.test.ts`
+  "stacked layout" cases; the grid's also in the E2E above. No E2E opens the pre-flight on a stacked clip.
+
+## Dispositions — T-133 (platform UI safe zones)
+
+- **Video - Player - "Crop guides" checkbox (now also shades what TikTok, Reels and Shorts cover, and follows
+  the manual crop):** video-core.spec.ts "T-133: ..." ticks TikTok, checks the guides, reads the "TikTok"
+  label and the shaded box against the picture, applies a 16:9 crop and sees the box shrink, then unticks
+  TikTok and sees the shading go. Unit: `safeZone.test.ts`. A custom preset built on a short-form platform is
+  unit-covered in the pre-flight (`ExportPanel.test.ts`); its shading has no E2E of its own.
+- **Video - Export pre-flight modal (new "text under app buttons" case, same Cancel / Export anyway):** the
+  same test reads the title and the line naming the overlay, and Cancel closes it. Export anyway runs the
+  queue through the same handler the crop case drives in video-pipelines.spec.ts.
+- **Video - "+ Add text" (starts at 60% down, T-137):** the same test reads the preview's `top: 60%`;
+  `ExportPanel.test.ts` holds that position clear of all three platforms.
+- **T-137 (top band):** the same E2E reads a "TikTok" label on each band, checks the clear area starts 6% down,
+  then puts the text at 0.02 and reads the "app titles" dialog and its line; it also ticks Shorts and reads
+  the joined "TikTok, Shorts" labels. Shorts' and Reels' figures and the both-lines corner case are
+  unit-covered.
+
+## T-130 — recordings save themselves
+
+All in `tests/e2e/record.spec.ts` against real files; only the OS dialogs are stubbed, in main.
+
+| Element | End state covered |
+|---|---|
+| Stop / Esc (auto-save) | the file is in the recordings folder, no save dialog opened, the card names it |
+| Output "Change…" | folder picker stubbed: path on screen, `recordings.outputDir` in config.json, the next take lands there. The dialog itself is an OS boundary |
+| Recording card "Open in Video Studio" | Video Studio shows the file, both from "Recording saved" and "Last recording" |
+| Recording card "Show in folder" | the exact path reaches `shell.showItemInFolder` (OS boundary past that) |
+| Recording card "Rename…" (dialog field and "Rename") | file renamed on disk, recents repointed; a taken name is refused and the other file is untouched. Bad names: `recordings.test.ts` |
+| Recording card "Save as…" | closed dialog leaves the file; a chosen path moves it. Cross-drive copy is not driven (needs a second volume) |
+| "Last recording" card | shows after leaving and returning; gone after the files are deleted and the window is refocused |
+| Kept-take card "Retry" / "Save as…" / "Show in folder" | unwritable folder, then success; closed dialog keeps the take; failed convert keeps it |
+| Toast "Open in Video Studio" (save finished off the page) | Video Studio shows the file |
+
+
+## Dispositions — T-131 (Even volume on video export)
+
+- **Video - Export panel - "Even volume" checkbox (NEW, every layer):** export.spec.ts "Even volume follows
+  short-form platforms until the user sets it, then keeps their choice" (off on a wide platform, on when
+  only TikTok is ticked with nothing written, then `export.evenVolume` false and true on disk). The files:
+  media.spec.ts "Even volume on video export (real ffmpeg, T-131)" (export, 2x, Clip Kit job, Compile,
+  loudness measured with ebur128). Unit: `presets.test.ts` (the default), `filters.test.ts` (the one
+  `-af`), `videoCropPayload.test.ts` (Compile refuses a non-boolean).
+
+## Dispositions — T-139 + T-140 (watermark clear of app buttons; Reframe follows Even volume)
+
+- **Video - Export panel - "Watermark position" select (changed: on short-form files the corner moves in):**
+  the select itself is driven as before (video-pipelines.spec.ts). The placement is in the files:
+  media.spec.ts "... (T-139)" for a TikTok export and a Reframe (win32-gated, drawtext); the margins are
+  unit-covered in `safeZone.test.ts` and `clipKitWatermark.test.ts`. The new line under the field is copy.
+- **Video - Export panel - "Even volume" checkbox (now followed by Reframe):** the file is media.spec.ts
+  "Reframe with Even volume ..." (ebur128). That the Reframe button sends the box's value is
+  video-pipelines.spec.ts "reframe: the three positions ..." (the file comes out at 48 kHz). IPC refusal of a
+  non-boolean: `videoCropPayload.test.ts`.
+
+## T-132 — global hotkeys and markers
+
+`tests/e2e/record.spec.ts` "... (T-132)", two tests. Registration is the real one; the callbacks are captured
+in main because Playwright cannot press a global shortcut.
+
+| Element | End state covered |
+|---|---|
+| Global Ctrl+Shift+F9 (stop) | **HL: the OS key press.** Its callback stops the take and the file is saved; registered only while recording (`isRegistered`). IPC half: `recordingStream.test.ts` "the stop key asks the renderer to stop" |
+| Global Ctrl+Shift+F8 (marker) | **HL: the OS key press.** Its callback raises the on-screen count and the saved `.markers.json` holds two times. IPC half: `recordingStream.test.ts` "writes the marker times beside the saved file" |
+| "Hotkey is off" notice | a key reported as taken is named while recording |
+| Video Studio "Make clips from N markers" | two clips; the offer goes away; one Undo removes both and brings it back |
+
+
+## Dispositions — T-141 (Reframe levels by default)
+
+- **Video - Reframe panel - "Reframe to 9:16" (changed: levels unless Even volume was switched off):**
+  video-pipelines.spec.ts "reframe: the three positions ..." leaves the box unticked and unset and gets a
+  48 kHz file. A saved off or on is `readEvenVolume.test.ts`; the levelled audio itself is media.spec.ts
+  "Reframe with Even volume ...".
+- **Video - Reframe panel - sound line with "Keep original sound" / "Level the sound" (NEW buttons):** the
+  same E2E clicks "Keep original sound" (Export box unticks, file at the source's 44.1 kHz), then "Level the
+  sound" (box ticks, file at 48 kHz).
+
+## Dispositions — T-142 (crop guides on a stacked clip)
+
+- **Video - Player - "Crop guides" checkbox (now drawn on the two boxes for a "Facecam over gameplay" clip,
+  with the line "Guides follow the Facecam over gameplay layout"; 9:16, 1:1 and 4:5 hidden):**
+  video-core.spec.ts "T-142: ..." ticks TikTok, sets the layout, checks the ratio guides go and the line
+  shows, matches each outline to its box and reads each shaded band, then picks Center and sees the ratio
+  guides return. Unit: `safeZone.test.ts`.
+- **Video - Export pre-flight on a stacked clip:** the same test opens it on text at the top of the frame
+  and reads the line, then Cancels. Unit: `ExportPanel.test.ts`.
+
+## T-143 — live preview while recording
+
+`tests/e2e/record.spec.ts` against a real desktop capture. The webcam is a canvas stream (no camera in a
+container); a real camera stays a hand-test.
+
+| Element | End state covered |
+|---|---|
+| Screen preview | stream attached, playing, `videoWidth > 0` during a take, and again on a second take |
+| Webcam preview | the same with the webcam on; absent when there is no camera, or when it cannot join the take (and the camera track is ended) |

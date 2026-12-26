@@ -1,32 +1,32 @@
-import { useRef, useState } from 'react'
+import { ProgressBar } from '../../components/ProgressBar'
+import { useState } from 'react'
 import { nanoid } from 'nanoid'
 import toast from 'react-hot-toast'
+import { useVideoJobs } from './store/videoStore'
 import { OutputDirLabel } from '../../components/OutputDirLabel'
 import { PanelHeader } from '../../components/PanelHeader'
 import { reportFailure } from '../../lib/reportFailure'
 import { toastSaved } from '../../lib/savedToast'
+import { DraftNumberInput } from './TextOverlayEditor'
 
 type Position = 'top-left' | 'top-right' | 'bottom-left' | 'bottom-right'
 
 export function PipPanel(): JSX.Element {
-  const [basePath, setBasePath] = useState<string | null>(null)
-  const [overlayPath, setOverlayPath] = useState<string | null>(null)
   const [overlayWidth, setOverlayWidth] = useState(360)
   const [position, setPosition] = useState<Position>('bottom-right')
   const [margin, setMargin] = useState(32)
-  const [outDir, setOutDir] = useState<string | null>(null)
-  const [busy, setBusy] = useState(false)
-  // Round 17 B5
-  const jobIdRef = useRef<string | null>(null)
+  // T-100: the running composite (and the id its Cancel targets) outlives the panel.
+  const { running, jobId, basePath, overlayPath, outDir } = useVideoJobs((s) => s.pip)
+  const patch = useVideoJobs((s) => s.patch)
 
-  async function pick(setter: (path: string | null) => void): Promise<void> {
+  async function pick(key: 'basePath' | 'overlayPath'): Promise<void> {
     const f = await window.api.video.pickFile()
-    if (f) setter(f)
+    if (f) patch('pip', { [key]: f })
   }
 
   async function pickDir(): Promise<void> {
     const d = await window.api.video.pickOutputDir()
-    if (d) setOutDir(d)
+    if (d) patch('pip', { outDir: d })
   }
 
   async function run(): Promise<void> {
@@ -38,11 +38,11 @@ export function PipPanel(): JSX.Element {
     if (!dir) {
       dir = await window.api.video.pickOutputDir()
       if (!dir) return
-      setOutDir(dir)
+      patch('pip', { outDir: dir })
     }
-    setBusy(true)
+    if (useVideoJobs.getState().pip.running) return
     const jobId = nanoid(10)
-    jobIdRef.current = jobId
+    patch('pip', { running: true, jobId })
     try {
       const result = await window.api.video.pipComposite({
         jobId,
@@ -60,15 +60,13 @@ export function PipPanel(): JSX.Element {
         canceled: 'Picture-in-picture canceled.'
       })
     } finally {
-      setBusy(false)
-      jobIdRef.current = null
+      patch('pip', { running: false, jobId: null })
     }
   }
 
   async function cancel(): Promise<void> {
-    const id = jobIdRef.current
-    if (!id) return
-    await window.api.video.cancelPip(id)
+    if (!jobId) return
+    await window.api.video.cancelPip(jobId)
   }
 
   function nameOf(path: string | null): string {
@@ -87,14 +85,14 @@ export function PipPanel(): JSX.Element {
       <div className="grid grid-cols-2 gap-2">
         <button
           className="btn-ghost px-3 py-1.5 text-xs text-left truncate"
-          onClick={() => pick(setBasePath)}
+          onClick={() => pick('basePath')}
           title={basePath ?? ''}
         >
           Base: {nameOf(basePath)}
         </button>
         <button
           className="btn-ghost px-3 py-1.5 text-xs text-left truncate"
-          onClick={() => pick(setOverlayPath)}
+          onClick={() => pick('overlayPath')}
           title={overlayPath ?? ''}
         >
           Overlay: {nameOf(overlayPath)}
@@ -103,32 +101,30 @@ export function PipPanel(): JSX.Element {
       <div className="grid grid-cols-3 gap-2 text-xs">
         <label className="flex flex-col gap-1">
           <span className="text-ink-muted">Overlay width (px)</span>
-          <input
-            type="number"
+          <DraftNumberInput
             min={120}
             max={960}
             step={20}
             value={overlayWidth}
-            onChange={(e) => setOverlayWidth(Number(e.target.value) || 360)}
+            onCommit={(n) => setOverlayWidth(Math.round(n))}
             className="bg-bg-base rounded px-2 py-1"
           />
         </label>
         <label className="flex flex-col gap-1">
           <span className="text-ink-muted">Margin (px)</span>
-          <input
-            type="number"
+          <DraftNumberInput
             min={0}
             max={200}
             step={4}
             value={margin}
-            onChange={(e) => setMargin(Number(e.target.value) || 0)}
+            onCommit={(n) => setMargin(Math.round(n))}
             className="bg-bg-base rounded px-2 py-1"
           />
         </label>
         <label className="flex flex-col gap-1">
           <span className="text-ink-muted">Position</span>
           <select
-            className="bg-bg-base rounded px-1 py-1"
+            className="input px-0.5 py-1"
             value={position}
             onChange={(e) => setPosition(e.target.value as Position)}
           >
@@ -144,14 +140,14 @@ export function PipPanel(): JSX.Element {
           <OutputDirLabel outDir={outDir} />
         </button>
         <button
-          className="btn-primary px-3 py-1.5 text-xs ml-auto disabled:opacity-50"
-          disabled={busy}
+          className="btn-ghost px-3 py-1.5 text-xs ml-auto disabled:opacity-50"
+          disabled={running}
           onClick={run}
         >
-          {busy ? 'Compositing…' : 'Composite'}
+          {running ? 'Compositing…' : 'Composite'}
         </button>
         {/* Round 17 B5 */}
-        {busy ? (
+        {running ? (
           <button
             className="btn-ghost px-2 py-1.5 text-xs text-danger hover:text-danger-soft"
             onClick={cancel}
@@ -161,6 +157,10 @@ export function PipPanel(): JSX.Element {
           </button>
         ) : null}
       </div>
+      {/* Main has no measure of a composite's progress, so no number (T-89). */}
+      {running ? (
+        <ProgressBar label="Compositing" percent={null} className="" />
+      ) : null}
     </div>
   )
 }

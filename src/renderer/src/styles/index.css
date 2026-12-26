@@ -22,15 +22,38 @@
   textarea {
     user-select: text;
   }
+
+  /* T-116: native checkboxes, sliders, pickers and scrollbars are dark and
+     accent-coloured instead of Chromium's light blue. */
+  :root {
+    color-scheme: dark;
+    accent-color: theme('colors.accent.DEFAULT');
+  }
+
+  /* T-116: ONE keyboard focus ring for everything, offset so it reads on a
+     filled accent button too. A mouse click shows none. */
+  :focus-visible {
+    @apply outline-none ring-2 ring-accent ring-offset-2 ring-offset-bg-base;
+  }
+
+  :focus:not(:focus-visible) {
+    @apply outline-none;
+  }
 }
 
 @layer components {
   .btn-primary {
-    @apply px-5 py-2.5 rounded-md bg-accent text-bg-base font-medium hover:bg-accent-muted transition-all focus:outline-none focus:ring-2 focus:ring-accent shadow-[0_0_14px_rgba(255,49,49,0.25)] hover:shadow-[0_0_20px_rgba(255,49,49,0.4)];
+    @apply px-5 py-2.5 rounded-md bg-accent text-bg-base font-medium hover:bg-accent-muted transition-all disabled:opacity-50 disabled:pointer-events-none disabled:shadow-none shadow-[0_0_14px_theme(colors.accent.DEFAULT/25%)] hover:shadow-[0_0_20px_theme(colors.accent.DEFAULT/40%)];
   }
 
   .btn-ghost {
-    @apply px-5 py-2.5 rounded-md border border-ink-dim text-ink-base hover:bg-bg-hover transition-colors focus:outline-none focus:ring-2 focus:ring-accent;
+    @apply px-5 py-2.5 rounded-md border border-ink-dim text-ink-base hover:bg-bg-hover transition-colors disabled:opacity-50 disabled:pointer-events-none disabled:shadow-none;
+  }
+
+  /* T-116: every text box, number box, select and textarea. The border is what
+     separates a field from the card behind it. */
+  .input {
+    @apply bg-bg-base border border-ink-dim rounded-md px-2 py-1 text-ink-base placeholder:text-ink-dim disabled:opacity-50;
   }
 
   .card {

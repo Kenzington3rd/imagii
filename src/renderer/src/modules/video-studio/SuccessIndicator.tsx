@@ -8,6 +8,8 @@ interface SuccessIndicatorProps {
   clip: JudgedClip
   sourceWidth: number
   sourceHeight: number
+  /** False judges the picture alone (Compile's per-clip line, T-120). */
+  judgeLength?: boolean
 }
 
 const COLORS: Record<'green' | 'yellow' | 'red', string> = {
@@ -27,7 +29,8 @@ export function SuccessIndicator(props: SuccessIndicatorProps): JSX.Element {
     props.platform,
     props.clip,
     props.sourceWidth,
-    props.sourceHeight
+    props.sourceHeight,
+    props.judgeLength
   )
   // T-83: the reasons are ON the card, under the label, for anything that is
   // not green. They used to live in a `title` — hover-only, so a red "Trim"

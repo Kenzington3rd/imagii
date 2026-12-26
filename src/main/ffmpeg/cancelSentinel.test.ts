@@ -191,8 +191,7 @@ const CASES: Case[] = [
         jobId,
         sourcePath: '/tmp/in.mp4',
         outDir: scratch,
-        startSec: 0,
-        endSec: 3,
+        clip: { startSec: 0, endSec: 3, textOverlays: [], cropRect: null },
         width: 320,
         fps: 15,
         speed: 1
@@ -246,10 +245,9 @@ const CASES: Case[] = [
         {
           jobId,
           sourcePath: '/tmp/in.mp4',
-          outputPath: path.join(scratch, 'rf.mp4'),
+          outDir: scratch,
           position: 'center',
-          startSec: 0,
-          endSec: 4,
+          clip: { ...CLIP, endSec: 4 },
           outputWidth: 1080,
           outputHeight: 1920
         },
@@ -500,6 +498,22 @@ describe('hook analysis superseded by a newer request', () => {
     const second = children[1] as FakeChild
     second.stderr.emit('data', 't: 0.1 TARGET:-23 LUFS    M: -12.0 S: -12.0')
     second.emit('close', 0, null)
+  })
+})
+
+describe('a Cancel before whisper has started (T-112)', () => {
+  it('lands during the audio extraction: no whisper child, and the sentinel', async () => {
+    const run = runTranscribe({ jobId: 'early', sourcePath: '/tmp/in.mp4' }, () => undefined)
+    cancelTranscribe('early')
+    const outcome = await Promise.race([
+      run.then(
+        () => 'finished',
+        (err: Error) => err.message
+      ),
+      new Promise((resolve) => setTimeout(() => resolve(`still running ${children.length}`), 500))
+    ])
+    expect(outcome).toBe(CANCELLED_MESSAGE)
+    expect(children).toHaveLength(0)
   })
 })
 

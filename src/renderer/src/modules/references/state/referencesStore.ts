@@ -76,7 +76,8 @@ interface ReferencesStudioState {
   deleteCollection: (id: string) => Promise<void>
   renameCollection: (id: string, name: string) => Promise<void>
   selectCollection: (id: string) => void
-  addToCollection: (collectionId: string, result: SearchResult) => Promise<void>
+  /** Resolves false when the picture was already on the board (T-76). */
+  addToCollection: (collectionId: string, result: SearchResult) => Promise<boolean>
   removeFromCollection: (collectionId: string, itemId: string) => Promise<void>
 
   undo: () => void
@@ -186,9 +187,14 @@ export const useReferencesStore = create<ReferencesStudioState>((set, get) => {
     selectCollection: (id) => set({ selectedCollectionId: id }),
     addToCollection: async (collectionId, result) => {
       const before = snapshot()
-      await window.api.moodboard.addItem(collectionId, result)
+      // Null means the board file is gone or unreadable: nothing was saved.
+      const saved = await window.api.moodboard.addItem(collectionId, result)
+      if (!saved) throw new Error('moodboard:addItem found no board')
+      const { added } = saved
       const collections = await window.api.moodboard.list()
-      set({ collections, history: pushHistory(get().history, before) })
+      // A duplicate changed nothing: a step would undo nothing and drop Redo.
+      set({ collections, history: added ? pushHistory(get().history, before) : get().history })
+      return added
     },
     removeFromCollection: async (collectionId, itemId) => {
       const before = snapshot()

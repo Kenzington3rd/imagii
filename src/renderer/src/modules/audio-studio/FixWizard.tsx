@@ -15,6 +15,15 @@ const QUESTIONS = [
     ]
   },
   {
+    id: 'hum',
+    question: 'Is there a low, steady electrical hum?',
+    options: [
+      { value: 'unknown', label: "I don't know, or no hum" },
+      { value: 60, label: 'Yes: 60 Hz power (US, Canada)' },
+      { value: 50, label: 'Yes: 50 Hz power (most other regions)' }
+    ]
+  },
+  {
     id: 'echoy',
     question: 'Does the room sound echoy or hollow?',
     options: [
@@ -78,7 +87,7 @@ export function FixWizard({ open, onClose }: FixWizardProps): JSX.Element | null
         title="Ready to apply"
         className="w-full max-w-md p-6 ring-1 ring-accent/40"
       >
-        <h2 className="text-lg font-semibold mb-2">Ready to apply</h2>
+        <div aria-hidden="true" className="text-lg font-semibold mb-2">Ready to apply</div>
           <p className="text-sm text-ink-muted mb-4">
             Based on your answers, imagii will set:
           </p>
@@ -141,13 +150,14 @@ export function FixWizard({ open, onClose }: FixWizardProps): JSX.Element | null
           Close
         </button>
       </div>
-      <h2 className="text-lg font-semibold mb-4">{q.question}</h2>
+      <div aria-hidden="true" className="text-lg font-semibold mb-4">{q.question}</div>
       <div className="flex flex-col gap-2">
         {q.options.map((opt) => (
           <button
             key={String(opt.value)}
             onClick={() => {
               if (q.id === 'noise') answer('backgroundNoise', opt.value as FixAnswers['backgroundNoise'])
+              else if (q.id === 'hum') answer('hum', opt.value as FixAnswers['hum'])
               else if (q.id === 'echoy') answer('echoy', opt.value as FixAnswers['echoy'])
               else if (q.id === 'use') answer('primaryUse', opt.value as FixAnswers['primaryUse'])
             }}

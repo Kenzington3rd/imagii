@@ -405,3 +405,34 @@ describe('parser output meets the moodboard:addItem validator', () => {
     expect(() => validateSearchResult(result)).toThrow('searchResult.title must be a string')
   })
 })
+
+describe('a search never leaves DuckDuckGo (T-110)', () => {
+  const requested = (i: number): string => new URL(String(fetchMock.mock.calls[i]![0])).searchParams.get('q')!
+
+  it.each([
+    ['!g cat', 'cat'],
+    ['  !g !yt cat overlay', 'cat overlay'],
+    ['\\cat emote', 'emote'],
+    ['wow! cat', 'wow! cat']
+  ])('sends %s as %s on both hops', async (typed, sent) => {
+    serve(HTML_VQD_QUOTED, { results: [] })
+    const response = await searchDuckduckgoImages(typed)
+    expect(requested(0)).toBe(sent)
+    expect(requested(1)).toBe(sent)
+    expect(response.query).toBe(typed)
+  })
+
+  it('says why a query that is only a shortcut searched nothing', async () => {
+    const response = await searchDuckduckgoImages('!g')
+    expect(fetchMock).not.toHaveBeenCalled()
+    expect(response.notice).toBe(
+      'Type what to search for. Words that start with ! or \\ are shortcuts to other sites, so imagii leaves them out.'
+    )
+  })
+
+  it('asks for redirects to fail on both hops', async () => {
+    serve(HTML_VQD_QUOTED, { results: [] })
+    await searchDuckduckgoImages('cat')
+    expect(fetchMock.mock.calls.map((c) => (c[1] as RequestInit).redirect)).toEqual(['error', 'error'])
+  })
+})

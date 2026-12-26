@@ -2,80 +2,10 @@ import { describe, it, expect, afterEach } from 'vitest'
 import {
   installWhisperModel,
   runTranscribe,
-  __testing__,
   __whisperInstallTesting__,
   __whisperTranscribeTesting__
 } from './whisperManager'
-import { CAPTION_STYLE_PRESETS, DEFAULT_CAPTION_STYLE } from '../../shared/captions'
-
-const { hexToAssColor, alignmentForPosition, buildForceStyle } = __testing__
-
-describe('hexToAssColor — Phase 3.1 caption styling', () => {
-  it('translates RGB hex to ASS BGR with leading alpha 00', () => {
-    expect(hexToAssColor('#ffffff')).toBe('&H00ffffff&')
-    expect(hexToAssColor('#000000')).toBe('&H00000000&')
-    expect(hexToAssColor('#ff0000')).toBe('&H000000ff&') // red → BGR
-    expect(hexToAssColor('#0000ff')).toBe('&H00ff0000&') // blue → BGR
-  })
-
-  it('accepts hex without leading #', () => {
-    expect(hexToAssColor('123456')).toBe('&H00563412&')
-  })
-
-  it('rejects invalid input', () => {
-    expect(() => hexToAssColor('not-a-color')).toThrow()
-    expect(() => hexToAssColor('#abc')).toThrow() // 3-digit shorthand
-    expect(() => hexToAssColor('#1234567')).toThrow()
-  })
-})
-
-describe('alignmentForPosition', () => {
-  it('maps to libass INTERNAL alignments, not the numpad values (T-11)', () => {
-    // force_style bypasses libass's numpad conversion, so these are
-    // HALIGN_CENTRE (2) OR-ed with VALIGN_SUB/TOP/CENTER (0/4/8). The
-    // numpad values 8 and 5 that shipped in round 21 decoded to left+middle
-    // and left+top. Where they actually land is proven by the Layer 5
-    // render test 'renders every caption position centred in the third it
-    // names'; this unit test only guards the constants.
-    expect(alignmentForPosition('bottom')).toBe(2)
-    expect(alignmentForPosition('middle')).toBe(10)
-    expect(alignmentForPosition('top')).toBe(6)
-  })
-})
-
-describe('buildForceStyle', () => {
-  it('emits a complete ASS force_style with the given style', () => {
-    const out = buildForceStyle(DEFAULT_CAPTION_STYLE, 3.5)
-    expect(out).toContain('FontSize=32')
-    expect(out).toContain('Alignment=2')
-    expect(out).toContain('PrimaryColour=&H00ffffff&')
-    expect(out).toContain('OutlineColour=&H00000000&')
-    expect(out).toContain('MarginV=40')
-  })
-
-  it('uses MarginV=0 for middle position', () => {
-    const out = buildForceStyle(
-      { ...DEFAULT_CAPTION_STYLE, position: 'middle' },
-      3.5
-    )
-    expect(out).toContain('Alignment=10')
-    expect(out).toContain('MarginV=0')
-  })
-
-  it('falls back to legacy fontSizePct * 10 when style.fontSize is 0', () => {
-    const out = buildForceStyle({ ...DEFAULT_CAPTION_STYLE, fontSize: 0 }, 4.5)
-    expect(out).toContain('FontSize=45')
-  })
-
-  it('clamps fontSize to [16, 96]', () => {
-    expect(buildForceStyle({ ...DEFAULT_CAPTION_STYLE, fontSize: 4 }, 0)).toContain(
-      'FontSize=16'
-    )
-    expect(buildForceStyle({ ...DEFAULT_CAPTION_STYLE, fontSize: 200 }, 0)).toContain(
-      'FontSize=96'
-    )
-  })
-})
+import { CAPTION_STYLE_PRESETS } from '../../shared/captions'
 
 describe('installWhisperModel — concurrency guard (regression 2026-05-09)', () => {
   afterEach(() => {
@@ -134,16 +64,6 @@ describe('CAPTION_STYLE_PRESETS — Phase 4A.2', () => {
       'subtle-subtitle',
       'big-outline-accessibility'
     ])
-  })
-
-  it('every preset has a complete CaptionStyle that buildForceStyle accepts', () => {
-    for (const preset of CAPTION_STYLE_PRESETS) {
-      const out = buildForceStyle(preset.style, 0)
-      expect(out).toMatch(/FontSize=\d+/)
-      expect(out).toMatch(/Alignment=[258]/)
-      expect(out).toMatch(/PrimaryColour=&H00[0-9a-f]{6}&/)
-      expect(out).toMatch(/OutlineColour=&H00[0-9a-f]{6}&/)
-    }
   })
 
   it('every preset has a non-empty label and hint', () => {

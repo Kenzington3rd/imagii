@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import {
   Stage,
   Layer as KonvaLayer,
@@ -27,25 +27,32 @@ import {
   makeRectLayer,
   useCanvasStore
 } from './state/canvasStore'
-import { ACCENT, EMBER, INK_MUTED, withAlpha } from '../../styles/tokens'
+import { PICTURE_READY_EVENT } from './pictureReady'
+import { ACCENT, BG_BASE, CHECKER_A, CHECKER_B, EMBER, INK_MUTED, withAlpha } from '../../styles/tokens'
 
 interface ImageNodeProps {
   layer: ImageLayer
-  isSelected: boolean
   onSelect: () => void
   onChange: (patch: Partial<ImageLayer>) => void
+  onReady: () => void
   draggable: boolean
-  shapeRef: React.RefObject<Konva.Image>
+  shapeRef: (node: Konva.Node | null) => void
 }
 
 function ImageNode({
   layer,
   onSelect,
   onChange,
+  onReady,
   draggable,
   shapeRef
 }: ImageNodeProps): JSX.Element | null {
   const [img] = useImage(layer.src, 'anonymous')
+  // The bitmap decodes after the layer is selected, so the node appears late:
+  // say so, or the handles have nothing to attach to.
+  useEffect(() => {
+    if (img) onReady()
+  }, [img, onReady])
   if (!img) return null
   return (
     <KonvaImage
@@ -66,12 +73,23 @@ function ImageNode({
       onDragEnd={(e) => onChange({ x: e.target.x(), y: e.target.y() })}
       onTransformEnd={(e) => {
         const node = e.target
+        // A resize is stored as the picture's size, not as a zoom factor, so
+        // the W and H fields say what is on screen. The node is reset by hand:
+        // react-konva does not re-apply a prop that did not change.
+        const width = node.width() * Math.abs(node.scaleX())
+        const height = node.height() * Math.abs(node.scaleY())
+        const scaleX = Math.sign(node.scaleX()) || 1
+        const scaleY = Math.sign(node.scaleY()) || 1
+        node.scaleX(scaleX)
+        node.scaleY(scaleY)
         onChange({
           x: node.x(),
           y: node.y(),
           rotation: node.rotation(),
-          scaleX: node.scaleX(),
-          scaleY: node.scaleY()
+          scaleX,
+          scaleY,
+          width,
+          height
         })
       }}
     />
@@ -139,12 +157,18 @@ export function Canvas(): JSX.Element {
 
   const [containerSize, setContainerSize] = useState({ w: 800, h: 600 })
   const containerRef = useRef<HTMLDivElement>(null)
+  const [imagesLoaded, setImagesLoaded] = useState(0)
+  const onImageReady = useCallback(() => setImagesLoaded((n) => n + 1), [])
+  // The Export card measures the file (T-134): a late picture changes it.
+  useEffect(() => {
+    if (imagesLoaded > 0) window.dispatchEvent(new Event(PICTURE_READY_EVENT))
+  }, [imagesLoaded])
 
   useEffect(() => {
     if (!containerRef.current) return
     function update(): void {
       const rect = containerRef.current?.getBoundingClientRect()
-      if (rect) setContainerSize({ w: Math.max(400, rect.width), h: Math.max(300, rect.height) })
+      if (rect) setContainerSize({ w: Math.max(100, rect.width), h: Math.max(100, rect.height) })
     }
     update()
     const ro = new ResizeObserver(update)
@@ -152,19 +176,17 @@ export function Canvas(): JSX.Element {
     return () => ro.disconnect()
   }, [])
 
+  const selected = doc.layers.find((l) => l.id === selectedLayerId)
+
+  // `tool` is a dependency because the Transformer is only mounted for Select:
+  // coming back to it mounts a new, empty one.
   useEffect(() => {
-    if (!transformerRef.current) return
-    if (!selectedLayerId) {
-      transformerRef.current.nodes([])
-      transformerRef.current.getLayer()?.batchDraw()
-      return
-    }
-    const node = nodeRefs.current[selectedLayerId]
-    if (node) {
-      transformerRef.current.nodes([node])
-      transformerRef.current.getLayer()?.batchDraw()
-    }
-  }, [selectedLayerId, doc.layers])
+    const transformer = transformerRef.current
+    if (!transformer) return
+    const node = selected && !selected.locked ? nodeRefs.current[selected.id] : null
+    transformer.nodes(node ? [node] : [])
+    transformer.getLayer()?.batchDraw()
+  }, [selected, doc.layers, tool, imagesLoaded])
 
   function snap(value: number, _axis: 'x' | 'y'): number {
     if (!snapToGrid) return value
@@ -293,20 +315,18 @@ export function Canvas(): JSX.Element {
       }
     }
     switch (layer.type) {
-      case 'image': {
-        const ref = { current: null as Konva.Image | null }
+      case 'image':
         return (
           <ImageNode
             key={layer.id}
             layer={layer}
-            isSelected={layer.id === selectedLayerId}
             onSelect={onSelect}
             onChange={(p) => updateLayer(layer.id, p)}
+            onReady={onImageReady}
             draggable={draggable}
-            shapeRef={{ ...ref, current: nodeRefs.current[layer.id] as Konva.Image | null }}
+            shapeRef={setNodeRef(layer.id)}
           />
         )
-      }
       case 'rect': {
         const r = layer as RectLayer
         return (
@@ -363,6 +383,7 @@ export function Canvas(): JSX.Element {
             ref={setNodeRef(layer.id)}
             {...baseProps}
             text={t.text}
+            width={t.width}
             fontSize={t.fontSize}
             fontFamily={t.fontFamily}
             fill={t.fill}
@@ -381,7 +402,7 @@ export function Canvas(): JSX.Element {
   })
 
   return (
-    <div ref={containerRef} className="relative flex-1 min-h-[400px] bg-bg-base/60 rounded-lg overflow-hidden flex items-center justify-center">
+    <div ref={containerRef} className="relative flex-1 min-h-0 max-lg:flex-none max-lg:h-[60vh] [@media(max-height:720px)]:flex-none [@media(max-height:720px)]:h-[60vh] bg-bg-base/60 rounded-lg overflow-hidden flex items-center justify-center">
       <Stage
         ref={stageRef}
         width={stageWidth}
@@ -392,7 +413,13 @@ export function Canvas(): JSX.Element {
         onMouseMove={handleMouseMove}
         onMouseUp={handleMouseUp}
         style={{
-          boxShadow: '0 8px 32px rgba(0,0,0,0.4)'
+          boxShadow: `0 8px 32px ${withAlpha(BG_BASE, 0.4)}`,
+          // See-through canvases show a checkerboard so their edges are
+          // visible. CSS only, so it never reaches an export (T-54).
+          background:
+            doc.background === 'transparent'
+              ? `repeating-conic-gradient(${CHECKER_A} 0% 25%, ${CHECKER_B} 0% 50%) 0 0 / 16px 16px`
+              : undefined
         }}
       >
         <KonvaLayer>
@@ -482,7 +509,11 @@ export function Canvas(): JSX.Element {
             <Transformer
               ref={transformerRef}
               rotateEnabled
-              keepRatio={false}
+              // A dragged corner keeps a picture or words in shape; boxes are free.
+              keepRatio={selected?.type === 'image' || selected?.type === 'text'}
+              borderStroke={ACCENT}
+              anchorStroke={ACCENT}
+              anchorFill={BG_BASE}
               boundBoxFunc={(oldBox, newBox) =>
                 newBox.width < 5 || newBox.height < 5 ? oldBox : newBox
               }

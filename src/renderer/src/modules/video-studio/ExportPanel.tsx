@@ -1,20 +1,45 @@
+import { ProgressBar } from '../../components/ProgressBar'
 import { useCallback, useEffect, useState } from 'react'
 import toast from 'react-hot-toast'
 import { nanoid } from 'nanoid'
 import type {
   Clip,
   ExportJobSpec,
-  ExportProgress,
   WatermarkSpec
 } from '@shared/clip'
 import type { CustomPreset } from '@shared/customPresets'
 import { expandFilenameTemplate } from '@shared/filename'
 import { countOf } from '@shared/plural'
-import { computeCropBox, cropFrameSize, findClippedSafeZones } from '@shared/safeZone'
+import { captionsSkippedMessage } from '@shared/captions'
+import {
+  computeCropBox,
+  cropFrameSize,
+  findClippedSafeZones,
+  overlayTextBox,
+  PLATFORM_UI_INSETS,
+  platformUiUnder,
+  shortFormPlatforms,
+  type ShortFormPlatform
+} from '@shared/safeZone'
+import { usesStackedLayout } from '@shared/reframeLayout'
+import { overlayFontFor } from '@shared/fonts'
 import { assertDefined } from '@shared/assert'
 import { WATERMARK_POSITIONS, buildWatermark, isWatermarkPosition } from '@shared/watermark'
-import { useVideoStore } from './store/videoStore'
-import { ALL_PLATFORM_IDS, PLATFORM_INFO, customPresetInfo, type PlatformInfo } from './presets'
+import {
+  ensureVideoJobListeners,
+  useVideoJobs,
+  useVideoStore,
+  type ExportRow
+} from './store/videoStore'
+import {
+  ALL_PLATFORM_IDS,
+  PLATFORM_INFO,
+  customPresetInfo,
+  exportFps,
+  resolveEvenVolume,
+  type PlatformInfo
+} from './presets'
+import { useEvenVolumeBox } from './readEvenVolume'
 import { SuccessIndicator } from './SuccessIndicator'
 import { CustomPresetManager } from './CustomPresetManager'
 import { SafeZoneWarningModal } from './SafeZoneWarningModal'
@@ -27,6 +52,52 @@ import { reportFailure } from '../../lib/reportFailure'
 export interface SafeZoneRow {
   clipName: string
   clippedZones: string[]
+  /** Text overlays an app's own title or buttons would sit on top of (T-133). */
+  coveredText?: string[]
+}
+
+/** The drawn width of one line of overlay text, in output pixels. */
+function lineWidth(line: string, font: string, sizePx: number): number {
+  const ctx =
+    typeof document === 'undefined' ? null : document.createElement('canvas').getContext('2d')
+  // Unit tests have no canvas; half the size per character is close enough.
+  if (!ctx) return line.length * sizePx * 0.5
+  ctx.font = `${sizePx}px "${overlayFontFor(font).id}", sans-serif`
+  return ctx.measureText(line).width
+}
+
+/** "TikTok's, Reels' and Shorts'" */
+function joinedPossessives(platforms: ShortFormPlatform[]): string {
+  const names = platforms.map((p) => PLATFORM_UI_INSETS[p].possessive)
+  const last = names.pop()
+  return names.length > 0 ? `${names.join(', ')} and ${last}` : `${last}`
+}
+
+/** One plain line for each of the clip's text overlays that sits where a
+ *  ticked short-form platform draws its title, and one where it draws its
+ *  buttons. */
+function findCoveredText(clip: Clip, targets: PlatformInfo[]): string[] {
+  const out: string[] = []
+  for (const overlay of clip.textOverlays) {
+    const text = overlay.text.trim()
+    const shows = overlay.startSec < clip.endSec && overlay.endSec > clip.startSec
+    if (!text || !shows) continue
+    const hits = targets.flatMap((t) => {
+      const frame = { w: t.width, h: t.height }
+      const box = overlayTextBox(overlay, frame, (line) =>
+        lineWidth(line, overlay.font, overlay.sizePx)
+      )
+      return shortFormPlatforms([t]).map((p) => ({ p, under: platformUiUnder(p, frame, box) }))
+    })
+    const name = text.length > 30 ? `${text.slice(0, 29)}…` : text
+    for (const part of ['title', 'buttons'] as const) {
+      const under = [...new Set(hits.filter((h) => h.under.includes(part)).map((h) => h.p))]
+      if (under.length === 0) continue
+      const what = part === 'title' && under.length > 1 ? 'titles' : part
+      out.push(`"${name}" sits under ${joinedPossessives(under)} ${what}.`)
+    }
+  }
+  return out
 }
 
 const WATERMARK_POSITION_LABELS: Record<WatermarkSpec['position'], string> = {
@@ -71,6 +142,9 @@ function queuedPresets(
  * and named the wrong platform as the one losing picture: with a 9:16 crop
  * the tall platforms keep all of it and the wide one is the one cut down.
  *
+ * T-133: the same pass names text overlays that a ticked short-form platform
+ * would cover, which needs only one target.
+ *
  * Exported for ExportPanel.test.ts. (Clip Kit no longer runs this pre-flight
  * at all: choosing "all five platforms" already answers the question it asks,
  * T-85.) T-50: custom presets are export targets too, so they
@@ -89,15 +163,17 @@ export function findSafeZoneIssues(
     const clip = clips[i]
     if (!clip) continue
     const selected = queuedPresets(clip, customPresets).map((p) => p.info)
-    if (selected.length < 2) continue
     const frame = cropFrameSize(sourceWidth, sourceHeight, clip.cropRect)
     // For each target the user picked for this clip, compute its centered
     // crop of the frame, then check whether any of the OTHER selected
     // targets' safe zones would fall outside that crop.
     const clippedSet = new Set<string>()
-    for (const preset of selected) {
+    // T-138: a stacked 9:16 file is not a centre cut of the frame, so it
+    // neither loses anything to another shape nor costs another shape anything.
+    const framed = selected.filter((p) => !usesStackedLayout(clip, p.aspectRatio))
+    for (const preset of framed) {
       const userCrop = computeCropBox(frame.w, frame.h, preset.aspectRatio)
-      const others = selected
+      const others = framed
         .filter((p) => p !== preset)
         .map((p) => ({ label: p.label, aspect: p.aspectRatio }))
       for (const lost of findClippedSafeZones(frame.w, frame.h, userCrop, others)) {
@@ -106,28 +182,16 @@ export function findSafeZoneIssues(
         clippedSet.add(`${lost} frame → cut down for ${preset.label}`)
       }
     }
-    if (clippedSet.size > 0) {
-      rows.push({ clipName: clip.name, clippedZones: [...clippedSet] })
+    const coveredText = findCoveredText(clip, selected)
+    if (clippedSet.size > 0 || coveredText.length > 0) {
+      rows.push({
+        clipName: clip.name,
+        clippedZones: [...clippedSet],
+        ...(coveredText.length > 0 && { coveredText })
+      })
     }
   }
   return rows
-}
-
-interface JobStatus {
-  jobId: string
-  clipName: string
-  /** What the queue row shows — a platform's label or the user's own
-   *  preset name. Carried rather than looked up, because a custom preset
-   *  deleted mid-batch would otherwise leave the row with nothing to
-   *  render (T-50). */
-  presetLabel: string
-  percent: number
-  outputPath?: string
-  /** Why the row did not finish — the sentence the toast showed. Set on a
-   *  failure AND a cancel; `canceled` says which, and decides the word on the
-   *  row ("Failed" / "Canceled"). The row outlives the toast (T-84). */
-  error?: string
-  canceled?: boolean
 }
 
 export function ExportPanel(): JSX.Element | null {
@@ -137,16 +201,25 @@ export function ExportPanel(): JSX.Element | null {
   const togglePreset = useVideoStore((s) => s.togglePreset)
   const toggleCustomPreset = useVideoStore((s) => s.toggleCustomPreset)
   const pruneCustomPresets = useVideoStore((s) => s.pruneCustomPresets)
+  const srtPath = useVideoStore((s) => s.srtPath)
+  const captionStyle = useVideoStore((s) => s.captionStyle)
+  const burnCaptions = useVideoStore((s) => s.burnCaptionsOnExport)
+  const setBurnCaptions = useVideoStore((s) => s.setBurnCaptionsOnExport)
 
   const [customPresets, setCustomPresets] = useState<CustomPreset[]>([])
-  const [outDir, setOutDir] = useState<string | null>(null)
-  const [jobs, setJobs] = useState<JobStatus[]>([])
-  const [running, setRunning] = useState(false)
+  const [pickedDir, setOutDir] = useState<string | null>(null)
+  // T-112: the queue belongs to the app, not to this mount of the panel.
+  const { running, rows: jobs, batchId, outDir: queueDir } = useVideoJobs((s) => s.export)
+  // While a batch runs, the folder button names where it is writing.
+  const outDir = running ? queueDir : (pickedDir ?? queueDir)
   const [watermarkText, setWatermarkText] = useState<string>('')
   const [watermarkPosition, setWatermarkPosition] = useState<WatermarkSpec['position']>(
     'bottom-right'
   )
   const [filenameTemplate, setFilenameTemplate] = useState('{source}_{clip}_{preset}')
+  // T-131: undefined until the user ticks or unticks it themselves; until
+  // then the box follows the platforms that are ticked.
+  const savedEvenVolume = useEvenVolumeBox((s) => s.saved)
   const [showPresetManager, setShowPresetManager] = useState(false)
   const [pendingSafeZoneRows, setPendingSafeZoneRows] = useState<SafeZoneRow[] | null>(null)
   // INIT-I (round 16): show a confirm before cancelling when >=2 jobs are
@@ -171,6 +244,10 @@ export function ExportPanel(): JSX.Element | null {
     window.api.settings.get<string>('filenameTemplate').then((tpl) => {
       if (cancelled) return
       if (tpl) setFilenameTemplate(tpl)
+    })
+    window.api.settings.get<boolean>('export.evenVolume').then((saved) => {
+      if (cancelled) return
+      if (typeof saved === 'boolean') useEvenVolumeBox.setState({ saved })
     })
     // INIT-E (round 15): seed the output dir from the last successful export
     // so a power user doing back-to-back batches doesn't re-pick every time.
@@ -198,27 +275,13 @@ export function ExportPanel(): JSX.Element | null {
   }, [refreshCustomPresets])
 
   useEffect(() => {
-    const offProgress = window.api.video.onProgress((p: ExportProgress) => {
-      setJobs((prev) =>
-        prev.map((j) => (j.jobId === p.jobId ? { ...j, percent: p.percent } : j))
-      )
-    })
-    const offDone = window.api.video.onJobComplete(({ jobId, outputPath }) => {
-      setJobs((prev) =>
-        prev.map((j) =>
-          j.jobId === jobId ? { ...j, outputPath, percent: 100 } : j
-        )
-      )
-    })
-    return () => {
-      offProgress()
-      offDone()
-    }
+    ensureVideoJobListeners()
   }, [])
 
   if (!source) return null
 
   const selectedClip = clips.find((c) => c.id === selectedClipId)
+  const evenVolume = resolveEvenVolume(savedEvenVolume, clips, customPresets)
 
   async function pickOutDir(): Promise<void> {
     const picked = await window.api.video.pickOutputDir()
@@ -227,9 +290,12 @@ export function ExportPanel(): JSX.Element | null {
 
   async function startExport(): Promise<void> {
     if (!source) return
-    if (!outDir) {
-      toast.error('Choose an output folder first')
-      return
+    // T-113: no folder yet means ask for one and carry on, as GIF and Compile do.
+    let dir = outDir
+    if (!dir) {
+      dir = await window.api.video.pickOutputDir()
+      if (!dir) return
+      setOutDir(dir)
     }
     // Phase 3.4: check for safe-zone collisions across the user's selected
     // platforms before kicking off the queue. If anything is flagged, defer
@@ -244,23 +310,23 @@ export function ExportPanel(): JSX.Element | null {
       setPendingSafeZoneRows(issues)
       return
     }
-    await runExportQueue()
+    await runExportQueue(dir)
   }
 
-  async function runExportQueue(): Promise<void> {
+  function cancelBatch(): void {
+    if (batchId) void window.api.video.cancelBatch(batchId)
+  }
+
+  async function runExportQueue(outDir: string | null): Promise<void> {
     if (!source) return
-    if (!outDir) return
+    if (!outDir || useVideoJobs.getState().export.running) return
     // T-85: the same constructor Clip Kit uses on the saved values, so the
     // panel and the kit cannot stamp two different looks.
     const watermark: WatermarkSpec | null = buildWatermark(watermarkText, watermarkPosition)
-    if (watermark) {
-      await window.api.settings.set('streamerHandle', watermark.text)
-      await window.api.settings.set('watermarkPosition', watermark.position)
-    }
     if (filenameTemplate) await window.api.settings.set('filenameTemplate', filenameTemplate)
     const sourceBase = source.fileName.replace(/\.[^.]+$/, '')
     const queue: ExportJobSpec[] = []
-    const statuses: JobStatus[] = []
+    const statuses: ExportRow[] = []
     for (const clip of clips) {
       // Platform presets first, then the clip's custom presets — one job per
       // target, whichever kind it is (T-50). `target.custom` is what tells
@@ -287,7 +353,9 @@ export function ExportPanel(): JSX.Element | null {
           preset: target.info.id,
           customPreset: target.custom,
           watermark,
-          outputFilename: filename
+          outputFilename: filename,
+          ...(evenVolume && { evenVolume }),
+          ...(burnCaptions && srtPath && { captions: { srtPath, style: captionStyle } })
         })
         statuses.push({
           jobId,
@@ -302,11 +370,20 @@ export function ExportPanel(): JSX.Element | null {
     // zero, so the queue can never arrive here empty. T-49 deleted the
     // nothing-queued toast that used to sit here — copy no path can reach is
     // copy nobody notices going wrong.
-    setJobs(statuses)
-    setRunning(true)
+    const newBatchId = nanoid(10)
+    const { patch } = useVideoJobs.getState()
+    ensureVideoJobListeners()
+    patch('export', { running: true, batchId: newBatchId, outDir, rows: statuses })
     try {
-      await window.api.video.exportBatch(queue)
+      const results = await window.api.video.exportBatch(queue, newBatchId)
       toast.success(`Exported ${countOf(queue.length, 'file')}`)
+      const skipped = results.filter((r) => r.captionsSkipped).length
+      if (skipped > 0) {
+        toast(captionsSkippedMessage(skipped), {
+          icon: <Icon name="warning" size={18} />,
+          duration: 6000
+        })
+      }
       // INIT-E (round 15): persist the choice on success so the next batch
       // defaults to the same folder.
       void window.api.settings.set('export.lastOutputDir', outDir)
@@ -318,11 +395,15 @@ export function ExportPanel(): JSX.Element | null {
         failed: 'Export failed.',
         canceled: 'Export canceled. Files already finished are in your folder.'
       })
-      setJobs((prev) =>
-        prev.map((j) => (j.percent < 100 ? { ...j, error: message, canceled: cancelled } : j))
-      )
+      patch('export', {
+        rows: useVideoJobs
+          .getState()
+          .export.rows.map((j) =>
+            j.percent < 100 ? { ...j, error: message, canceled: cancelled } : j
+          )
+      })
     } finally {
-      setRunning(false)
+      patch('export', { running: false })
     }
   }
 
@@ -333,7 +414,7 @@ export function ExportPanel(): JSX.Element | null {
     0
   )
 
-  /** Everything the user can tick for a clip: the five platforms, then the
+  /** Everything the user can tick for a clip: the platforms, then the
    *  saved custom presets in the order the manager lists them (by name). */
   const gridTargets: Array<{ key: string; info: PlatformInfo; custom: CustomPreset | null }> = [
     ...ALL_PLATFORM_IDS.map((id) => ({ key: id, info: PLATFORM_INFO[id], custom: null })),
@@ -350,7 +431,7 @@ export function ExportPanel(): JSX.Element | null {
       onCancel={() => setPendingSafeZoneRows(null)}
       onContinue={() => {
         setPendingSafeZoneRows(null)
-        void runExportQueue()
+        void runExportQueue(outDir)
       }}
     />
     {/* INIT-I (round 16): confirm before cancelling a multi-job batch. */}
@@ -360,7 +441,7 @@ export function ExportPanel(): JSX.Element | null {
       title="Cancel running jobs"
       className="max-w-sm w-full p-5"
     >
-      <h2 className="text-lg font-semibold mb-2">Cancel running jobs</h2>
+      <div aria-hidden="true" className="text-lg font-semibold mb-2">Cancel running jobs</div>
       <p className="text-sm text-ink-base mb-4">
         Cancel {countOf(remainingJobCount, 'running job')}?
       </p>
@@ -375,7 +456,7 @@ export function ExportPanel(): JSX.Element | null {
           className="btn-primary px-3 py-1.5 text-sm"
           onClick={() => {
             setShowCancelConfirm(false)
-            void window.api.video.cancelAll()
+            cancelBatch()
           }}
         >
           Cancel jobs
@@ -409,9 +490,9 @@ export function ExportPanel(): JSX.Element | null {
             </button>
             {running ? (
               // B8 fix (round 15) + INIT-I (round 16): a long batch had no
-              // abort path. Cancel calls cancelAll, but a misclick during a
-              // 20-clip batch was too costly — confirm before nuking >=2
-              // running jobs.
+              // abort path, and a misclick during a 20-clip batch was too
+              // costly — confirm before stopping >=2 jobs. T-112: only THIS
+              // batch stops; a Clip Kit running beside it carries on.
               <button
                 className="btn-ghost px-3 py-1.5 text-sm"
                 onClick={() => {
@@ -419,7 +500,7 @@ export function ExportPanel(): JSX.Element | null {
                   if (remaining >= 2) {
                     setShowCancelConfirm(true)
                   } else {
-                    void window.api.video.cancelAll()
+                    cancelBatch()
                   }
                 }}
               >
@@ -432,21 +513,63 @@ export function ExportPanel(): JSX.Element | null {
         Export
       </PanelHeader>
 
+      {srtPath ? (
+        <label className="flex items-center gap-2 text-xs self-end">
+          <input
+            type="checkbox"
+            checked={burnCaptions}
+            onChange={(e) => setBurnCaptions(e.target.checked)}
+          />
+          <span>Burn captions into exports</span>
+          <span className="text-ink-dim">Clip Kit too</span>
+        </label>
+      ) : null}
+
+      <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs">
+        <label className="flex items-center gap-2 cursor-pointer">
+          <input
+            type="checkbox"
+            checked={evenVolume}
+            aria-describedby="export-even-volume-hint"
+            onChange={(e) => {
+              useEvenVolumeBox.setState({ saved: e.target.checked })
+              void window.api.settings.set('export.evenVolume', e.target.checked)
+            }}
+          />
+          <span>Even volume</span>
+        </label>
+        <span id="export-even-volume-hint" className="text-ink-dim">
+          Brings every clip to the same loudness, the level TikTok, Reels and Shorts expect.
+          Clip Kit, Compile and Reframe too
+        </span>
+      </div>
+
       <div className="flex items-center gap-2 text-xs">
         <span className="text-ink-muted">Watermark:</span>
         <input
           type="text"
+          aria-label="Watermark handle"
           placeholder="@yourhandle (leave blank for none)"
           value={watermarkText}
-          onChange={(e) => setWatermarkText(e.target.value)}
-          className="flex-1 bg-bg-base rounded px-2 py-1 font-mono"
+          // T-113: saved as typed, cleared included, so Clip Kit always
+          // stamps what this field says.
+          onChange={(e) => {
+            setWatermarkText(e.target.value)
+            void window.api.settings.set('streamerHandle', e.target.value.trim())
+          }}
+          className="input flex-1 px-2 py-1 font-mono"
           maxLength={40}
         />
         <select
-          className="bg-bg-base rounded px-2 py-1"
+          className="input px-2 py-1"
           value={watermarkPosition}
-          onChange={(e) => setWatermarkPosition(e.target.value as WatermarkSpec['position'])}
+          onChange={(e) => {
+            const position = e.target.value as WatermarkSpec['position']
+            setWatermarkPosition(position)
+            void window.api.settings.set('watermarkPosition', position)
+          }}
           aria-label="Watermark position"
+          aria-describedby="export-watermark-hint"
         >
           {WATERMARK_POSITIONS.map((position) => (
             <option key={position} value={position}>
@@ -455,6 +578,9 @@ export function ExportPanel(): JSX.Element | null {
           ))}
         </select>
       </div>
+      <p id="export-watermark-hint" className="text-xs text-ink-dim">
+        On TikTok, Reels and Shorts it moves inside the area their buttons leave clear.
+      </p>
 
       <div className="flex items-center gap-2 text-xs">
         <span className="text-ink-muted">Filename:</span>
@@ -462,7 +588,8 @@ export function ExportPanel(): JSX.Element | null {
           type="text"
           value={filenameTemplate}
           onChange={(e) => setFilenameTemplate(e.target.value)}
-          className="flex-1 bg-bg-base rounded px-2 py-1 font-mono"
+          className="input flex-1 px-2 py-1 font-mono"
+          aria-label="File name pattern"
           placeholder="{source}_{clip}_{preset}"
         />
         <span className="text-ink-dim font-mono">
@@ -472,7 +599,7 @@ export function ExportPanel(): JSX.Element | null {
 
       {selectedClip ? (
         <div className="grid grid-cols-2 md:grid-cols-3 gap-2">
-          {/* T-50: the five platforms, then every saved custom preset. Same
+          {/* T-50: the platforms, then every saved custom preset. Same
               checkbox, same geometry line, same success indicator — a saved
               preset is an export target, so it looks and behaves like one.
               The only difference is the "custom" tag that lets the eye split
@@ -525,7 +652,8 @@ export function ExportPanel(): JSX.Element | null {
                 </label>
                 <div id={detailId} className="pl-7 min-w-0">
                   <div className="text-xs text-ink-dim mt-0.5">
-                    {target.info.width}×{target.info.height} · {target.info.fps} fps
+                    {target.info.width}×{target.info.height} · {exportFps(target.info, source.probe.fps)}{' '}
+                    fps
                   </div>
                   <div className="mt-1">
                     {/* T-83 / T-97: the verdict is about the clip as it will be
@@ -554,12 +682,12 @@ export function ExportPanel(): JSX.Element | null {
               <span className="flex-1 truncate">
                 {j.clipName} · {j.presetLabel}
               </span>
-              <div className="w-40 h-1.5 bg-bg-hover rounded-full overflow-hidden">
-                <div
-                  className={`h-full ${j.error ? 'bg-danger-strong' : 'bg-accent'}`}
-                  style={{ width: `${Math.round(j.percent)}%` }}
-                />
-              </div>
+              <ProgressBar
+                label={`Export progress: ${j.clipName}, ${j.presetLabel}`}
+                percent={j.percent}
+                tone={j.canceled ? 'canceled' : j.error ? 'failed' : 'active'}
+                className="w-40"
+              />
               <span
                 className="font-mono text-xs text-ink-muted w-10 text-right"
                 role="status"

@@ -33,6 +33,8 @@ describe('settings known-keys validator', () => {
     // write, which reads to the user as "it just doesn't remember".
     expect(KNOWN_SETTINGS_KEYS).toContain('watermarkPosition')
     expect(KNOWN_SETTINGS_KEYS).toContain('record.convertToMp4')
+    // T-130: the recordings folder.
+    expect(KNOWN_SETTINGS_KEYS).toContain('recordings.outputDir')
     expect(KNOWN_SETTINGS_KEYS.length).toBeGreaterThanOrEqual(18)
   })
 

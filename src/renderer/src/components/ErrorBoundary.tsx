@@ -1,4 +1,13 @@
 import { Component, type ReactNode, type ErrorInfo } from 'react'
+import {
+  ACCENT,
+  BG_BASE,
+  BG_ELEVATED,
+  BG_HOVER,
+  DANGER,
+  INK_BASE,
+  INK_MUTED
+} from '../styles/tokens'
 
 interface ErrorBoundaryProps {
   children: ReactNode
@@ -51,8 +60,8 @@ export class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundarySt
         style={{
           height: '100%',
           padding: '32px',
-          color: '#ece4e2',
-          backgroundColor: '#120c0c',
+          color: INK_BASE,
+          backgroundColor: BG_BASE,
           fontFamily: 'system-ui, sans-serif',
           overflowY: 'auto'
         }}
@@ -64,22 +73,22 @@ export class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundarySt
         <h1 style={{ fontSize: '20px', fontWeight: 600, marginBottom: '8px' }}>
           Something went wrong in this studio
         </h1>
-        <p style={{ fontSize: '14px', color: '#a59a97', marginBottom: '16px' }}>
+        <p style={{ fontSize: '14px', color: INK_MUTED, marginBottom: '16px' }}>
           imagii saves your work every few seconds, so most of it should be waiting on the
           Home screen.
         </p>
         <details style={{ marginBottom: '16px' }}>
-          <summary style={{ fontSize: '12px', color: '#a59a97', cursor: 'pointer' }}>
+          <summary style={{ fontSize: '12px', color: INK_MUTED, cursor: 'pointer' }}>
             Details
           </summary>
           <pre
             style={{
               fontSize: '12px',
               padding: '12px',
-              backgroundColor: '#1c1313',
-              border: '1px solid #352a2a',
+              backgroundColor: BG_ELEVATED,
+              border: `1px solid ${BG_HOVER}`,
               borderRadius: '6px',
-              color: '#f87171',
+              color: DANGER,
               whiteSpace: 'pre-wrap',
               wordBreak: 'break-word',
               marginTop: '8px',
@@ -93,10 +102,10 @@ export class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundarySt
               style={{
                 fontSize: '11px',
                 padding: '12px',
-                backgroundColor: '#1c1313',
-                border: '1px solid #352a2a',
+                backgroundColor: BG_ELEVATED,
+                border: `1px solid ${BG_HOVER}`,
                 borderRadius: '6px',
-                color: '#a59a97',
+                color: INK_MUTED,
                 whiteSpace: 'pre-wrap'
               }}
             >
@@ -112,8 +121,8 @@ export class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundarySt
           style={{
             padding: '8px 16px',
             fontSize: '14px',
-            backgroundColor: '#ff3131',
-            color: '#120c0c',
+            backgroundColor: ACCENT,
+            color: BG_BASE,
             border: 'none',
             borderRadius: '6px',
             cursor: 'pointer'

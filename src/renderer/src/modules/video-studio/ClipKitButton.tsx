@@ -4,16 +4,22 @@ import { nanoid } from 'nanoid'
 import path from 'path-browserify'
 import type { Clip } from '@shared/clip'
 import { sanitizeFilename } from '@shared/filename'
+import { kitCaptionsOutcomeMessage } from '@shared/captions'
 import { buildWatermark } from '@shared/watermark'
-import { ALL_PLATFORM_IDS, outputDurationSec, type PlatformInfo } from './presets'
+import { outputDurationSec, type PlatformInfo } from './presets'
 import {
+  KIT_VERTICAL_NOTE,
   buildKitQueue,
   describeKitLimit,
   formatClipLength,
+  isVerticalClip,
   kitEffectivePresets,
   platformsOverLimit
 } from './clipKit'
-import { useVideoStore } from './store/videoStore'
+import { readEvenVolume } from './readEvenVolume'
+import { CancelledError } from '@shared/cancel'
+import { userFacingError } from '@shared/userFacingError'
+import { useVideoJobs, useVideoStore } from './store/videoStore'
 import { Icon } from '../../components/Icon'
 import { Modal } from '../../components/Modal'
 import { reportFailure } from '../../lib/reportFailure'
@@ -22,12 +28,23 @@ interface ClipKitButtonProps {
   clip: Clip
 }
 
+/** Why the captions file was left out of a kit, in plain words (T-100). */
+export function srtNotBundledMessage(reason: string): string {
+  const failed = "The captions file wasn't added to your Clip Kit."
+  if (reason === 'source SRT not found') {
+    return `${failed} It has been moved or deleted. Transcribe again, then make the kit again.`
+  }
+  if (reason === 'source SRT is outside the captions directory') {
+    return `${failed} Transcribe again, then make the kit again.`
+  }
+  return userFacingError(reason, failed).message
+}
+
 /**
- * Phase 4D: one-click "Clip Kit" export. Bundles all 5 platform exports
+ * Phase 4D: one-click "Clip Kit" export. Bundles every platform export
  * + 3 thumbnail JPGs into a single named subfolder, ready to drag into a
- * posting tool. SRT bundling is deferred to a future round (would require
- * promoting srtPath out of CaptionsPanel local state into the persisted
- * project schema).
+ * posting tool. With a transcript, the captions are either burned into the
+ * videos or bundled as the clip's own .srt, never both (T-123).
  *
  * Orchestration is renderer-side (multiple IPC calls), not a single
  * monolithic main-process call — this lets the UI report progress per
@@ -36,13 +53,18 @@ interface ClipKitButtonProps {
 export function ClipKitButton({ clip }: ClipKitButtonProps): JSX.Element | null {
   const source = useVideoStore((s) => s.source)
   const srtPath = useVideoStore((s) => s.srtPath)
-  const [running, setRunning] = useState(false)
-  const [phase, setPhase] = useState<string>('')
+  const captionStyle = useVideoStore((s) => s.captionStyle)
+  const burnCaptions = useVideoStore((s) => s.burnCaptionsOnExport)
+  // T-112: the running kit lives in the job store, so it is still here (with
+  // its Cancel) after a trip to another studio or another clip.
+  const kit = useVideoJobs((s) => s.clipKit)
+  const { running, phase } = kit
+  const otherClip = running && kit.clipId !== clip.id
   // INIT-I (round 16): confirm before cancelling. Clip Kit always has at
   // least 5 platform exports + 3 thumbs queued, so we always confirm here.
   const [showCancelConfirm, setShowCancelConfirm] = useState(false)
   // T-85: the kit's one question. It used to raise the safe-zone modal on
-  // every run — picking "all five platforms" IS the answer to that question,
+  // every run — picking "every platform" IS the answer to that question,
   // and each platform's centered cut is made on purpose (T-83) — so what a
   // user is asked now is the thing the kit cannot know for them: that the
   // clip is past a platform's typical upload limit.
@@ -56,18 +78,27 @@ export function ClipKitButton({ clip }: ClipKitButtonProps): JSX.Element | null 
   // is what a platform's limit is about and what the question below quotes.
   const outputSec = outputDurationSec(clip)
 
+  const kitSource = {
+    filePath: source.filePath,
+    width: source.probe.width,
+    height: source.probe.height
+  }
+  // T-119: a vertical clip makes one file fewer, so the button counts them.
+  const fileCount = kitEffectivePresets(kitSource, clip).length
+  const vertical = isVerticalClip(kitSource, clip)
+
+  const captions = burnCaptions && srtPath ? { srtPath, style: captionStyle } : undefined
+  const withCaptions = captions
+    ? ', with captions burned in'
+    : srtPath
+      ? ', with a captions file'
+      : ''
+
   function startKit(): void {
     if (!source) return
-    // The effective set, not the five names: a vertical source's YouTube slot
-    // is exported as Reels geometry (INIT-B), so Reels is asked about once.
-    const over = platformsOverLimit(
-      clip,
-      kitEffectivePresets({
-        filePath: source.filePath,
-        width: source.probe.width,
-        height: source.probe.height
-      })
-    )
+    // The effective set: a vertical clip makes no YouTube 1080p file, so it
+    // is not asked about.
+    const over = platformsOverLimit(clip, kitEffectivePresets(kitSource, clip))
     if (over.length > 0) {
       setPendingOver(over)
       return
@@ -75,15 +106,35 @@ export function ClipKitButton({ clip }: ClipKitButtonProps): JSX.Element | null 
     void runKit()
   }
 
+  function cancelKit(): void {
+    if (!kit.batchId) return
+    useVideoJobs.getState().patch('clipKit', { cancelRequested: true })
+    void window.api.video.cancelBatch(kit.batchId)
+  }
+
   async function runKit(): Promise<void> {
-    if (!source) return
+    if (!source || useVideoJobs.getState().clipKit.running) return
     // INIT-E (round 15): seed the picker default with the previous Clip Kit
     // parent. The picker doesn't accept a default in our IPC today, but
     // saving the value on success means future iterations / a friendlier
     // "Use last folder" button can pull from settings.
     const parentDir = await window.api.video.pickOutputDir()
     if (!parentDir) return
-    setRunning(true)
+    // One id for everything this kit starts, so its Cancel reaches all of it
+    // (T-98) and nothing else.
+    const batchId = nanoid(10)
+    const { patch } = useVideoJobs.getState()
+    const setPhase = (next: string): void => patch('clipKit', { phase: next })
+    const stopIfCanceled = (): void => {
+      if (useVideoJobs.getState().clipKit.cancelRequested) throw new CancelledError()
+    }
+    patch('clipKit', {
+      running: true,
+      batchId,
+      clipId: clip.id,
+      clipName: clip.name,
+      cancelRequested: false
+    })
     try {
       setPhase('Creating folder…')
       const kitDir = await window.api.video.makeKitDir({
@@ -97,8 +148,8 @@ export function ClipKitButton({ clip }: ClipKitButtonProps): JSX.Element | null 
       // awkwardly, and the revealInFolder path has to match exactly.
       const safeName = sanitizeFilename(clip.name)
 
-      // Build a 5-platform queue for this single clip.
-      setPhase('Exporting 5 platform versions…')
+      // One job per platform for this single clip.
+      setPhase(`Exporting ${fileCount} platform versions…`)
       // T-85: the watermark an earlier Export SAVED, read where the Export
       // panel reads it (`streamerHandle` + `watermarkPosition`). The kit
       // queued `watermark: null`, so the panel next door stamped a clip and
@@ -107,20 +158,18 @@ export function ClipKitButton({ clip }: ClipKitButtonProps): JSX.Element | null 
         await window.api.settings.get<string>('streamerHandle'),
         await window.api.settings.get<string>('watermarkPosition')
       )
-      const isVertical = source.probe.height > source.probe.width
       const queue = buildKitQueue({
-        source: {
-          filePath: source.filePath,
-          width: source.probe.width,
-          height: source.probe.height
-        },
+        source: kitSource,
         clip,
         kitDir,
         safeName,
         watermark,
+        captions,
+        evenVolume: await readEvenVolume(useVideoStore.getState().clips),
         newJobId: () => nanoid(10)
       })
-      await window.api.video.exportBatch(queue)
+      stopIfCanceled()
+      const results = await window.api.video.exportBatch(queue, batchId)
 
       // Three thumbnails at 25%, 50%, 75% of the clip duration. These run
       // sequentially — they're each ~200-500ms so the total is bounded
@@ -135,44 +184,71 @@ export function ClipKitButton({ clip }: ClipKitButtonProps): JSX.Element | null 
         await window.api.video.extractFrame({
           sourcePath: source.filePath,
           timeSec,
-          outputPath: outPath
+          outputPath: outPath,
+          batchId,
+          // T-119: the picture the clip shows, at thumbnail size.
+          cropRect: clip.cropRect,
+          width: 1280,
+          height: 720
         })
       }
 
-      // Tech-debt fix: bundle the SRT when the project has a transcribed
-      // one. Silent failure (file moved/deleted since transcription) so
-      // the user still gets the rest of the kit.
-      if (srtPath) {
+      // Bundle the SRT when the project has a transcript. A failure here
+      // (file moved since transcription) is reported and the user still gets
+      // the rest of the kit. Not when the captions are burned in (T-123):
+      // uploading both draws them twice.
+      stopIfCanceled()
+      let noCueInRange = false
+      if (srtPath && !captions) {
         setPhase('Bundling captions…')
         const srtDest = path.join(kitDir, `${safeName}.srt`)
         const result = await window.api.captions.copySrtTo({
           srcPath: srtPath,
-          destPath: srtDest
+          destPath: srtDest,
+          // T-122: the transcript is timed against the whole video; the
+          // uploaded clip starts at zero. T-120 is extracting this speed rule
+          // into a shared helper.
+          range: {
+            startSec: clip.startSec,
+            endSec: clip.endSec,
+            speed: clip.speedMultiplier && clip.speedMultiplier > 0 ? clip.speedMultiplier : 1
+          }
         })
-        if (!result.ok) {
-          toast(`SRT not bundled (${result.reason})`, {
+        if (!result.ok && result.reason === 'no cue in range') {
+          noCueInRange = true
+        } else if (!result.ok) {
+          toast(srtNotBundledMessage(result.reason), {
             icon: <Icon name="warning" size={18} />,
             duration: 6000
           })
         }
       }
 
-      toast.success('Saved your Clip Kit', { duration: 6000 })
+      stopIfCanceled()
+      const captionsNote = srtPath
+        ? kitCaptionsOutcomeMessage({
+            burn: captions !== undefined,
+            skippedVideos: results.filter((r) => r.captionsSkipped).length,
+            noCueInRange
+          })
+        : null
+      const saved = vertical ? `Saved your Clip Kit. ${KIT_VERTICAL_NOTE}` : 'Saved your Clip Kit'
+      // One toast says it all, so nothing about the kit is said twice.
+      toast.success(captionsNote ? `${saved}. ${captionsNote}` : saved, {
+        duration: vertical || captionsNote ? 10000 : 6000
+      })
       // INIT-E (round 15): persist the parent on success.
       void window.api.settings.set('clipKit.lastOutputDir', parentDir)
-      // Reveal the folder so the user can grab it for posting. Match the
-      // filename the queue actually emitted for vertical sources.
-      const youtubeFilename = isVertical ? `${safeName}_youtube_short.mp4` : `${safeName}_youtube.mp4`
-      const firstOutput = path.join(kitDir, youtubeFilename)
-      void window.api.video.revealInFolder(firstOutput)
+      // Reveal the folder so the user can grab it for posting.
+      const first = queue[0]?.outputFilename
+      if (first) void window.api.video.revealInFolder(path.join(kitDir, first))
     } catch (err) {
       reportFailure(err, {
         failed: 'Clip Kit failed.',
         canceled: 'Clip Kit canceled. Files already finished are in your folder.'
       })
     } finally {
-      setRunning(false)
-      setPhase('')
+      patch('clipKit', { running: false, phase: '' })
     }
   }
 
@@ -181,11 +257,17 @@ export function ClipKitButton({ clip }: ClipKitButtonProps): JSX.Element | null 
       <button
         onClick={startKit}
         disabled={running}
-        title="Export this clip for all 5 platforms + 3 thumbnails into one folder"
-        className="text-xs px-2 py-1 rounded border border-accent/40 bg-accent/10 hover:bg-accent/20 text-accent disabled:opacity-50 inline-flex items-center gap-1.5"
+        title={
+          vertical
+            ? `Export this vertical clip for ${fileCount} platforms + 3 thumbnails into one folder (no YouTube 1080p: it gets a Short instead)${withCaptions}`
+            : `Export this clip for all ${fileCount} platforms + 3 thumbnails into one folder${withCaptions}`
+        }
+        className="text-xs px-2 py-1 rounded border border-accent/40 bg-accent/10 hover:bg-accent/20 text-ink-base disabled:opacity-50 inline-flex items-center gap-1.5"
       >
         <Icon name="package" size={13} />
-        {running ? phase || 'Working…' : `Clip Kit (${ALL_PLATFORM_IDS.length} + thumbs)`}
+        {running
+          ? `${otherClip ? `${kit.clipName}: ` : ''}${phase || 'Working…'}`
+          : `Clip Kit (${fileCount} + thumbs)`}
       </button>
       {running ? (
         // B8 fix (round 15) + INIT-I (round 16): the Clip Kit batch can run
@@ -209,7 +291,7 @@ export function ClipKitButton({ clip }: ClipKitButtonProps): JSX.Element | null 
           <span className="text-warn">
             <Icon name="warning" size={18} />
           </span>
-          <h2 className="text-lg font-semibold">This clip is long for some platforms</h2>
+          <div aria-hidden="true" className="text-lg font-semibold">This clip is long for some platforms</div>
         </div>
         <p className="text-sm text-ink-base mb-3">
           This clip is {formatClipLength(outputSec)}. It is longer than the typical limit for:
@@ -240,9 +322,9 @@ export function ClipKitButton({ clip }: ClipKitButtonProps): JSX.Element | null 
         title="Cancel Clip Kit"
         className="max-w-sm w-full p-5"
       >
-        <h2 className="text-lg font-semibold mb-2">Cancel Clip Kit</h2>
+        <div aria-hidden="true" className="text-lg font-semibold mb-2">Cancel Clip Kit</div>
         <p className="text-sm text-ink-base mb-4">
-          Cancel the Clip Kit batch ({ALL_PLATFORM_IDS.length} exports + thumbnails)?
+          Cancel the Clip Kit batch ({fileCount} exports + thumbnails)?
         </p>
         <div className="flex justify-end gap-2">
           <button
@@ -255,7 +337,7 @@ export function ClipKitButton({ clip }: ClipKitButtonProps): JSX.Element | null 
             className="btn-primary px-3 py-1.5 text-sm"
             onClick={() => {
               setShowCancelConfirm(false)
-              void window.api.video.cancelAll()
+              cancelKit()
             }}
           >
             Cancel jobs

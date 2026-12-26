@@ -22,7 +22,7 @@ export const aiTutorial: TutorialDef = {
     {
       id: 'canvas',
       title: 'Drop into Stream Graphics',
-      body: "Hover a saved mood-board item and click '→ Canvas' to add it to Stream Graphics as a 40%-opacity reference layer — handy for tracing or composition.",
+      body: "Hover a saved mood-board item and click 'Add to canvas' to add it to Stream Graphics as a 40%-opacity reference layer — handy for tracing or composition.",
       placement: 'center'
     },
     {

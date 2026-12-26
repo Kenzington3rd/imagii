@@ -2,19 +2,21 @@ import { describe, it, expect } from 'vitest'
 import {
   PLATFORM_PRESETS,
   ALL_PRESET_IDS,
-  resolveExportPreset
+  resolveExportPreset,
+  encodeRate
 } from '../../src/main/ffmpeg/presets'
 import {
   PLATFORM_INFO,
   ALL_PLATFORM_IDS,
-  customPresetInfo
+  customPresetInfo,
+  exportFps
 } from '../../src/renderer/src/modules/video-studio/presets'
 import { PLATFORM_IDS } from '../../src/shared/clip'
 import type { CustomPreset } from '../../src/shared/customPresets'
 
 /**
  * Round 18: the main-process encode table and the renderer advisory table
- * describe the same five platforms, but the round-15 duration updates only
+ * describe the same platforms, but the round-15 duration updates only
  * landed in the renderer copy — main still carried pre-2024 limits for two
  * rounds. This test pins every shared field so the next platform-policy
  * update can't land in only one of the two files.
@@ -31,6 +33,15 @@ describe('platform preset tables stay in sync', () => {
     expect(main.height).toBe(renderer.height)
     // T-92: the grid prints the fps, so the grid and the encoder must agree.
     expect(main.fps).toBe(renderer.fps)
+    // T-119: the rate follows the source, and the bitrate follows the rate.
+    expect(main.maxFps).toBe(60)
+    expect(renderer.maxFps).toBe(main.maxFps)
+    expect(renderer.videoBitrateHighFps).toBe(main.videoBitrateHighFps)
+    for (const sourceFps of [0, NaN, 15, 23.976, 24, 25, 29.97, 30, 50, 58.2, 59.94, 60, 144]) {
+      expect(exportFps(renderer, sourceFps), `${sourceFps} fps`).toBe(
+        encodeRate(main, sourceFps).fps
+      )
+    }
     expect(main.aspectRatio).toBeCloseTo(renderer.aspectRatio, 10)
     expect(main.durationSweetSpot).toEqual(renderer.durationSweetSpot)
     expect(main.durationHardLimit).toBe(renderer.durationHardLimit)
@@ -76,6 +87,9 @@ describe('custom-preset resolution stays in sync across the two tables', () => {
     // The advisories still come from the base platform on both sides.
     expect(shown.durationSweetSpot).toEqual(encoder.durationSweetSpot)
     expect(shown.durationHardLimit).toBe(encoder.durationHardLimit)
+    // A custom rate is fixed: the source's does not move it.
+    expect(encodeRate(encoder, 24)).toEqual({ fps: 60, videoBitrate: '5M' })
+    expect(exportFps(shown, 24)).toBe(60)
     // ...and the PlatformId the export job carries is the base, not a
     // made-up id: `assertEnum(job.preset, ALL_PRESET_IDS)` has to accept it.
     expect(shown.id).toBe(id)

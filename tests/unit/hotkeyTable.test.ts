@@ -22,6 +22,9 @@ const APP_TSX = readFileSync(path.join(RENDERER_ROOT, 'App.tsx'), 'utf8')
 const KEYBOARD_EVIDENCE: Record<string, RegExp> = {
   'Space': /case ' ':/,
   '← / →': /case 'ArrowLeft':/,
+  // T-113: the trim handles are sliders.
+  '← / → on a trim handle': /onTrimKey/,
+  'Shift+← / →': /e\.shiftKey \? 1/,
   // T-52: the Timeline track's own scrubber keys.
   'Home / End': /case 'Home':/,
   ', / .': /case ',':/,
@@ -35,7 +38,10 @@ const KEYBOARD_EVIDENCE: Record<string, RegExp> = {
   L: /setTool\('line'\)/,
   P: /setTool\('pencil'\)/,
   Esc: /e\.key !== 'Escape'/,
-  'Enter (search bar)': /e\.key === 'Enter'/
+  'Enter (search bar)': /e\.key === 'Enter'/,
+  // T-132: global keys, registered in main and heard through these.
+  'Ctrl+Shift+F9': /onHotkeyStop\(/,
+  'Ctrl+Shift+F8': /onMarkerAdded\(/
 }
 
 /** Rows that document a pointer affordance rather than a key binding. */

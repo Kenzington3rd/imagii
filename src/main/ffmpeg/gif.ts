@@ -1,69 +1,95 @@
 import { spawn, type ChildProcess } from 'node:child_process'
 import path from 'node:path'
-import { ffmpegPath } from './paths'
-import { cropToFrame, type SourceDimensions } from './filters'
+import { ffmpegPath, uniqueOutputPath } from './paths'
+import {
+  buildVideoFilter,
+  even,
+  manualCropRegion,
+  type SourceDimensions,
+  type TextFileFor
+} from './filters'
+import { PLATFORM_PRESETS } from './presets'
+import { createTextFiles } from './textFiles'
 import { probeVideo } from './probe'
 import { cancelledOr, killAsCancelled } from './cancelMark'
-import { assertDefined } from '../../shared/assert'
-import type { CropRect } from '../../shared/clip'
+import { guardOutput } from './partialOutput'
+import { CancelledError } from '../../shared/cancel'
+import type { ClipRecipe, WatermarkSpec } from '../../shared/clip'
 
 export interface GifJobSpec {
   jobId: string
   sourcePath: string
   outDir: string
-  startSec: number
-  endSec: number
+  /** The clip as the user built it (T-124): range, crop, grade, text, effects. */
+  clip: ClipRecipe
+  watermark?: WatermarkSpec | null
   width: number
   fps: number
+  /** The GIF panel's speed; it replaces the clip's own. */
   speed: number
-  /** The clip's manual crop (T-96): the GIF is made from that rectangle. */
-  cropRect?: CropRect | null
 }
 
+/** The short side of the platform frames an overlay's `sizePx` is chosen for. */
+const TEXT_REFERENCE_SIDE = 1080
+
 /**
- * The GIF's whole filter graph. The clip's crop comes FIRST (`cropToFrame`,
- * the chain a platform export uses, T-83/T-96) so the frame rate, the scale and
- * the palette are all computed on the picture the user chose; with
- * `targetAspect` null the GIF keeps the crop's own shape and `scale=W:-1`
- * derives its height. `source` is required only when there is a crop (a crop
- * is a fraction of the frame), and an uncropped GIF's graph is byte-for-byte
- * what it was.
+ * The GIF's whole filter graph: the export's own chain (`buildVideoFilter`,
+ * T-124) at the chosen width and the crop's own shape, then the frame rate and
+ * the palette. Overlay text is sized in output pixels, so it is scaled with
+ * the frame; 48 px on a 480 px GIF would otherwise be four times the size it
+ * is on the 1080p export.
  */
 export function buildGifFilter(
-  spec: Pick<GifJobSpec, 'width' | 'fps' | 'speed' | 'cropRect'>,
-  source?: SourceDimensions
+  spec: Pick<GifJobSpec, 'clip' | 'watermark' | 'width' | 'fps' | 'speed'>,
+  source: SourceDimensions,
+  textFile?: TextFileFor
 ): string {
-  const chain: string[] = []
-  if (spec.speed !== 1) chain.push(`setpts=PTS/${spec.speed}`)
-  if (spec.cropRect) {
-    chain.push(...cropToFrame(spec.cropRect, assertDefined(source, 'source dimensions'), null))
+  const region = spec.clip.cropRect ? manualCropRegion(spec.clip.cropRect, source) : null
+  const frame = region ? { width: region.w, height: region.h } : source
+  const aspectRatio = frame.width / frame.height
+  const width = Math.max(2, even(spec.width))
+  const height = Math.max(2, 2 * Math.round(width / aspectRatio / 2))
+  const textScale = Math.min(width, height) / TEXT_REFERENCE_SIDE
+  const clip = {
+    ...spec.clip,
+    speedMultiplier: spec.speed,
+    textOverlays: spec.clip.textOverlays.map((o) => ({ ...o, sizePx: o.sizePx * textScale }))
   }
-  chain.push(`fps=${spec.fps}`, `scale=${spec.width}:-1:flags=lanczos`)
+  // A GIF is not posted as a TikTok, whatever row it borrows: no inset (T-139).
+  const preset = { ...PLATFORM_PRESETS.tiktok, width, height, aspectRatio, fps: spec.fps, coveredBy: [] }
+  const recipe = buildVideoFilter(clip, preset, source, spec.watermark, textFile)
   return (
-    `${chain.join(',')},split[s0][s1];[s0]palettegen=stats_mode=diff[p];` +
+    `${recipe},fps=${spec.fps},split[s0][s1];[s0]palettegen=stats_mode=diff[p];` +
     `[s1][p]paletteuse=dither=bayer:bayer_scale=5`
   )
 }
 
 const activeJobs = new Map<string, ChildProcess>()
 
-export async function runGifExport(spec: GifJobSpec): Promise<{ outputPath: string }> {
+export async function runGifExport(
+  spec: GifJobSpec,
+  isCancelled: () => boolean = () => false
+): Promise<{ outputPath: string }> {
   const base = path.parse(spec.sourcePath).name
-  const outputPath = path.join(
+  const outputPath = await uniqueOutputPath(
     spec.outDir,
     `${base}_${spec.width}px_${Math.round(spec.fps)}fps.gif`
   )
 
-  // Only a crop needs the frame's pixels; an uncropped GIF starts no extra process.
-  const probe = spec.cropRect ? await probeVideo(spec.sourcePath) : null
-  const filter = buildGifFilter(spec, probe ? { width: probe.width, height: probe.height } : undefined)
+  const probe = await probeVideo(spec.sourcePath)
+  const texts = createTextFiles()
+  const filter = buildGifFilter(
+    spec,
+    { width: probe.width, height: probe.height },
+    texts.textFile
+  )
 
   const args = [
     '-y',
     '-ss',
-    spec.startSec.toFixed(3),
+    spec.clip.startSec.toFixed(3),
     '-to',
-    spec.endSec.toFixed(3),
+    spec.clip.endSec.toFixed(3),
     '-i',
     spec.sourcePath,
     '-filter_complex',
@@ -72,6 +98,11 @@ export async function runGifExport(spec: GifJobSpec): Promise<{ outputPath: stri
     '0',
     outputPath
   ]
+
+  const discardPartial = await guardOutput(outputPath)
+  // T-98: a Cancel during the probe had no child to kill.
+  if (isCancelled()) throw new CancelledError()
+  texts.write()
 
   await new Promise<void>((resolve, reject) => {
     const child = spawn(ffmpegPath, args, { windowsHide: true })
@@ -84,14 +115,17 @@ export async function runGifExport(spec: GifJobSpec): Promise<{ outputPath: stri
     })
     child.on('error', (e) => {
       activeJobs.delete(spec.jobId)
-      reject(cancelledOr(child, e))
+      void discardPartial().then(() => reject(cancelledOr(child, e)))
     })
     child.on('close', (code) => {
       activeJobs.delete(spec.jobId)
       if (code === 0) resolve()
-      else reject(cancelledOr(child, new Error(`gif exit ${code}: ${stderr.slice(-500)}`)))
+      else {
+        const failure = new Error(`gif exit ${code}: ${stderr.slice(-500)}`)
+        void discardPartial().then(() => reject(cancelledOr(child, failure)))
+      }
     })
-  })
+  }).finally(texts.remove)
 
   return { outputPath }
 }

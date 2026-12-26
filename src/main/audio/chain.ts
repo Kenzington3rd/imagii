@@ -14,17 +14,15 @@ export function denoiseFilter(
   switch (strength) {
     case 'off':
       return null
-    // INIT-A (round 15): the prior light/medium/aggressive presets emitted
-    // afftdn=nf=… alone — leaving the noise-reduction amount at ffmpeg's
-    // default of 12 dB regardless of strength. Spec the nr (reduction)
-    // explicitly so the user-visible "aggressive" actually behaves
-    // differently from "light".
+    // `nf` is where the noise is assumed to sit, not a strength: it used to
+    // move the wrong way (Light assumed the loudest noise). One floor for all
+    // three; the reduction (`nr`) is what grows (T-111).
     case 'light':
-      return 'afftdn=nf=-25:nr=12'
+      return 'afftdn=nf=-30:nr=8'
     case 'medium':
-      return 'afftdn=nf=-30:nr=18'
+      return 'afftdn=nf=-30:nr=14'
     case 'aggressive':
-      return 'afftdn=nf=-35:nr=24'
+      return 'afftdn=nf=-30:nr=22'
     case 'parametric': {
       const p = params ?? DEFAULT_DENOISE_PARAMS
       // Clamp the user-controllable values to afftdn's REAL accepted ranges
@@ -79,9 +77,13 @@ export function aselectForCuts(cuts: ChainSpec['cutRegions']): string | null {
  * survivors back-to-back (frame N at N/FRAME_RATE) so the gap closes exactly
  * as `asetpts=N/SR/TB` closes it for the sound.
  */
-export function vselectForCuts(cuts: ChainSpec['cutRegions']): string | null {
+export function vselectForCuts(cuts: ChainSpec['cutRegions'], fps = 0): string | null {
   const keep = keepExpression(cuts)
-  return keep ? `select='${keep}',setpts=N/FRAME_RATE/TB` : null
+  if (!keep) return null
+  // Screen recordings are variable-frame-rate: without a constant rate first,
+  // N/FRAME_RATE re-times every kept frame at the wrong speed (T-111).
+  const constant = fps > 0 ? `fps=${fps},` : ''
+  return `${constant}select='${keep}',setpts=N/FRAME_RATE/TB`
 }
 
 /**
@@ -113,6 +115,9 @@ function loudnormFilter(targetLufs: number, measured?: LoudnormMeasurement): str
     `print_format=summary`
   ].join(':')
 }
+
+/** Holds peaks at -1.5 dBTP (0.84 linear). `level=false`: no auto make-up. */
+export const LIMITER = 'alimiter=limit=0.84:level=false'
 
 export interface LoudnormMeasurement {
   input_i: string
@@ -170,14 +175,14 @@ export function buildChain(
   const comp = compressorFilter(spec.compressor)
   if (comp) baseFilters.push(comp)
 
-  if (spec.gainDb !== 0) {
-    baseFilters.push(`volume=${spec.gainDb}dB`)
-  }
-
   const filterPass2Parts = [...baseFilters]
   if (spec.loudnorm) {
     filterPass2Parts.push(loudnormFilter(spec.loudnormTargetLufs, measurement))
   }
+  // Gain comes after levelling, or levelling undoes it (T-111). The limiter
+  // only joins a chain that can push past full scale.
+  if (spec.gainDb !== 0) filterPass2Parts.push(`volume=${spec.gainDb}dB`)
+  if (spec.gainDb > 0 || (comp && !spec.loudnorm)) filterPass2Parts.push(LIMITER)
 
   let filterPass1: string | null = null
   if (spec.loudnorm) {
@@ -219,6 +224,8 @@ export function parseLoudnormJson(stderrOutput: string): LoudnormMeasurement | n
     const thresh = obj.input_thresh
     const offset = obj.target_offset
     if (!i || !tp || !lra || !thresh || !offset) return null
+    // Silence measures as "-inf"/"inf", which the second pass refuses.
+    if (![i, tp, lra, thresh, offset].every((v) => Number.isFinite(Number(v)))) return null
     return { input_i: i, input_tp: tp, input_lra: lra, input_thresh: thresh, target_offset: offset }
   } catch {
     return null

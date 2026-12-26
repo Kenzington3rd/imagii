@@ -1,5 +1,16 @@
-import type { Clip, CropRect, TextOverlay, WatermarkSpec, ColorGrade } from '../../shared/clip'
+import { fontFileFor } from '../../shared/fonts'
+import {
+  clipSpeed,
+  type Clip,
+  type ClipRecipe,
+  type CropRect,
+  type TextOverlay,
+  type WatermarkSpec,
+  type ColorGrade
+} from '../../shared/clip'
 import type { PlatformPreset } from './presets'
+import { escapeSubtitlesPath } from '../../shared/captions'
+import { shortFormPlatforms, watermarkOffset } from '../../shared/safeZone'
 
 export interface SourceDimensions {
   width: number
@@ -23,31 +34,37 @@ export function even(n: number): number {
 }
 
 /**
- * Escape arbitrary user text for FFmpeg's drawtext filter param.
- * Handles the well-known offenders (backslash, single-quote, colon,
- * percent) plus newlines / carriage returns — without the newline
- * handling, a multiline text overlay (or a watermark someone pasted
- * with embedded newlines) breaks the filter graph and the entire
- * export fails. We normalize to FFmpeg's `\n` escape sequence.
- *
- * Order matters: escape backslash FIRST so we don't double-escape
- * the `\\` we introduce for other replacements.
+ * T-107: libx264 with yuv420p refuses an odd-sized frame ("width not divisible
+ * by 2"), and window captures are often odd. Every graph that would otherwise
+ * hand libx264 the source's own size starts with this stage. It crops the one
+ * spare row or column instead of scaling: resampling 641 px to 640 would
+ * soften every letter of a screen capture to save one edge line.
  */
-function escapeDrawtext(text: string): string {
-  return text
-    .replace(/\\/g, '\\\\')
-    .replace(/'/g, "\\'")
-    .replace(/:/g, '\\:')
-    .replace(/%/g, '\\%')
-    .replace(/\r\n/g, '\\n')
-    .replace(/\n/g, '\\n')
-    .replace(/\r/g, '\\n')
+export const EVEN_DIMENSIONS_FILTER = 'crop=trunc(iw/2)*2:trunc(ih/2)*2'
+
+/**
+ * T-107: user text never enters a filter graph. drawtext reads it from a file
+ * (`textfile=`), and `expansion=none` prints `%` and `\` as typed, so no
+ * character can end a quoted value or be expanded. The builder stays pure: the
+ * caller owns the file and returns its path.
+ */
+export type TextFileFor = (text: string) => string
+
+const noTextFile: TextFileFor = () => {
+  throw new Error('buildVideoFilter: this clip has text but no textFile writer was given')
 }
 
-export const __testing__ = { escapeDrawtext, safeOverlaySize, safeOverlayColor }
+/** The `textfile=` options for `text`; only the PATH needs filter escaping. */
+function textSource(text: string, textFile: TextFileFor): string {
+  // A stray carriage return would be drawn as a glyph, so lines end in \n.
+  const file = textFile(text.replace(/\r\n?/g, '\n'))
+  return `textfile=${escapeSubtitlesPath(file)}:expansion=none`
+}
+
+export const __testing__ = { safeOverlaySize, safeOverlayColor }
 
 /** The user's manual crop as an even-pixel rectangle of the source. */
-function manualCropRegion(
+export function manualCropRegion(
   crop: CropRect,
   source: SourceDimensions
 ): { w: number; h: number; x: number; y: number } {
@@ -61,14 +78,19 @@ function manualCropRegion(
   }
 }
 
+/** Where a side-to-side cut sits (Reframe's three positions). */
+export type CropStrip = 'left' | 'center' | 'right'
+const STRIP_OFFSET: Record<CropStrip, number> = { left: 0.15, center: 0.5, right: 0.85 }
+
 /**
- * The centered crop that brings `source` (the frame in front of this stage:
+ * The crop (centered unless `strip` says otherwise) that brings `source` (the frame in front of this stage:
  * the whole video, or the user's manual crop of it — T-83) to `targetAspect`,
  * or '' when it is already there.
  */
 function autoCropForAspect(
   source: SourceDimensions,
-  targetAspect: number
+  targetAspect: number,
+  strip: CropStrip
 ): string {
   const sourceAspect = source.width / source.height
   if (Math.abs(sourceAspect - targetAspect) < 0.01) return ''
@@ -78,7 +100,7 @@ function autoCropForAspect(
   const evenSourceH = even(source.height)
   if (sourceAspect > targetAspect) {
     const cropW = even(source.height * targetAspect)
-    const cropX = Math.max(0, even((source.width - cropW) / 2))
+    const cropX = Math.max(0, even((source.width - cropW) * STRIP_OFFSET[strip]))
     return `crop=${cropW}:${evenSourceH}:${cropX}:0`
   }
   const cropH = even(source.width / targetAspect)
@@ -88,12 +110,11 @@ function autoCropForAspect(
 
 /**
  * The crop-is-the-new-frame stages (T-83, T-96): the filters that take
- * `source` to the frame an output is made from. ONE implementation, three
- * callers — a platform export (`buildVideoFilter`, below), a compilation
- * segment (`buildSegmentFilter`, concat.ts) and a GIF (`buildGifFilter`,
- * gif.ts) — so "what a manual crop means" cannot be decided three ways, which
- * is how Compile and GIF came to ignore it (the same family as T-82's
- * `keepExpression`).
+ * `source` to the frame an output is made from. ONE implementation, reached
+ * through `buildVideoFilter` below (platform export, Compile, Reframe, GIF)
+ * and by the thumbnail grab (frame.ts), so "what a manual crop means" cannot
+ * be decided three ways, which is how Compile and GIF came to ignore it (the
+ * same family as T-82's `keepExpression`).
  *
  * Chain: the user's crop (when `cropRect` is set), then — when `targetAspect`
  * is given — a centered cut of THAT frame to the output's shape. The crop says
@@ -101,8 +122,7 @@ function autoCropForAspect(
  * shape, so the `scale` that follows only ever resizes and never changes the
  * aspect. With no crop the whole source is the frame (the same call, one
  * fewer stage), so the no-crop path and the cropped one are one code path.
- * `targetAspect: null` is "keep the crop's own shape" — what a GIF does, since
- * its height follows its width.
+ * `targetAspect: null` is "keep the crop's own shape".
  *
  * Every crop dimension and offset is an even integer (yuv420p, libx264), and a
  * frame that is already the target's shape adds no second stage.
@@ -110,7 +130,8 @@ function autoCropForAspect(
 export function cropToFrame(
   cropRect: CropRect | null | undefined,
   source: SourceDimensions,
-  targetAspect: number | null
+  targetAspect: number | null,
+  strip: CropStrip = 'center'
 ): string[] {
   const stages: string[] = []
   let frame = source
@@ -120,7 +141,7 @@ export function cropToFrame(
     frame = { width: region.w, height: region.h }
   }
   if (targetAspect !== null) {
-    const cut = autoCropForAspect(frame, targetAspect)
+    const cut = autoCropForAspect(frame, targetAspect, strip)
     if (cut) stages.push(cut)
   }
   return stages
@@ -227,17 +248,18 @@ function drawTextFilter(
   overlay: TextOverlay,
   preset: PlatformPreset,
   clipStartSec: number,
-  speed: number
+  speed: number,
+  textFile: TextFileFor
 ): string {
-  const fontPath = 'C\\:/Windows/Fonts/arial.ttf'
+  const fontPath = fontFileFor(overlay.font)
   const x = Math.round(overlay.x * preset.width)
   const y = Math.round(overlay.y * preset.height)
-  const text = escapeDrawtext(overlay.text)
+  const text = textSource(overlay.text, textFile)
   const fontSize = safeOverlaySize(overlay.sizePx)
   const fontColor = safeOverlayColor(overlay.colorHex)
   const from = graphSeconds(overlay.startSec, clipStartSec, speed).toFixed(3)
   const to = graphSeconds(overlay.endSec, clipStartSec, speed).toFixed(3)
-  return `drawtext=fontfile='${fontPath}':text='${text}':fontsize=${fontSize}:fontcolor=${fontColor}:x=${x}:y=${y}:enable='between(t,${from},${to})'`
+  return `drawtext=fontfile='${fontPath}':${text}:fontsize=${fontSize}:fontcolor=${fontColor}:x=${x}:y=${y}:enable='between(t,${from},${to})'`
 }
 
 function colorGradeFilter(g: ColorGrade): string | null {
@@ -268,7 +290,13 @@ function autoZoomFilter(preset: PlatformPreset): string {
   // which would have resized portrait (TikTok/Reels) output back to
   // 1920x1080 landscape. zoompan defaults its output size to hd720
   // when `s` is omitted, so it must always be set to the preset dims.
-  return `zoompan=z='1.0+0.05*abs(sin(time*0.6))':d=1:s=${preset.width}x${preset.height}`
+  //
+  // T-107: zoompan restamps its output at 25 fps unless told otherwise, so a
+  // 30 fps clip ran 20% long against its own audio. `fps=` in front makes the
+  // input regular (VFR captures) and zoompan is told the same rate; x/y keep
+  // the zoom on the centre rather than the top-left corner.
+  const zoom = `z='1.0+0.05*abs(sin(time*0.6))':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)'`
+  return `fps=${preset.fps},zoompan=${zoom}:d=1:s=${preset.width}x${preset.height}:fps=${preset.fps}`
 }
 
 function hypeShakeFilter(): string {
@@ -282,51 +310,45 @@ function hypeShakeFilter(): string {
  * are pinned by the win32-gated T-51 tests in the Layer 5 suite (all four
  * corners, against a control render of the same source).
  */
-function watermarkFilter(spec: WatermarkSpec, preset: PlatformPreset): string {
+function watermarkFilter(
+  spec: WatermarkSpec,
+  preset: PlatformPreset,
+  textFile: TextFileFor
+): string {
   const fontPath = 'C\\:/Windows/Fonts/arialbd.ttf'
   const fontSize = Math.max(12, Math.round((spec.fontSizePct / 100) * preset.height))
-  const text = escapeDrawtext(spec.text)
-  const padding = 20
-  let x: string
-  let y: string
-  switch (spec.position) {
-    case 'top-left':
-      x = `${padding}`
-      y = `${padding}`
-      break
-    case 'top-right':
-      x = `w-tw-${padding}`
-      y = `${padding}`
-      break
-    case 'bottom-left':
-      x = `${padding}`
-      y = `h-th-${padding}`
-      break
-    case 'bottom-right':
-    default:
-      x = `w-tw-${padding}`
-      y = `h-th-${padding}`
-      break
-  }
+  const text = textSource(spec.text, textFile)
+  // T-139: clear of the buttons and caption the short-form apps draw on top.
+  const offset = watermarkOffset(
+    spec.position,
+    preset.coveredBy ?? shortFormPlatforms([preset]),
+    preset.width,
+    preset.height
+  )
+  const x = spec.position.endsWith('left') ? `${offset.x}` : `w-tw-${offset.x}`
+  const y = spec.position.startsWith('top') ? `${offset.y}` : `h-th-${offset.y}`
   const alpha = Math.max(0, Math.min(1, spec.opacity)).toFixed(2)
-  return `drawtext=fontfile='${fontPath}':text='${text}':fontsize=${fontSize}:fontcolor=white@${alpha}:x=${x}:y=${y}:box=1:boxcolor=black@${(Number(alpha) * 0.4).toFixed(2)}:boxborderw=8`
+  return `drawtext=fontfile='${fontPath}':${text}:fontsize=${fontSize}:fontcolor=white@${alpha}:x=${x}:y=${y}:box=1:boxcolor=black@${(Number(alpha) * 0.4).toFixed(2)}:boxborderw=8`
 }
 
 export function buildVideoFilter(
-  clip: Clip,
+  clip: ClipRecipe & Partial<Clip>,
   preset: PlatformPreset,
   source: SourceDimensions,
-  watermark?: WatermarkSpec | null
+  watermark?: WatermarkSpec | null,
+  textFile: TextFileFor = noTextFile,
+  strip: CropStrip = 'center',
+  captions?: { srtPath: string; forceStyle: string }
 ): string {
   const parts: string[] = []
-  const speed = clip.speedMultiplier && clip.speedMultiplier > 0 ? clip.speedMultiplier : 1
+  const speed = clipSpeed(clip)
   if (speed !== 1) parts.push(`setpts=PTS/${speed.toFixed(4)}`)
   // T-83 — the manual crop is the new SOURCE FRAME, not the final picture
   // (see `cropToFrame` for the chain and why). Before this, a manual crop
   // skipped the aspect step and `scale` forced the preset's exact WxH on
   // whatever shape the user had drawn: a 4:3 crop exported to Reels came out
   // 2.4x too tall, on every ticked platform at once.
-  parts.push(...cropToFrame(clip.cropRect, source, preset.aspectRatio))
+  parts.push(...cropToFrame(clip.cropRect, source, preset.aspectRatio, strip))
   if (clip.hypeShake) parts.push(hypeShakeFilter())
   parts.push(scaleFilter(preset))
   if (clip.colorGrade) {
@@ -337,12 +359,59 @@ export function buildVideoFilter(
   for (const overlay of clip.textOverlays) {
     // `speed` is passed because `setpts` above already divided the graph's
     // clock by it — see the timebase note on drawTextFilter.
-    parts.push(drawTextFilter(overlay, preset, clip.startSec, speed))
+    parts.push(drawTextFilter(overlay, preset, clip.startSec, speed, textFile))
   }
   if (watermark && watermark.text.trim()) {
-    parts.push(watermarkFilter(watermark, preset))
+    parts.push(watermarkFilter(watermark, preset, textFile))
+  }
+  // T-118: last, so the text is sized for the output and nothing crops it.
+  // The SRT must already be on the clip's clock (see runExportJob).
+  if (captions) {
+    parts.push(
+      `subtitles=${escapeSubtitlesPath(captions.srtPath)}:force_style='${captions.forceStyle}'`
+    )
   }
   return parts.join(',')
+}
+
+/**
+ * T-129 — the facecam in the top third, the game below it, both cut from the
+ * same frame. Reframe and, for 9:16 files, platform export (T-138) use it. Each box is cut to its slot's shape before it is scaled, so
+ * nothing is stretched or letterboxed. The clip's recipe then runs on the
+ * stacked frame through `buildVideoFilter`: text and the watermark keep their
+ * place on the 9:16 output, and colour, speed and effects cover both halves.
+ * The clip's manual crop is not used; the two boxes are the framing.
+ */
+export function buildStackedFilter(
+  clip: ClipRecipe & Pick<Clip, 'name'>,
+  preset: PlatformPreset,
+  source: SourceDimensions,
+  boxes: { facecam: CropRect; gameplay: CropRect },
+  watermark?: WatermarkSpec | null,
+  textFile?: TextFileFor,
+  captions?: { srtPath: string; forceStyle: string }
+): string {
+  const { width, height } = preset
+  const topHeight = even(height / 3)
+  const slot = (rect: CropRect, h: number): string =>
+    [...cropToFrame(rect, source, width / h), `scale=${width}:${h}:flags=lanczos`, 'setsar=1'].join(
+      ','
+    )
+  const recipe = buildVideoFilter(
+    { ...clip, cropRect: null },
+    preset,
+    { width, height },
+    watermark,
+    textFile,
+    'center',
+    captions
+  )
+  return [
+    'split=2[cam][game]',
+    `[cam]${slot(boxes.facecam, topHeight)}[top]`,
+    `[game]${slot(boxes.gameplay, height - topHeight)}[bottom]`,
+    `[top][bottom]vstack,${recipe}`
+  ].join(';')
 }
 
 export function buildAudioSpeedFilter(speed: number): string {
@@ -363,3 +432,17 @@ export function buildAudioSpeedFilter(speed: number): string {
   }
   return chain.join(',')
 }
+
+/**
+ * The one `-af` of a video export (T-131): the speed change first, then the
+ * levelling, so loudness is measured on the audio that is written. '' = no
+ * `-af`. loudnorm works at 192 kHz, so a caller that levels also sets `-ar`.
+ */
+export function buildExportAudioFilter(speed: number, evenVolume?: boolean): string {
+  return [buildAudioSpeedFilter(speed), evenVolume ? EVEN_VOLUME_FILTER : '']
+    .filter(Boolean)
+    .join(',')
+}
+
+/** -14 LUFS is what TikTok, Reels and Shorts play at. Single pass. */
+export const EVEN_VOLUME_FILTER = 'loudnorm=I=-14:TP=-1.5:LRA=11'

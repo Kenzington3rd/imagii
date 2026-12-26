@@ -65,7 +65,7 @@ Repeated UI is a component, not copy-paste:
 - **`AppToaster`** — the app-wide toast surface. Its cards are **click-through**
   (`TOAST_STYLE.pointerEvents: 'none'`, T-92): react-hot-toast draws each card with
   `pointer-events: auto`, so a toast over the Export button swallowed the click for its
-  whole life (2 s plain, 8 s for an action toast) and, because the library pauses a
+  whole life and, because the library pauses a
   hovered toast, indefinitely while the pointer rested on it. A button inside a toast
   opts back in with `pointer-events-auto` (`lib/savedToast.tsx` does). Mounted exactly once, in
   `App.tsx` beside `HotkeyOverlay`, so every route has it. Never mount a
@@ -105,9 +105,10 @@ Repeated UI is a component, not copy-paste:
   queue) keep saying "Failed" or "Canceled" after the toast fades.
 - **A progress number is a measurement, or it is absent (T-89).** A progress
   event carries `percent` only when main KNOWS how far along the work is — a
-  download's byte count, `done` = 100. (The burn-in and MP4-convert percentages
-  are still estimates from encode time — a known gap, listed in the round-54
-  section of `INTERACTION_COVERAGE.md`.) A phase of unknown
+  download's byte count, `done` = 100, a burn-in's output time over the probed
+  duration (T-107). (The MP4-convert percentage is still an estimate from
+  encode time — a known gap, listed in the round-54 section of
+  `INTERACTION_COVERAGE.md`.) A phase of unknown
   length (extracting audio, running the speech engine, writing the SRT) sends
   the phase with NO `percent`, and the renderer draws an indeterminate bar:
   `role="progressbar"` with no `aria-valuenow`, and the `.progress-indeterminate`
@@ -135,6 +136,14 @@ Repeated UI is a component, not copy-paste:
   shared `hintTag`. Retyping a hint TEXT layer clears the flag — a user's own
   words are not a placeholder. Flag a template layer with `asHint(...)`;
   `templateTruth.test.ts` holds every template and asset to the rule.
+- **Stand-in copy is a sample; the user's include choice wins (T-103).** `asSample(...)`
+  marks template text only the streamer can fill in ("YOUR TITLE HERE"). It
+  exports, `sampleNotice` names it beside the Export button (then "Export
+  anyway"), and retyping clears it. Every text line in a new template is a hint,
+  a sample, or added to `READY_AS_IS` in `templateTruth.test.ts`. "Include in
+  export" in Properties writes `hint` and sets `hintChosen`, after which
+  retyping never changes `hint`. A new path that writes the canvas to a file
+  shows the same notice.
 - **A preset is `cleanupSettings(chain)` (T-90).** Audio presets save and apply
   the noise, level and voice settings only; the cut times and the second
   track's file belong to one recording and never enter a preset
@@ -144,13 +153,19 @@ Repeated UI is a component, not copy-paste:
   toast that carries the only way on from a finished file (T-92). The GIF,
   picture-in-picture, reframe and compilation panels and Record all raised a
   `toast.success` holding a bare "Show" button, which react-hot-toast removes after
-  2 s. The helper gives the toast `ACTION_TOAST_MS` (8 s) and the button the full
-  name "Show in folder"; `extra` adds Record's "Edit in Video Studio". `message`
+  2 s. The toast stays until dismissed (T-116: any timer loses the button for a
+  keyboard user), ends in a "Dismiss" button, and names the reveal in full,
+  "Show in folder"; `extra` adds Record's "Edit in Video Studio" (`dismisses:
+  true` closes the toast when the action leaves the page). `message`
   is a completion sentence with no trailing period ("Saved the GIF"). A panel never
   builds its own reveal button inside a toast —
   `tests/unit/copyConventions.test.ts` fails on a bare "Show" button and pins the
   panels to the helper. The wording rules (verbs, names, toast punctuation) are
   `BRANDING_GUIDE.md`, "Copy conventions".
+- **`<ProgressBar percent label tone? className?>`** (`components/ProgressBar.tsx`,
+  T-116) — the only progress bar. `percent: null` is the indeterminate slide with no
+  `aria-valuenow`; `tone` is `canceled` (neutral) or `failed` (red).
+  `tests/unit/accessibleMarkup.test.ts` fails on a hand-drawn percent fill.
 - **`countOf(n, singular, plural?)`** (`@shared/plural`) — the only way a number and
   its noun meet in copy. "1 clip(s)", "Found 1 candidates" and "5 msgs" were each
   a hand-written plural that read wrong at 1; `copyConventions.test.ts` fails on a
@@ -170,7 +185,14 @@ Repeated UI is a component, not copy-paste:
   `isTopmost()` predicate the caller's own key handler must consult, so
   one Escape closes one dialog (T-73). `Modal` and the tutorial
   coachmark both call it; a third copy of a trap is a bug. Its pure
-  `isTopmostClaim` half is what the unit test drives.
+  `isTopmostClaim` half is what the unit test drives. A window-level
+  studio hotkey returns early on `hasDialogClaim()` from the same file, so
+  it is inert under a dialog or a coachmark (T-75).
+  While any claim is live the app root (`#root`) is `inert` (T-77), because
+  `aria-modal` does not stop a screen reader's browse cursor. So anything that
+  has to stay usable over a dialog is portaled to `document.body`: `Modal`,
+  the coachmark and the toaster. A new overlay outside those three must do
+  the same or it goes dead.
 - **`useTutorial(def, ready)`** (`hooks/useTutorial.ts`) — drives a studio's
   coachmark tour (T-86). `ready` is "the studio has content for a tour to
   describe" (a loaded video or audio file, a layer on the canvas): until it

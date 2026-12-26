@@ -5,8 +5,12 @@ import path from 'node:path'
 import { existsSync } from 'node:fs'
 import { net } from 'electron'
 import { extractAudioFromVideo } from '../audio/extract'
+import { cancelAudioJob } from '../audio/process'
 import { ffmpegPath } from '../ffmpeg/paths'
+import { EVEN_DIMENSIONS_FILTER } from '../ffmpeg/filters'
+import { probeVideo } from '../ffmpeg/probe'
 import { cancelledOr, killAsCancelled } from '../ffmpeg/cancelMark'
+import { guardOutput } from '../ffmpeg/partialOutput'
 import {
   captionsOutputDir,
   whisperExePath,
@@ -20,8 +24,7 @@ import type {
   ModelInstallProgress,
   TranscribeRequest,
   TranscribeResult,
-  BurnInRequest,
-  CaptionStyle
+  BurnInRequest
 } from '../../shared/captions'
 import {
   DEFAULT_CAPTION_STYLE,
@@ -30,15 +33,16 @@ import {
   WHISPER_MODEL_MIN_BYTES,
   WHISPER_MODEL_SHA256,
   WHISPER_MODEL_URL,
+  buildForceStyle,
   escapeSubtitlesPath,
+  rechunkSrt,
   shiftedSrtPath,
   shiftSrtToRange,
   tsToSeconds
 } from '../../shared/captions'
 import { createHash, randomUUID } from 'node:crypto'
 import { createReadStream } from 'node:fs'
-import { assert } from '../../shared/assert'
-import { CANCELLED_MESSAGE } from '../../shared/cancel'
+import { CANCELLED_MESSAGE, CancelledError } from '../../shared/cancel'
 
 export type CaptionsProgressListener = (p: CaptionsProgress) => void
 
@@ -91,11 +95,22 @@ let transcribeInProgress = false
 // ffmpeg/export.ts activeJobs pattern.
 const activeTranscribe = new Map<string, ChildProcess>()
 const activeBurnIn = new Map<string, ChildProcess>()
+/** Burns that have started but may not have a child yet, and those of them
+ *  a Cancel has reached (T-98). */
+const pendingBurnIn = new Set<string>()
+const cancelledBurnIn = new Set<string>()
+
+/** Cancels that arrived while there was no whisper child yet to kill. */
+const cancelRequests = new Set<string>()
 
 export function cancelTranscribe(jobId?: string): boolean {
   if (jobId) {
+    // T-112: the audio extraction comes first and can take minutes on a long
+    // recording; a Cancel during it must stop the job too.
+    if (transcribeInProgress) cancelRequests.add(jobId)
+    const extracting = cancelAudioJob(`extract:${jobId}`)
     const child = activeTranscribe.get(jobId)
-    if (!child) return false
+    if (!child) return extracting
     killAsCancelled(child)
     activeTranscribe.delete(jobId)
     return true
@@ -110,19 +125,15 @@ export function cancelTranscribe(jobId?: string): boolean {
 }
 
 export function cancelBurnIn(jobId?: string): boolean {
-  if (jobId) {
-    const child = activeBurnIn.get(jobId)
-    if (!child) return false
-    killAsCancelled(child)
-    activeBurnIn.delete(jobId)
-    return true
-  }
   let any = false
-  for (const [, child] of activeBurnIn) {
-    killAsCancelled(child)
+  for (const id of jobId ? [jobId] : pendingBurnIn) {
+    if (!pendingBurnIn.has(id)) continue
+    cancelledBurnIn.add(id)
     any = true
+    const child = activeBurnIn.get(id)
+    if (child) killAsCancelled(child)
+    activeBurnIn.delete(id)
   }
-  activeBurnIn.clear()
   return any
 }
 
@@ -149,6 +160,7 @@ export async function runTranscribe(
     return await runTranscribeBody(req, onProgress)
   } finally {
     transcribeInProgress = false
+    cancelRequests.delete(req.jobId)
   }
 }
 
@@ -167,7 +179,8 @@ async function runTranscribeBody(
   // and the SRT write a fixed 5 and 95 that measured nothing either. An absent
   // percent is the indeterminate bar in the panel; only `done` is a fact.
   onProgress({ jobId: req.jobId, phase: 'extracting' })
-  const extracted = await extractAudioFromVideo(req.sourcePath)
+  if (cancelRequests.has(req.jobId)) throw new CancelledError()
+  const extracted = await extractAudioFromVideo(req.sourcePath, req.jobId)
 
   // Bug fix: try/finally ensures the temp WAV is deleted on every exit
   // path. Previously, a Whisper failure (non-zero exit, missing SRT,
@@ -193,6 +206,8 @@ async function runTranscribeBody(
       req.language ?? 'en',
       '-pp'
     ]
+
+    if (cancelRequests.has(req.jobId)) throw new CancelledError()
 
     await new Promise<void>((resolve, reject) => {
       const child = spawn(status.exePath, args, { windowsHide: true })
@@ -234,7 +249,9 @@ async function runTranscribeBody(
     if (!existsSync(srtPath)) {
       throw new Error(`Whisper did not produce ${srtPath}`)
     }
-    const srtContent = await readFile(srtPath, 'utf8')
+    // T-118: short cues, written back so Save .srt and every burn use them.
+    const srtContent = rechunkSrt(await readFile(srtPath, 'utf8'))
+    await writeFile(srtPath, srtContent, 'utf8')
     const segments = parseSrt(srtContent)
 
     onProgress({ jobId: req.jobId, phase: 'done', percent: 100 })
@@ -252,69 +269,46 @@ async function runTranscribeBody(
 }
 
 /**
- * Hex `#RRGGBB` → ASS `&HbbggrrAA&` (alpha bytes prepended; bytes are
- * little-endian BGR plus a 2-byte alpha at the front for 0=opaque).
- * libass uses 0=opaque so we always emit "00" in the alpha slot.
+ * How long the burn's output will be and how big its frame is. A source that
+ * cannot be read gives no length (ffmpeg then reports the real problem, and
+ * the bar stays indeterminate) and a 1080p frame for the style.
  */
-function hexToAssColor(hex: string): string {
-  // assert keeps the helper's preconditions auditable per Power-of-Ten rule 5
-  assert(/^#?[0-9a-fA-F]{6}$/.test(hex), `caption color must be #RRGGBB hex, got ${hex}`)
-  const clean = hex.startsWith('#') ? hex.slice(1) : hex
-  const r = clean.slice(0, 2)
-  const g = clean.slice(2, 4)
-  const b = clean.slice(4, 6)
-  return `&H00${b}${g}${r}&`.toLowerCase().replace('&h', '&H')
-}
-
-function alignmentForPosition(position: CaptionStyle['position']): number {
-  // libass INTERNAL alignment, not the numpad values an .ass style block
-  // takes: force_style writes this number straight through, skipping the
-  // numpad conversion the v4+ style parser applies. The representation is
-  // HALIGN_LEFT/CENTRE/RIGHT = 1/2/3 OR-ed with VALIGN_SUB/TOP/CENTER =
-  // 0/4/8, so centred is 2 | 0 = 2 (bottom), 2 | 4 = 6 (top), 2 | 8 = 10
-  // (middle). Round 21 shipped the numpad values (8/5/2) here, which made
-  // top render left+middle and middle render left+top. T-11.
-  switch (position) {
-    case 'top':
-      return 6
-    case 'middle':
-      return 10
-    case 'bottom':
-      return 2
+async function burnSource(
+  videoPath: string,
+  range: { startSec: number; endSec: number } | null
+): Promise<{ seconds: number | null; width: number; height: number }> {
+  try {
+    const { duration, width, height } = await probeVideo(videoPath)
+    const seconds = range ? Math.min(range.endSec, duration) - range.startSec : duration
+    return {
+      seconds: seconds > 0 ? seconds : null,
+      width: width || 1920,
+      height: height || 1080
+    }
+  } catch {
+    return { seconds: null, width: 1920, height: 1080 }
   }
-}
-
-function buildForceStyle(style: CaptionStyle, legacyFontSizePct: number): string {
-  // The legacy fontSizePct path scaled by 10 to get a pixel size; preserve
-  // that semantics when a fresh style isn't provided so old callers still work.
-  const fontSize =
-    style.fontSize > 0
-      ? Math.max(16, Math.min(96, Math.round(style.fontSize)))
-      : Math.max(16, Math.round(legacyFontSizePct * 10))
-  const primary = hexToAssColor(style.primaryColor)
-  const outline = hexToAssColor(style.outlineColor)
-  const alignment = alignmentForPosition(style.position)
-  const marginV = style.position === 'middle' ? 0 : 40
-  return [
-    `FontName=Arial`,
-    `FontSize=${fontSize}`,
-    `PrimaryColour=${primary}`,
-    `OutlineColour=${outline}`,
-    `Outline=2`,
-    `Shadow=0`,
-    `Alignment=${alignment}`,
-    `MarginV=${marginV}`
-  ].join(',')
 }
 
 export async function runBurnIn(
   req: BurnInRequest,
   onProgress: CaptionsProgressListener
 ): Promise<{ outputPath: string; captioned: boolean }> {
-  onProgress({ jobId: req.jobId, phase: 'burning-in', percent: 5 })
+  // Claimed before the first await, so a Cancel during the probe finds it.
+  pendingBurnIn.add(req.jobId)
+  try {
+    return await burnIn(req, onProgress)
+  } finally {
+    pendingBurnIn.delete(req.jobId)
+    cancelledBurnIn.delete(req.jobId)
+  }
+}
 
+async function burnIn(
+  req: BurnInRequest,
+  onProgress: CaptionsProgressListener
+): Promise<{ outputPath: string; captioned: boolean }> {
   const style = req.style ?? DEFAULT_CAPTION_STYLE
-  const forceStyle = buildForceStyle(style, req.fontSizePct)
 
   // Phase 3.1: when the renderer asks to burn over a trimmed range, use
   // -ss/-to on the input so the output covers only that span. Same trick
@@ -324,6 +318,23 @@ export async function runBurnIn(
     req.startSec !== undefined && req.endSec !== undefined && req.endSec > req.startSec
       ? { startSec: req.startSec, endSec: req.endSec }
       : null
+
+  // T-107: progress is output time over output length, or no number at all.
+  const source = await burnSource(req.videoPath, range)
+  const totalSec = source.seconds
+  // The legacy fontSizePct * 10 stands in when a caller sends no usable size.
+  const forceStyle = buildForceStyle(
+    style.fontSize > 0 ? style : { ...style, fontSize: req.fontSizePct * 10 },
+    source
+  )
+  const burningIn = (outSec: number): CaptionsProgress => ({
+    jobId: req.jobId,
+    phase: 'burning-in',
+    ...(totalSec === null
+      ? {}
+      : { percent: Math.max(0, Math.min(99, (outSec / totalSec) * 100)) })
+  })
+  onProgress(burningIn(0))
 
   // TWO TIMEBASES, ONE FILE (T-81 — the same bug class as T-74; see the
   // 2026-08-26 "TWO TIMEBASES, ONE FIELD" entry in docs/LESSONS_LEARNED.md).
@@ -376,10 +387,12 @@ export async function runBurnIn(
     // Round 18: full two-level escaping, unquoted. The old single-quoted form
     // broke on any SRT path containing an apostrophe (source filenames flow
     // into the SRT name untouched), killing the burn-in with a parse error.
-    const filter =
-      burnSrt === null
-        ? null
-        : `subtitles=${escapeSubtitlesPath(burnSrt)}:force_style='${forceStyle}'`
+    const filter = [
+      EVEN_DIMENSIONS_FILTER,
+      ...(burnSrt === null
+        ? []
+        : [`subtitles=${escapeSubtitlesPath(burnSrt)}:force_style='${forceStyle}'`])
+    ].join(',')
 
     const args: string[] = ['-y']
     if (range) {
@@ -388,15 +401,20 @@ export async function runBurnIn(
     args.push(
       '-i',
       req.videoPath,
-      ...(filter === null ? [] : ['-vf', filter]),
+      '-vf',
+      filter,
       '-c:v',
       'libx264',
       '-preset',
       'medium',
       '-pix_fmt',
       'yuv420p',
+      // T-107: the source may carry Opus or PCM, which players and upload
+      // sites reject inside an MP4.
       '-c:a',
-      'copy',
+      'aac',
+      '-b:a',
+      '192k',
       // B6 fix (round 15): the user-facing burn-in MP4 also needs faststart so
       // web players can seek without buffering the moov atom from the tail.
       '-movflags',
@@ -407,21 +425,21 @@ export async function runBurnIn(
       req.outputPath
     )
 
+    const discardPartial = await guardOutput(req.outputPath)
+    if (cancelledBurnIn.has(req.jobId)) throw new CancelledError()
+
     await new Promise<void>((resolve, reject) => {
       const child = spawn(ffmpegPath, args, { windowsHide: true })
+      const fail = (failure: Error): void => {
+        void discardPartial().then(() => reject(cancelledOr(child, failure)))
+      }
       activeBurnIn.set(req.jobId, child)
       let stderr = ''
       child.stdout.setEncoding('utf8')
       child.stdout.on('data', (chunk: string) => {
+        // ffmpeg's `out_time_ms` is in MICROseconds despite its name.
         const m = chunk.match(/out_time_ms=(\d+)/)
-        if (m) {
-          const ms = Number(m[1]) / 1000
-          onProgress({
-            jobId: req.jobId,
-            phase: 'burning-in',
-            percent: Math.min(99, 5 + (ms / 1000) * 0.5)
-          })
-        }
+        if (m && totalSec !== null) onProgress(burningIn(Number(m[1]) / 1_000_000))
       })
       child.stderr.setEncoding('utf8')
       // B5 fix (round 16): bound the stderr accumulator at 16KB so an
@@ -433,12 +451,12 @@ export async function runBurnIn(
       })
       child.on('error', (err) => {
         activeBurnIn.delete(req.jobId)
-        reject(cancelledOr(child, err))
+        fail(err)
       })
       child.on('close', (code) => {
         activeBurnIn.delete(req.jobId)
         if (code === 0) resolve()
-        else reject(cancelledOr(child, new Error(`burn-in exit ${code}: ${stderr.slice(-500)}`)))
+        else fail(new Error(`burn-in exit ${code}: ${stderr.slice(-500)}`))
       })
     })
   } finally {
@@ -764,7 +782,3 @@ async function verifyAndFinalize(
   })
   return { ok: true, path: finalPath }
 }
-
-// Test-only export of internal helpers; prefer this over a separate file
-// since the helpers are tightly tied to the burn-in implementation.
-export const __testing__ = { hexToAssColor, alignmentForPosition, buildForceStyle }

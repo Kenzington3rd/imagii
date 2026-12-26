@@ -1,6 +1,12 @@
 import { describe, it, expect } from 'vitest'
 import { assertEnum } from '../../shared/validators'
-import { ALL_PRESET_IDS, PLATFORM_PRESETS, resolveExportPreset } from './presets'
+import {
+  ALL_PRESET_IDS,
+  PLATFORM_PRESETS,
+  encodeRate,
+  keepShapeVariant,
+  resolveExportPreset
+} from './presets'
 import type { CustomPreset } from '../../shared/customPresets'
 
 /**
@@ -114,5 +120,44 @@ describe('resolveExportPreset (T-50)', () => {
     expect(PLATFORM_PRESETS.reels.width).toBe(1080)
     expect(PLATFORM_PRESETS.reels.height).toBe(1920)
     expect(PLATFORM_PRESETS.reels.label).toBe('Instagram Reels')
+  })
+})
+
+describe('encodeRate (T-119)', () => {
+  it('keeps the source rate up to 60, with the bitrate row for that rate', () => {
+    const yt = PLATFORM_PRESETS.youtube
+    expect(encodeRate(yt, 29.97)).toEqual({ fps: 30, videoBitrate: '8M' })
+    expect(encodeRate(yt, 59.94)).toEqual({ fps: 60, videoBitrate: '12M' })
+    expect(encodeRate(yt, 144)).toEqual({ fps: 60, videoBitrate: '12M' })
+    expect(encodeRate(yt, 24)).toEqual({ fps: 24, videoBitrate: '8M' })
+    expect(encodeRate(PLATFORM_PRESETS.reels, 60)).toEqual({ fps: 60, videoBitrate: '12M' })
+    expect(encodeRate(PLATFORM_PRESETS.twitter, 30)).toEqual({ fps: 30, videoBitrate: '5M' })
+    expect(encodeRate(PLATFORM_PRESETS.facebook, 60)).toEqual({ fps: 60, videoBitrate: '7.5M' })
+  })
+
+  it('falls back to 30 when the source reports no rate', () => {
+    for (const bad of [0, -1, Number.NaN, Number.POSITIVE_INFINITY]) {
+      expect(encodeRate(PLATFORM_PRESETS.youtube, bad).fps).toBe(30)
+    }
+  })
+})
+
+describe('keepShapeVariant (T-119)', () => {
+  const x = PLATFORM_PRESETS.twitter
+
+  it('a 9:16 source comes out 1080x1920', () => {
+    const p = keepShapeVariant(x, { width: 1080, height: 1920 }, null)
+    expect([p.width, p.height]).toEqual([1080, 1920])
+  })
+
+  it('a 4:5 crop stays 4:5 rather than being cut to 9:16', () => {
+    const p = keepShapeVariant(x, { width: 1000, height: 1000 }, { x: 0, y: 0, w: 0.8, h: 1 })
+    expect([p.width, p.height]).toEqual([1080, 1350])
+    expect(p.aspectRatio).toBeCloseTo(0.8, 10)
+  })
+
+  it('a frame taller than 9:16 is fitted by height, in even pixels', () => {
+    const p = keepShapeVariant(x, { width: 500, height: 2000 }, null)
+    expect([p.width, p.height]).toEqual([480, 1920])
   })
 })

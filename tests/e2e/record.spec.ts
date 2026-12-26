@@ -1,6 +1,7 @@
 import { test, expect, _electron as electron, type ElectronApplication, type Page } from '@playwright/test'
+import { recordingBitrate } from '../../src/shared/recordingBitrate'
 import { spawn } from 'node:child_process'
-import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 import os from 'node:os'
 import { fileURLToPath } from 'node:url'
@@ -121,6 +122,7 @@ interface SeedConfig {
   welcomeSeen?: boolean
   tutorialSeen?: Partial<Record<'video' | 'audio' | 'image' | 'ai', boolean>>
   record?: { webcamCorner?: string }
+  recordings?: { outputDir?: string }
   recentFiles?: Partial<Record<'video' | 'audio' | 'image', string[]>>
 }
 
@@ -137,7 +139,13 @@ interface StoredConfig {
  */
 function seedUserData(userDataDir: string, config: SeedConfig): void {
   mkdirSync(userDataDir, { recursive: true })
-  writeFileSync(path.join(userDataDir, 'config.json'), JSON.stringify(config, null, 2), 'utf8')
+  // T-130: Stop writes into the recordings folder, so every run gets its own
+  // and nothing ever lands in the real Videos folder.
+  writeFileSync(
+    path.join(userDataDir, 'config.json'),
+    JSON.stringify({ recordings: { outputDir: libraryDir(userDataDir) }, ...config }, null, 2),
+    'utf8'
+  )
 }
 
 /** The settings file exactly as the next launch would read it. */
@@ -151,6 +159,36 @@ function readConfig(userDataDir: string): StoredConfig {
     // caller is inside expect.poll or a settled-state assertion.
     return {}
   }
+}
+
+/** T-130: where this run's recordings are saved. */
+function libraryDir(userDataDir: string): string {
+  return path.join(userDataDir, '..', 'library')
+}
+
+function savedRecordings(userDataDir: string): string[] {
+  const dir = libraryDir(userDataDir)
+  return existsSync(dir) ? readdirSync(dir).sort() : []
+}
+
+/**
+ * T-130: a recordings folder that cannot be made (a file is in the way), so the
+ * auto-save fails and the take is kept. `unblock` clears the way.
+ */
+function seedBlockedFolder(root: string, userDataDir: string): { folder: string; unblock: () => void } {
+  const blocker = path.join(root, 'blocked')
+  const folder = path.join(blocker, 'clips')
+  mkdirSync(root, { recursive: true })
+  writeFileSync(blocker, 'a file where the folder should be')
+  seedUserData(userDataDir, { ...SEED, recordings: { outputDir: folder } })
+  return { folder, unblock: () => rmSync(blocker) }
+}
+
+/** The one recording in this run's folder. */
+function onlyRecording(userDataDir: string): string {
+  const files = savedRecordings(userDataDir)
+  expect(files).toHaveLength(1)
+  return path.resolve(libraryDir(userDataDir), files[0] as string)
 }
 
 /** The main-process temp dir every streaming session writes its .webm into. */
@@ -236,7 +274,13 @@ async function stubSaveDialog(
     async ({ dialog }, { chosen, delay }) => {
       const g = globalThis as unknown as { __saveDialogOptions: Array<{ title?: string }> }
       g.__saveDialogOptions = []
-      const target = dialog as unknown as { showSaveDialog: unknown }
+      const target = dialog as unknown as {
+        showSaveDialog: unknown
+        showMessageBoxSync: unknown
+      }
+      // T-108: a test that ends with an unsaved take must not hang app.close()
+      // behind the native quit confirm.
+      target.showMessageBoxSync = () => 0
       // T-88: the options the OS dialog would have been opened with are
       // recorded (its title is what tells the user Cancel discards the take),
       // and `delay` holds the "dialog" open the way a person reading it does —
@@ -252,6 +296,30 @@ async function stubSaveDialog(
     },
     { chosen: filePath, delay: delayMs }
   )
+}
+
+/** T-108: the copy of the post-Stop card for a take that is not on disk yet. */
+const NOT_SAVED = "Your recording isn't saved yet."
+
+/** Answer every renderer confirm the same way and keep what each one asked. */
+function answerConfirms(window: Page, accept: boolean[]): string[] {
+  const asked: string[] = []
+  window.on('dialog', (d) => {
+    const yes = accept[Math.min(asked.length, accept.length - 1)]
+    asked.push(d.message())
+    void (yes ? d.accept() : d.dismiss())
+  })
+  return asked
+}
+
+/** Pick the box's screen and start a mic-less take, waiting for a real second. */
+async function startScreenTake(window: Page): Promise<void> {
+  await window.getByRole('checkbox').nth(0).uncheck()
+  await window.getByRole('button', { name: 'Refresh sources' }).click()
+  await expect(window.locator('img[alt]').first()).toBeVisible({ timeout: 20_000 })
+  await window.getByRole('button', { name: /Start recording/ }).click()
+  await expect(window.getByRole('button', { name: 'Stop' })).toBeVisible({ timeout: 30_000 })
+  await expect(window.getByText(/REC 00:0[1-9]/)).toBeVisible({ timeout: 10_000 })
 }
 
 /** The titles every stubbed save dialog was opened with, in order (T-88). */
@@ -444,6 +512,46 @@ function readDeviceScans(window: Page): Promise<{ gum: string[]; enumerations: n
   )
 }
 
+/**
+ * T-132: Playwright cannot press a global shortcut, so keep the callbacks main
+ * hands to `globalShortcut.register` and call them. The registration itself is
+ * the real one.
+ */
+async function captureHotkeys(app: ElectronApplication, taken: string[] = []): Promise<void> {
+  await app.evaluate(({ globalShortcut }, held) => {
+    const g = globalThis as unknown as { __hotkeys: Record<string, () => void> }
+    g.__hotkeys = {}
+    const real = globalShortcut.register.bind(globalShortcut)
+    globalShortcut.register = (key, action) => {
+      g.__hotkeys[key] = action
+      // A key another app holds: register answers false.
+      return held.includes(key) ? false : real(key, action)
+    }
+  }, taken)
+}
+
+function pressHotkey(app: ElectronApplication, key: string): Promise<void> {
+  return app.evaluate((_electron, k) => {
+    ;(globalThis as unknown as { __hotkeys: Record<string, () => void> }).__hotkeys[k]?.()
+  }, key)
+}
+
+function heldHotkeys(app: ElectronApplication): Promise<boolean[]> {
+  return app.evaluate(({ globalShortcut }) =>
+    ['Ctrl+Shift+F9', 'Ctrl+Shift+F8'].map((k) => globalShortcut.isRegistered(k))
+  )
+}
+
+/** Attached, playing and showing real frames. A preview with no stream is a black hole (T-143). */
+function previewState(window: Page, testId: string): Promise<unknown> {
+  return window.getByTestId(testId).evaluate((el) => {
+    const v = el as HTMLVideoElement
+    return { attached: v.srcObject !== null, sized: v.videoWidth > 0, playing: !v.paused }
+  })
+}
+
+const LIVE = { attached: true, sized: true, playing: true }
+
 async function waitForHome(window: Page): Promise<void> {
   await window.waitForLoadState('domcontentloaded')
   await expect(window.locator('h1', { hasText: 'imagii' })).toBeVisible({ timeout: 30_000 })
@@ -473,6 +581,7 @@ function ensureScreenshots(): void {
   if (!existsSync(SCREENSHOTS)) mkdirSync(SCREENSHOTS, { recursive: true })
 }
 
+const SAVED = 'Recording saved'
 const SEED: SeedConfig = { welcomeSeen: true, tutorialSeen: ALL_TUTORIALS_SEEN }
 
 test.describe('T-27 Record Studio', () => {
@@ -509,6 +618,10 @@ test.describe('T-27 Record Studio', () => {
 
       // Start is disabled until a source is chosen — nothing is selected yet.
       await expect(window.getByRole('button', { name: /Start recording/ })).toBeDisabled()
+      // T-116 follow-up: a disabled control says why in words.
+      await expect(
+        window.getByText('Pick a screen or window above, then Start recording turns on.')
+      ).toBeVisible()
       // Idle shows neither the REC header nor the saving card.
       await expect(window.getByRole('button', { name: 'Stop' })).toHaveCount(0)
       await expect(window.getByText(/Finishing up/)).toHaveCount(0)
@@ -691,8 +804,6 @@ test.describe('T-27 Record Studio', () => {
     const app = await launchApp(userDataDir)
     try {
       const window = await app.firstWindow()
-      // Cancelled save: this take exists to be started, not kept.
-      await stubSaveDialog(app, null)
       await gotoRecordFromHome(window)
       await installToastLog(window)
 
@@ -721,20 +832,15 @@ test.describe('T-27 Record Studio', () => {
       // still what the user asked for, so it runs.
       await expect(window.getByRole('button', { name: 'Stop' })).toBeVisible({ timeout: 30_000 })
       await expect(window.getByText(/REC 00:00/)).toBeVisible()
+      // T-143: the screen is shown, and no empty box stands in for the webcam.
+      await expect.poll(() => previewState(window, 'record-preview'), { timeout: 15_000 }).toEqual(LIVE)
+      await expect(window.getByTestId('record-cam-preview')).toHaveCount(0)
       // Let a real second of chunks land — stopping at 00:00 finalizes an
       // empty session, which is a different (already-covered) path.
       await expect(window.getByText(/REC 00:0[1-9]/)).toBeVisible({ timeout: 15_000 })
 
       await window.getByRole('button', { name: 'Stop' }).click()
-      await expect
-        .poll(async () => (await readToastLog(window)).join(' | '), {
-          timeout: 60_000,
-          intervals: [200]
-        })
-        .toContain('Recording discarded')
-      await expect(window.getByRole('button', { name: /Start recording/ })).toBeVisible({
-        timeout: 30_000
-      })
+      await expect(window.getByRole('heading', { name: SAVED })).toBeVisible({ timeout: 60_000 })
       expect(leftoverTemps(userDataDir)).toEqual([])
     } finally {
       await app.close()
@@ -1268,19 +1374,127 @@ test.describe('T-27 Record Studio', () => {
   // 4. The full capture loop
   // ------------------------------------------------------------------
 
-  test('record -> Stop -> save as WebM writes real bytes, toasts, and joins recent videos', async () => {
+  test('with the webcam on, the screen and the webcam are both on screen while recording (T-143)', async () => {
+    test.setTimeout(180_000)
+    ensureScreenshots()
+    const root = makeRoot('preview')
+    const userDataDir = path.join(root, 'userData')
+    seedUserData(userDataDir, SEED)
+
+    const app = await launchApp(userDataDir)
+    try {
+      const window = await app.firstWindow()
+      await waitForHome(window)
+      await stubCameras(window)
+      // There is no camera here: asked for the fake one by id, hand back a
+      // canvas that keeps drawing, which is a real video track.
+      await window.evaluate(() => {
+        const md = navigator.mediaDevices
+        const next = md.getUserMedia.bind(md)
+        md.getUserMedia = (c?: MediaStreamConstraints) => {
+          const video = c?.video as { deviceId?: { exact?: string } } | undefined
+          if (video?.deviceId?.exact !== 'fake-cam-1') return next(c)
+          const canvas = document.createElement('canvas')
+          canvas.width = 320
+          canvas.height = 180
+          const ctx = canvas.getContext('2d') as CanvasRenderingContext2D
+          let n = 0
+          window.setInterval(() => {
+            ctx.fillStyle = n++ % 2 ? 'white' : 'black'
+            ctx.fillRect(0, 0, 320, 180)
+          }, 33)
+          return Promise.resolve(canvas.captureStream(30))
+        }
+      })
+      await window.getByRole('link', { name: /Record/ }).first().click()
+      await expect(window.locator('h1', { hasText: 'Record' })).toBeVisible({ timeout: 15_000 })
+
+      await window.getByRole('checkbox').nth(0).uncheck()
+      await window.getByRole('checkbox').nth(1).check()
+      await window.getByRole('checkbox').nth(2).uncheck()
+      await window.getByRole('button', { name: 'Refresh sources' }).click()
+      await expect(window.locator('img[alt]').first()).toBeVisible({ timeout: 20_000 })
+
+      // Twice: the preview elements are new on the second take and must be fed again.
+      for (let take = 0; take < 2; take++) {
+        await window.getByRole('button', { name: /Start recording/ }).click()
+        await expect(window.getByRole('button', { name: 'Stop' })).toBeVisible({ timeout: 30_000 })
+        await expect.poll(() => previewState(window, 'record-preview'), { timeout: 15_000 }).toEqual(LIVE)
+        await expect.poll(() => previewState(window, 'record-cam-preview'), { timeout: 15_000 }).toEqual(LIVE)
+        await expect(window.getByText(/REC 00:0[1-9]/)).toBeVisible({ timeout: 15_000 })
+        if (take === 0) {
+          await window.screenshot({ path: path.join(SCREENSHOTS, 'record-11-preview.png') })
+        }
+        await window.getByRole('button', { name: 'Stop' }).click()
+        await expect(window.getByRole('button', { name: /Start recording/ })).toBeVisible({ timeout: 60_000 })
+      }
+    } finally {
+      await app.close()
+      cleanup(root)
+    }
+  })
+
+  test('a webcam that cannot join the take is switched off and gets no preview box (T-143)', async () => {
+    test.setTimeout(180_000)
+    const root = makeRoot('camfail')
+    const userDataDir = path.join(root, 'userData')
+    seedUserData(userDataDir, SEED)
+
+    const app = await launchApp(userDataDir)
+    try {
+      const window = await app.firstWindow()
+      await waitForHome(window)
+      await installToastLog(window)
+      await stubCameras(window)
+      // A camera that opens but never sends a picture: the compositor gives up.
+      await window.evaluate(() => {
+        const md = navigator.mediaDevices
+        const next = md.getUserMedia.bind(md)
+        md.getUserMedia = (c?: MediaStreamConstraints) => {
+          const video = c?.video as { deviceId?: { exact?: string } } | undefined
+          if (video?.deviceId?.exact !== 'fake-cam-1') return next(c)
+          const stream = new AudioContext().createMediaStreamDestination().stream
+          ;(window as unknown as { __camTrack: MediaStreamTrack }).__camTrack = stream.getTracks()[0]!
+          return Promise.resolve(stream)
+        }
+      })
+      await window.getByRole('link', { name: /Record/ }).first().click()
+      await window.getByRole('checkbox').nth(0).uncheck()
+      await window.getByRole('checkbox').nth(1).check()
+      await window.getByRole('checkbox').nth(2).uncheck()
+      await window.getByRole('button', { name: 'Refresh sources' }).click()
+      await expect(window.locator('img[alt]').first()).toBeVisible({ timeout: 20_000 })
+      await window.getByRole('button', { name: /Start recording/ }).click()
+
+      await expect(window.getByRole('button', { name: 'Stop' })).toBeVisible({ timeout: 45_000 })
+      expect((await readToastLog(window)).join(' | ')).toContain('Recording screen only.')
+      await expect.poll(() => previewState(window, 'record-preview'), { timeout: 15_000 }).toEqual(LIVE)
+      await expect(window.getByTestId('record-cam-preview')).toHaveCount(0)
+      const camState = await window.evaluate(
+        () => (window as unknown as { __camTrack: MediaStreamTrack }).__camTrack.readyState
+      )
+      expect(camState).toBe('ended')
+
+      await expect(window.getByText(/REC 00:0[1-9]/)).toBeVisible({ timeout: 15_000 })
+      await window.getByRole('button', { name: 'Stop' }).click()
+      await expect(window.getByRole('button', { name: /Start recording/ })).toBeVisible({ timeout: 60_000 })
+    } finally {
+      await app.close()
+      cleanup(root)
+    }
+  })
+
+  test('record -> Stop -> save as WebM writes real bytes, shows the card, and joins recent videos', async () => {
     test.setTimeout(180_000)
     ensureScreenshots()
     const root = makeRoot('webm')
     const userDataDir = path.join(root, 'userData')
-    const outPath = path.join(root, 'take.webm')
     mkdirSync(root, { recursive: true })
     seedUserData(userDataDir, SEED)
 
     const app = await launchApp(userDataDir)
     try {
       const window = await app.firstWindow()
-      await stubSaveDialog(app, outPath)
       await stubShellReveal(app)
       await gotoRecordFromHome(window)
       await installToastLog(window)
@@ -1298,6 +1512,8 @@ test.describe('T-27 Record Studio', () => {
       await expect(window.getByRole('button', { name: 'Stop' })).toBeVisible({ timeout: 30_000 })
       await expect(window.getByText(/REC 00:00/)).toBeVisible()
       await expect(window.locator('video')).toHaveCount(1)
+      // T-143: and it shows the capture, not an empty area.
+      await expect.poll(() => previewState(window, 'record-preview'), { timeout: 15_000 }).toEqual(LIVE)
       // The option cards are gone — the layout really switched phase.
       await expect(window.getByRole('button', { name: /Start recording/ })).toHaveCount(0)
       // The clock is driven by a real interval, not a static render.
@@ -1310,13 +1526,11 @@ test.describe('T-27 Record Studio', () => {
 
       await window.getByRole('button', { name: 'Stop' }).click()
 
-      // The saved file is the end state, not the toast.
-      await expect
-        .poll(() => (existsSync(outPath) ? statSync(outPath).size : 0), {
-          timeout: 60_000,
-          intervals: [250]
-        })
-        .toBeGreaterThan(1000)
+      // The saved file is the end state.
+      await expect(window.getByRole('heading', { name: SAVED })).toBeVisible({ timeout: 60_000 })
+      const outPath = onlyRecording(userDataDir)
+      expect(outPath).toMatch(/recording_.*\.webm$/)
+      expect(statSync(outPath).size).toBeGreaterThan(1000)
 
       const probe = await probeFile(outPath)
       expect(probe.format?.format_name).toContain('webm')
@@ -1326,10 +1540,8 @@ test.describe('T-27 Record Studio', () => {
       // Screen-only was requested, so there must be no audio stream.
       expect(probe.streams?.some((s) => s.codec_type === 'audio')).toBe(false)
 
-      // Toast names the size and offers both actions.
-      await expect
-        .poll(async () => (await readToastLog(window)).join(' | '), { timeout: 30_000, intervals: [200] })
-        .toMatch(/Saved \d+\.\d MB/)
+      // The card says it, so no toast repeats it on this page.
+      expect((await readToastLog(window)).join(' | ')).not.toMatch(/Saved/)
 
       // The Show action reaches the shell with the file that was just written.
       await window.getByRole('button', { name: 'Show in folder', exact: true }).click()
@@ -1353,19 +1565,17 @@ test.describe('T-27 Record Studio', () => {
     }
   })
 
-  test('record -> Esc -> save as MP4 runs the real convert and "Edit in Video Studio" hands the file over', async () => {
+  test('record -> Esc -> save as MP4 runs the real convert and "Open in Video Studio" hands the file over', async () => {
     test.setTimeout(240_000)
     ensureScreenshots()
     const root = makeRoot('mp4save')
     const userDataDir = path.join(root, 'userData')
-    const outPath = path.join(root, 'take.mp4')
     mkdirSync(root, { recursive: true })
     seedUserData(userDataDir, SEED)
 
     const app = await launchApp(userDataDir)
     try {
       const window = await app.firstWindow()
-      await stubSaveDialog(app, outPath)
       await gotoRecordFromHome(window)
       await installToastLog(window)
 
@@ -1405,12 +1615,8 @@ test.describe('T-27 Record Studio', () => {
       await expect(window.getByRole('button', { name: 'Discard recording' })).toBeEnabled()
       await window.screenshot({ path: path.join(SCREENSHOTS, 'record-06-saving.png') })
 
-      await expect
-        .poll(() => (existsSync(outPath) ? statSync(outPath).size : 0), {
-          timeout: 120_000,
-          intervals: [500]
-        })
-        .toBeGreaterThan(1000)
+      await expect(window.getByRole('heading', { name: SAVED })).toBeVisible({ timeout: 120_000 })
+      const outPath = onlyRecording(userDataDir)
 
       // ffmpeg really ran: h264 in an mp4 container, not a renamed webm.
       const probe = await probeFile(outPath)
@@ -1418,11 +1624,11 @@ test.describe('T-27 Record Studio', () => {
       const video = probe.streams?.find((s) => s.codec_type === 'video')
       expect(video?.codec_name).toBe('h264')
 
-      // Edit in Video Studio: load into the video store, then navigate. The
+      // Open in Video Studio: load into the video store, then navigate. The
       // record -> clip handoff is the whole point of the button.
-      await window.getByRole('button', { name: 'Edit in Video Studio' }).click()
+      await window.getByRole('button', { name: 'Open in Video Studio' }).click()
       await expect(window.locator('h1', { hasText: 'Video Studio' })).toBeVisible({ timeout: 30_000 })
-      await expect(window.getByText('take.mp4').first()).toBeVisible({ timeout: 20_000 })
+      await expect(window.getByText(path.basename(outPath)).first()).toBeVisible({ timeout: 20_000 })
       await window.screenshot({ path: path.join(SCREENSHOTS, 'record-07-handoff.png') })
 
       expect(leftoverTemps(userDataDir)).toEqual([])
@@ -1437,14 +1643,12 @@ test.describe('T-27 Record Studio', () => {
     ensureScreenshots()
     const root = makeRoot('abortsave')
     const userDataDir = path.join(root, 'userData')
-    const outPath = path.join(root, 'aborted.mp4')
     mkdirSync(root, { recursive: true })
     seedUserData(userDataDir, SEED)
 
     const app = await launchApp(userDataDir)
     try {
       const window = await app.firstWindow()
-      await stubSaveDialog(app, outPath)
       await gotoRecordFromHome(window)
       await installToastLog(window)
 
@@ -1481,6 +1685,12 @@ test.describe('T-27 Record Studio', () => {
         .toBeGreaterThan(2)
       await window.screenshot({ path: path.join(SCREENSHOTS, 'record-08-discard.png') })
 
+      // T-108: a deliberate two-step. Dismissing the confirm leaves the
+      // convert running.
+      const asked = answerConfirms(window, [false, true])
+      await window.getByRole('button', { name: 'Discard recording' }).click()
+      await expect.poll(() => asked).toEqual(['Discard this recording?'])
+      await expect(window.getByText('Finishing up — converting to MP4…')).toBeVisible()
       await window.getByRole('button', { name: 'Discard recording' }).click()
 
       // T-44: the calm copy, and the trash icon that proves it came through
@@ -1503,11 +1713,11 @@ test.describe('T-27 Record Studio', () => {
       expect(readConfig(userDataDir).recentFiles?.video ?? []).toEqual([])
 
       // T-44: the half-written mp4 ffmpeg was killed midway through is GONE
-      // from the path the user picked in the save dialog. It was never
+      // from the recordings folder. It was never
       // playable — the kill lands long before the moov atom — so leaving it
       // there handed the user a file with their chosen name that no player
       // could open.
-      expect(existsSync(outPath)).toBe(false)
+      expect(savedRecordings(userDataDir)).toEqual([])
 
       // And the message is the discard branch's own copy, with none of the
       // raw IPC / ffmpeg vocabulary the rejected invoke used to leak
@@ -1524,11 +1734,13 @@ test.describe('T-27 Record Studio', () => {
     }
   })
 
-  test('cancelling the save dialog discards the take, says so, and reaps the temp file', async () => {
+  test('a failed auto-save keeps the take: Retry, "Save as…" or Discard, even after leaving the page (T-108, T-130)', async () => {
     test.setTimeout(180_000)
+    ensureScreenshots()
     const root = makeRoot('cancel')
     const userDataDir = path.join(root, 'userData')
-    seedUserData(userDataDir, SEED)
+    const outPath = path.join(root, 'second-try.webm')
+    const { folder } = seedBlockedFolder(root, userDataDir)
 
     const app = await launchApp(userDataDir)
     try {
@@ -1537,49 +1749,83 @@ test.describe('T-27 Record Studio', () => {
       await gotoRecordFromHome(window)
       await installToastLog(window)
 
-      await window.getByRole('checkbox').nth(0).uncheck()
       await window.getByRole('checkbox').nth(2).uncheck()
-      await window.getByRole('button', { name: 'Refresh sources' }).click()
-      await expect(window.locator('img[alt]').first()).toBeVisible({ timeout: 20_000 })
-      await window.getByRole('button', { name: /Start recording/ }).click()
-      await expect(window.getByRole('button', { name: 'Stop' })).toBeVisible({ timeout: 30_000 })
-      await expect(window.getByText(/REC 00:0[1-9]/)).toBeVisible({ timeout: 10_000 })
-      await window.getByRole('button', { name: 'Stop' }).click()
+      await startScreenTake(window)
+      await window.keyboard.press('Escape')
 
-      // The discard branch has its own copy — it must not read as a failure.
+      await expect(window.getByText(NOT_SAVED)).toBeVisible({ timeout: 60_000 })
+      // The double-Esc that used to delete the take: the dialog closed, and a
+      // further Esc on the card does nothing to it.
+      await window.keyboard.press('Escape')
+      expect(leftoverTemps(userDataDir)).toHaveLength(1)
+      // Stop asked nothing.
+      expect(await readSaveDialogTitles(app)).toEqual([])
+      expect(existsSync(folder)).toBe(false)
+      expect((await readToastLog(window)).join(' | ')).not.toContain('Recording discarded')
+      await expect(window.getByRole('button', { name: /Start recording/ })).toHaveCount(0)
+      await window.screenshot({ path: path.join(SCREENSHOTS, 'record-14-kept.png') })
+
+      // Closing "Save as…" is "not now": the card stays, with its reason.
+      await window.getByRole('button', { name: 'Save as…' }).click()
+      await expect.poll(() => readSaveDialogTitles(app)).toEqual(['Save recording'])
+      await expect(window.getByRole('button', { name: 'Retry' })).toBeVisible()
+      expect(leftoverTemps(userDataDir)).toHaveLength(1)
+
+      // Discard asks first, and "Cancel" keeps the take.
+      const asked = answerConfirms(window, [false])
+      await window.getByRole('button', { name: 'Discard recording' }).click()
+      await expect.poll(() => asked).toEqual(['Discard this recording?'])
+      await expect(window.getByText(NOT_SAVED)).toBeVisible()
+      expect(leftoverTemps(userDataDir)).toHaveLength(1)
+
+      // Leaving the page does not orphan it.
+      await window.getByRole('link', { name: 'Home' }).click()
+      await expect(window.locator('h1', { hasText: 'imagii' })).toBeVisible({ timeout: 15_000 })
+      await window.getByRole('link', { name: /Record/ }).first().click()
+      await expect(window.getByText(NOT_SAVED)).toBeVisible({ timeout: 15_000 })
+
+      await stubSaveDialog(app, outPath)
+      await window.getByRole('button', { name: 'Save as…' }).click()
       await expect
-        .poll(async () => (await readToastLog(window)).join(' | '), { timeout: 60_000, intervals: [200] })
-        .toContain('Recording discarded')
-
-      await expect(window.getByRole('button', { name: /Start recording/ })).toBeVisible({ timeout: 20_000 })
-      // Nothing was pushed to recents, and the partial webm is gone.
-      expect(readConfig(userDataDir).recentFiles?.video ?? []).toEqual([])
+        .poll(() => (existsSync(outPath) ? statSync(outPath).size : 0), {
+          timeout: 60_000,
+          intervals: [250]
+        })
+        .toBeGreaterThan(1000)
+      await expect(window.getByRole('button', { name: /Start recording/ })).toBeVisible({
+        timeout: 20_000
+      })
       expect(leftoverTemps(userDataDir)).toEqual([])
-
-      // T-88: the dialog whose Cancel just threw the take away said so up
-      // front. The OS chrome is HL-dialog; the title it is opened with is not.
-      expect(await readSaveDialogTitles(app)).toEqual(['Save recording (Cancel discards it)'])
+      // T-108: the remux wrote a duration, so Video Studio can open the file.
+      expect(Number((await probeFile(outPath)).format?.duration)).toBeGreaterThan(0.5)
     } finally {
       await app.close()
       cleanup(root)
     }
   })
 
-  test('a WebM take: the card says "saving", has nothing to stop, and the dialog title warns that Cancel discards (T-88)', async () => {
+  test('a WebM take: the card says "saving", has nothing to stop, and Discard is off (T-88)', async () => {
     test.setTimeout(180_000)
     ensureScreenshots()
     const root = makeRoot('webmcard')
     const userDataDir = path.join(root, 'userData')
-    const outPath = path.join(root, 'take.webm')
     mkdirSync(root, { recursive: true })
     seedUserData(userDataDir, SEED)
 
     const app = await launchApp(userDataDir)
     try {
       const window = await app.firstWindow()
-      // The "dialog" stays open for 6 s, the way it does while a person reads
-      // it — and the saving card is on screen for exactly that long.
-      await stubSaveDialog(app, outPath, 6_000)
+      // Hold the save for 6 s so the saving card can be read.
+      await app.evaluate(({ ipcMain }) => {
+        type Handler = (...args: unknown[]) => unknown
+        const handlers = (ipcMain as unknown as { _invokeHandlers: Map<string, Handler> })
+          ._invokeHandlers
+        const real = handlers.get('recording:finalize') as Handler
+        handlers.set('recording:finalize', async (...args) => {
+          await new Promise((r) => setTimeout(r, 6_000))
+          return real(...args)
+        })
+      })
       await gotoRecordFromHome(window)
       await installToastLog(window)
 
@@ -1605,20 +1851,13 @@ test.describe('T-27 Record Studio', () => {
       // off, with the reason on screen.
       await expect(card.getByRole('button', { name: 'Discard recording' })).toBeDisabled()
       await expect(
-        card.getByText('Saving a WebM is a plain file copy, so there is nothing to stop.')
+        card.getByText('Saving a WebM only takes a moment, so there is nothing to stop.')
       ).toBeVisible()
       await window.screenshot({ path: path.join(SCREENSHOTS, 'record-13-webm-saving.png') })
 
-      // The dialog the card is waiting behind told the user Cancel discards.
-      expect(await readSaveDialogTitles(app)).toEqual(['Save recording (Cancel discards it)'])
-
-      // And the save still completes: the dialog "returns", the file lands.
-      await expect
-        .poll(() => (existsSync(outPath) ? statSync(outPath).size : 0), {
-          timeout: 60_000,
-          intervals: [250]
-        })
-        .toBeGreaterThan(1000)
+      // And the save still completes: the file lands.
+      await expect(window.getByRole('heading', { name: SAVED })).toBeVisible({ timeout: 60_000 })
+      expect(statSync(onlyRecording(userDataDir)).size).toBeGreaterThan(1000)
       await expect(window.getByRole('button', { name: /Start recording/ })).toBeVisible({
         timeout: 20_000
       })
@@ -1684,7 +1923,7 @@ test.describe('T-27 Record Studio', () => {
     }
   })
 
-  test('a convert that really crashes says so in plain words and leaves nothing behind', async () => {
+  test('a convert that really crashes says so in plain words and keeps the take to retry (T-108)', async () => {
     test.setTimeout(240_000)
     const root = makeRoot('convertcrash')
     const userDataDir = path.join(root, 'userData')
@@ -1695,13 +1934,13 @@ test.describe('T-27 Record Studio', () => {
     // layer, in src/main/ipc/recordingCancel.test.ts, where the convert can
     // be made to write bytes and THEN fail.)
     const outPath = path.join(root, 'nope', 'crashed.mp4')
-    mkdirSync(root, { recursive: true })
-    seedUserData(userDataDir, SEED)
+    const { folder, unblock } = seedBlockedFolder(root, userDataDir)
 
     const app = await launchApp(userDataDir)
     try {
       const window = await app.firstWindow()
       await stubSaveDialog(app, outPath)
+      await stubShellReveal(app)
       await gotoRecordFromHome(window)
       await installToastLog(window)
 
@@ -1715,36 +1954,48 @@ test.describe('T-27 Record Studio', () => {
       await expect(window.getByText(/REC 00:0[1-9]/)).toBeVisible({ timeout: 10_000 })
       await window.getByRole('button', { name: 'Stop' }).click()
 
-      // T-59: the studio's own sentence. It names what failed, what happened
-      // to the take, and the setting that gets the user a file anyway.
+      // T-108: the failure names the take's path and leaves the user holding
+      // it, with Retry and Show in folder.
       await expect
         .poll(async () => (await readToastLog(window)).join(' | '), {
           timeout: 90_000,
           intervals: [200]
         })
-        .toContain('Converting the recording to MP4 failed')
+        .toContain("Couldn't save the recording (that folder isn't there)")
 
+      const temps = leftoverTemps(userDataDir)
+      expect(temps).toHaveLength(1)
+      const kept = path.join(recordingsDir(userDataDir), temps[0] as string)
       const toasts = (await readToastLog(window)).join(' | ')
-      expect(toasts).toContain('Nothing was saved')
-      expect(toasts).toContain('Convert to MP4 after recording')
-      // None of what used to arrive instead: Electron's invoke envelope
-      // wrapped around ffmpeg's own vocabulary.
+      expect(toasts).toContain(`The take is safe at ${kept}.`)
       expect(toasts).not.toMatch(/Error invoking remote method/)
       expect(toasts).not.toMatch(/convert-to-mp4 exit/)
       expect(toasts).not.toMatch(/libx264|yuv420p|movflags|No such file or directory/)
-      // And it is a failure, not the calm discard — those two must never
-      // read alike (T-44's copy is the contrast).
       expect(toasts).not.toContain('Recording discarded')
       expect(toasts).not.toMatch(/Saved \d/)
-
-      // Back to idle with nothing left over: no file at the chosen path, no
-      // streaming temp, nothing in recents.
-      await expect(window.getByRole('button', { name: /Start recording/ })).toBeVisible({
-        timeout: 60_000
-      })
-      expect(existsSync(outPath)).toBe(false)
-      expect(leftoverTemps(userDataDir)).toEqual([])
+      await expect(window.getByText(NOT_SAVED)).toBeVisible()
+      expect(existsSync(folder)).toBe(false)
       expect(readConfig(userDataDir).recentFiles?.video ?? []).toEqual([])
+      await window.screenshot({ path: path.join(SCREENSHOTS, 'record-15-failed.png') })
+
+      await window.getByRole('button', { name: 'Show in folder', exact: true }).click()
+      await expect.poll(() => readRevealCalls(app), { timeout: 15_000 }).toEqual([kept])
+
+      // "Save as…" into a folder that does not exist: the convert itself dies.
+      await window.getByRole('button', { name: 'Save as…' }).click()
+      await expect
+        .poll(async () => (await readSaveDialogTitles(app)).length, { timeout: 15_000 })
+        .toBe(1)
+      await expect(window.getByText(NOT_SAVED)).toBeVisible({ timeout: 90_000 })
+      expect(existsSync(outPath)).toBe(false)
+
+      // Retry, with the way to the recordings folder cleared.
+      unblock()
+      await window.getByRole('button', { name: 'Retry' }).click()
+      await expect(window.getByRole('heading', { name: SAVED })).toBeVisible({ timeout: 90_000 })
+      const good = path.join(folder, readdirSync(folder)[0] as string)
+      expect((await probeFile(good)).format?.format_name).toContain('mp4')
+      expect(leftoverTemps(userDataDir)).toEqual([])
     } finally {
       await app.close()
       cleanup(root)
@@ -1764,7 +2015,6 @@ test.describe('T-27 Record Studio', () => {
     const app = await launchApp(userDataDir)
     try {
       const window = await app.firstWindow()
-      await stubSaveDialog(app, null)
       await gotoRecordFromHome(window)
 
       // Capture the confirm's own copy AND answer it. Playwright auto-dismisses
@@ -1799,9 +2049,11 @@ test.describe('T-27 Record Studio', () => {
       await expect(window.getByText(/REC \d\d:\d\d/)).toBeVisible()
       await expect(window.locator('h1', { hasText: 'imagii' })).toHaveCount(0)
 
-      // Stop it properly so the app closes cleanly.
+      // Stop it properly. A real second first: a stop before the first chunk
+      // records nothing.
+      await expect(window.getByText(/REC 00:0[1-9]/)).toBeVisible({ timeout: 15_000 })
       await window.getByRole('button', { name: 'Stop' }).click()
-      await expect(window.getByRole('button', { name: /Start recording/ })).toBeVisible({ timeout: 60_000 })
+      await expect(window.getByRole('heading', { name: SAVED })).toBeVisible({ timeout: 60_000 })
 
       // And the intercept is recording-phase only: back at idle the same link
       // navigates without a confirm.
@@ -1809,6 +2061,458 @@ test.describe('T-27 Record Studio', () => {
       await window.getByRole('link', { name: 'Home' }).click()
       await expect(window.locator('h1', { hasText: 'imagii' })).toBeVisible({ timeout: 15_000 })
       expect(dialogMessages.length).toBe(before)
+    } finally {
+      await app.close()
+      cleanup(root)
+    }
+  })
+
+  // ------------------------------------------------------------------
+  // 6. T-108: setup, the capture ending, and quitting
+  // ------------------------------------------------------------------
+
+  test('Start is off while setting up, asks for a gameplay bitrate, and a closed window stops the take (T-108)', async () => {
+    test.setTimeout(180_000)
+    const root = makeRoot('ended')
+    const userDataDir = path.join(root, 'userData')
+    seedUserData(userDataDir, SEED)
+
+    const app = await launchApp(userDataDir)
+    try {
+      const window = await app.firstWindow()
+      await gotoRecordFromHome(window)
+      await installToastLog(window)
+      // Slow the screen grab down, keep its stream, and record what each
+      // MediaRecorder was asked for. The capture itself is real.
+      await window.evaluate(() => {
+        const g = window as unknown as {
+          __screens: MediaStream[]
+          __recorderOptions: MediaRecorderOptions[]
+        }
+        g.__screens = []
+        g.__recorderOptions = []
+        const md = navigator.mediaDevices
+        const real = md.getUserMedia.bind(md)
+        md.getUserMedia = async (c?: MediaStreamConstraints) => {
+          await new Promise((r) => setTimeout(r, 1500))
+          const stream = await real(c)
+          g.__screens.push(stream)
+          return stream
+        }
+        const Real = window.MediaRecorder
+        window.MediaRecorder = class extends Real {
+          constructor(stream: MediaStream, options?: MediaRecorderOptions) {
+            super(stream, options)
+            g.__recorderOptions.push(options ?? {})
+          }
+        }
+      })
+
+      await window.getByRole('checkbox').nth(0).uncheck()
+      await window.getByRole('button', { name: 'Refresh sources' }).click()
+      await expect(window.locator('img[alt]').first()).toBeVisible({ timeout: 20_000 })
+      const start = window.getByRole('button', { name: /Start recording/ })
+      await start.click()
+      await expect(start).toBeDisabled({ timeout: 1000 })
+      await expect(window.getByRole('button', { name: 'Stop' })).toBeVisible({ timeout: 30_000 })
+      expect(leftoverTemps(userDataDir)).toHaveLength(1)
+
+      const asked = await window.evaluate(() => {
+        const g = window as unknown as {
+          __screens: MediaStream[]
+          __recorderOptions: MediaRecorderOptions[]
+        }
+        const { width, height, frameRate } = g.__screens[0]!.getVideoTracks()[0]!.getSettings()
+        return { width, height, frameRate, bits: g.__recorderOptions[0]?.videoBitsPerSecond }
+      })
+      expect(asked.bits).toBe(recordingBitrate(asked.width, asked.height, asked.frameRate))
+
+      await expect(window.getByText(/REC 00:0[1-9]/)).toBeVisible({ timeout: 10_000 })
+      // What Chromium fires when the captured window goes away.
+      await window.evaluate(() => {
+        const g = window as unknown as { __screens: MediaStream[] }
+        g.__screens[0]!.getVideoTracks()[0]!.dispatchEvent(new Event('ended'))
+      })
+      await expect
+        .poll(async () => (await readToastLog(window)).join(' | '), { timeout: 15_000 })
+        .toContain('The window you were recording closed — recording stopped')
+      await expect(window.getByRole('heading', { name: SAVED })).toBeVisible({ timeout: 60_000 })
+    } finally {
+      await app.close()
+      cleanup(root)
+    }
+  })
+
+  test('closing or quitting with an unsaved take asks first, and Keep recording keeps it (T-108)', async () => {
+    test.setTimeout(180_000)
+    const root = makeRoot('quit')
+    const userDataDir = path.join(root, 'userData')
+    seedUserData(userDataDir, SEED)
+
+    const app = await launchApp(userDataDir)
+    let closed = false
+    try {
+      const window = await app.firstWindow()
+      await stubSaveDialog(app, null)
+      await gotoRecordFromHome(window)
+      await startScreenTake(window)
+
+      // The native box is main's; it is answered "Keep recording" here.
+      await app.evaluate(({ dialog }) => {
+        const g = globalThis as unknown as { __quitAsks: string[] }
+        g.__quitAsks = []
+        ;(dialog as unknown as { showMessageBoxSync: unknown }).showMessageBoxSync = (
+          ...args: unknown[]
+        ) => {
+          g.__quitAsks.push((args[args.length - 1] as { message: string }).message)
+          return 1
+        }
+      })
+      const asks = (): Promise<string[]> =>
+        app.evaluate(() => (globalThis as unknown as { __quitAsks: string[] }).__quitAsks)
+      const ASK = 'A recording is in progress. Quit and discard it?'
+
+      await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.close())
+      await expect.poll(asks).toEqual([ASK])
+      await app.evaluate(({ app: electronApp }) => electronApp.quit())
+      await expect.poll(asks).toEqual([ASK, ASK])
+
+      // Still there, still recording.
+      await expect(window.getByRole('button', { name: 'Stop' })).toBeVisible()
+      expect(leftoverTemps(userDataDir)).toHaveLength(1)
+
+      await app.evaluate(({ dialog }) => {
+        ;(dialog as unknown as { showMessageBoxSync: unknown }).showMessageBoxSync = () => 0
+      })
+      const gone = app.waitForEvent('close')
+      await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.close())
+      await gone
+      closed = true
+      expect(leftoverTemps(userDataDir)).toEqual([])
+    } finally {
+      if (!closed) await app.close()
+      cleanup(root)
+    }
+  })
+
+  test('a disk that fills mid-take stops the recording and keeps what was captured (T-108)', async () => {
+    test.setTimeout(180_000)
+    const root = makeRoot('midfail')
+    const userDataDir = path.join(root, 'userData')
+    mkdirSync(root, { recursive: true })
+    seedUserData(userDataDir, SEED)
+
+    const app = await launchApp(userDataDir)
+    try {
+      const window = await app.firstWindow()
+      // The first two chunks reach the real handler; the third finds the disk full.
+      await app.evaluate(({ ipcMain }) => {
+        type Handler = (...args: unknown[]) => unknown
+        const handlers = (ipcMain as unknown as { _invokeHandlers: Map<string, Handler> })
+          ._invokeHandlers
+        const real = handlers.get('recording:appendChunk') as Handler
+        let calls = 0
+        handlers.set('recording:appendChunk', (...args) => {
+          if (++calls > 2) throw new Error('ENOSPC: no space left on device, write')
+          return real(...args)
+        })
+      })
+      await gotoRecordFromHome(window)
+      await window.getByRole('checkbox').nth(0).uncheck()
+      await window.getByRole('checkbox').nth(2).uncheck()
+      await window.getByRole('button', { name: 'Refresh sources' }).click()
+      await expect(window.locator('img[alt]').first()).toBeVisible({ timeout: 20_000 })
+      await window.getByRole('button', { name: /Start recording/ }).click()
+
+      await expect(window.getByText(NOT_SAVED)).toBeVisible({ timeout: 60_000 })
+      await expect(
+        window.getByText(/Recording stopped early\. Your disk is full\..*What was captured is safe at/).first()
+      ).toBeVisible()
+      expect(leftoverTemps(userDataDir)).toHaveLength(1)
+
+      await window.getByRole('button', { name: 'Retry' }).click()
+      await expect(window.getByRole('heading', { name: SAVED })).toBeVisible({ timeout: 60_000 })
+      expect((await probeFile(onlyRecording(userDataDir))).streams?.some((x) => x.codec_type === 'video')).toBe(true)
+      expect(leftoverTemps(userDataDir)).toEqual([])
+    } finally {
+      await app.close()
+      cleanup(root)
+    }
+  })
+
+  // ------------------------------------------------------------------
+  // 7. T-130: recordings save themselves, and the card keeps them to hand
+  // ------------------------------------------------------------------
+
+  test('Stop saves straight into the recordings folder with no dialog, and the card carries it on (T-130)', async () => {
+    test.setTimeout(240_000)
+    ensureScreenshots()
+    const root = makeRoot('autosave')
+    const userDataDir = path.join(root, 'userData')
+    seedUserData(userDataDir, SEED)
+
+    const app = await launchApp(userDataDir)
+    try {
+      const window = await app.firstWindow()
+      await stubSaveDialog(app, null)
+      await stubShellReveal(app)
+      await gotoRecordFromHome(window)
+      // Nothing recorded yet: no card.
+      await expect(window.getByRole('heading', { name: 'Last recording' })).toHaveCount(0)
+
+      await startScreenTake(window)
+      await window.getByRole('button', { name: 'Stop' }).click()
+
+      await expect(window.getByRole('heading', { name: 'Recording saved' })).toBeVisible({
+        timeout: 90_000
+      })
+      const files = savedRecordings(userDataDir)
+      expect(files).toHaveLength(1)
+      expect(files[0]).toMatch(/^recording_\d{4}-\d{2}-\d{2}_\d{2}-\d{2}\.mp4$/)
+      const saved = path.join(libraryDir(userDataDir), files[0] as string)
+      expect((await probeFile(saved)).format?.format_name).toContain('mp4')
+      expect(await readSaveDialogTitles(app)).toEqual([])
+      const card = window.locator('div.card', { hasText: 'Recording saved' })
+      await expect(card.getByText(path.resolve(saved), { exact: true })).toBeVisible()
+      expect(leftoverTemps(userDataDir)).toEqual([])
+      // On with the show: the next take is one click away.
+      await expect(window.getByRole('button', { name: /Start recording/ })).toBeVisible()
+      await window.screenshot({ path: path.join(SCREENSHOTS, 'record-16-saved.png') })
+
+      await card.getByRole('button', { name: 'Show in folder' }).click()
+      await expect.poll(() => readRevealCalls(app)).toEqual([path.resolve(saved)])
+
+      // Rename: a taken name is refused and nothing is replaced.
+      const other = path.join(libraryDir(userDataDir), 'keep-me.mp4')
+      writeFileSync(other, 'not mine to overwrite')
+      utimesSync(other, new Date(0), new Date(0))
+      await card.getByRole('button', { name: 'Rename…' }).click()
+      await window.getByRole('textbox', { name: 'New name' }).fill('keep-me')
+      await window.getByRole('button', { name: 'Rename', exact: true }).click()
+      await expect(
+        window.getByText('There is already a recording called keep-me.mp4 there.', { exact: false })
+      ).toBeVisible()
+      expect(readFileSync(other, 'utf8')).toBe('not mine to overwrite')
+
+      await card.getByRole('button', { name: 'Rename…' }).click()
+      await window.getByRole('textbox', { name: 'New name' }).fill('clutch play')
+      await window.getByRole('button', { name: 'Rename', exact: true }).click()
+      let renamed = path.join(libraryDir(userDataDir), 'clutch play.mp4')
+      await expect(card.getByText(path.resolve(renamed), { exact: true })).toBeVisible()
+      expect(existsSync(renamed)).toBe(true)
+      expect(existsSync(saved)).toBe(false)
+      await expect
+        .poll(() => readConfig(userDataDir).recentFiles?.video ?? [])
+        .toEqual([path.resolve(renamed)])
+
+      await card.getByRole('button', { name: 'Open in Video Studio' }).click()
+      await expect(window.locator('h1', { hasText: 'Video Studio' })).toBeVisible({ timeout: 30_000 })
+      await expect(window.getByText('clutch play.mp4').first()).toBeVisible({ timeout: 20_000 })
+
+      // Back on Record it is the Last recording.
+      await window.getByRole('link', { name: 'Home' }).click()
+      await window.getByRole('link', { name: /Record/ }).first().click()
+      const last = window.locator('div.card', { hasText: 'Last recording' })
+      await expect(last.getByText('clutch play.mp4', { exact: true })).toBeVisible({ timeout: 15_000 })
+      await expect(last.getByRole('button', { name: 'Save as…' })).toHaveCount(0)
+      await stubShellReveal(app)
+      await last.getByRole('button', { name: 'Show in folder' }).click()
+      await expect.poll(() => readRevealCalls(app)).toEqual([path.resolve(renamed)])
+      // A rename from here keeps it the Last recording, and Video Studio,
+      // which has it open, follows the file.
+      await last.getByRole('button', { name: 'Rename…' }).click()
+      await window.getByRole('textbox', { name: 'New name' }).fill('ace')
+      await window.getByRole('button', { name: 'Rename', exact: true }).click()
+      await expect(last.getByText('ace.mp4', { exact: true })).toBeVisible()
+      renamed = path.join(libraryDir(userDataDir), 'ace.mp4')
+      await last.getByRole('button', { name: 'Open in Video Studio' }).click()
+      await expect(window.getByText('ace.mp4').first()).toBeVisible({ timeout: 20_000 })
+      await expect(window.getByRole('dialog')).toHaveCount(0)
+      await window.getByRole('link', { name: 'Home' }).click()
+      await window.getByRole('link', { name: /Record/ }).first().click()
+      await expect(last).toBeVisible({ timeout: 15_000 })
+      await window.screenshot({ path: path.join(SCREENSHOTS, 'record-17-last.png') })
+
+      // Deleted outside imagii: coming back to the window notices.
+      rmSync(renamed)
+      rmSync(other)
+      await window.evaluate(() => window.dispatchEvent(new Event('focus')))
+      await expect(window.getByRole('heading', { name: 'Last recording' })).toHaveCount(0)
+    } finally {
+      await app.close()
+      cleanup(root)
+    }
+  })
+
+  test('"Change…" moves the recordings folder, and "Save as…" moves the saved file (T-130)', async () => {
+    test.setTimeout(180_000)
+    const root = makeRoot('folder')
+    const userDataDir = path.join(root, 'userData')
+    const picked = path.join(root, 'picked')
+    const elsewhere = path.join(root, 'elsewhere', 'moved.webm')
+    mkdirSync(picked, { recursive: true })
+    mkdirSync(path.dirname(elsewhere), { recursive: true })
+    seedUserData(userDataDir, SEED)
+
+    const app = await launchApp(userDataDir)
+    try {
+      const window = await app.firstWindow()
+      await app.evaluate(({ dialog }, dir) => {
+        ;(dialog as unknown as { showOpenDialog: unknown }).showOpenDialog = async () => ({
+          canceled: false,
+          filePaths: [dir]
+        })
+      }, picked)
+      await gotoRecordFromHome(window)
+      await window.getByRole('button', { name: 'Change…' }).click()
+      await expect(window.getByText(path.resolve(picked), { exact: true })).toBeVisible()
+      await expect
+        .poll(() => readConfig(userDataDir).recordings?.outputDir)
+        .toBe(picked)
+
+      await window.getByRole('checkbox').nth(2).uncheck()
+      await startScreenTake(window)
+      await window.getByRole('button', { name: 'Stop' }).click()
+      const card = window.locator('div.card', { hasText: 'Recording saved' })
+      await expect(card).toBeVisible({ timeout: 60_000 })
+      expect(readdirSync(picked)).toHaveLength(1)
+
+      // Closing the dialog leaves the file where it is.
+      await stubSaveDialog(app, null)
+      await card.getByRole('button', { name: 'Save as…' }).click()
+      await expect.poll(() => readSaveDialogTitles(app)).toEqual(['Save recording as'])
+      expect(readdirSync(picked)).toHaveLength(1)
+
+      await stubSaveDialog(app, elsewhere)
+      await card.getByRole('button', { name: 'Save as…' }).click()
+      await expect(card.getByText(path.resolve(elsewhere), { exact: true })).toBeVisible()
+      expect(readdirSync(picked)).toEqual([])
+      expect((await probeFile(elsewhere)).streams?.some((x) => x.codec_type === 'video')).toBe(true)
+    } finally {
+      await app.close()
+      cleanup(root)
+    }
+  })
+
+  test('a save that finishes after you left says so in a toast that opens the file (T-130)', async () => {
+    test.setTimeout(180_000)
+    const root = makeRoot('away')
+    const userDataDir = path.join(root, 'userData')
+    seedUserData(userDataDir, SEED)
+
+    const app = await launchApp(userDataDir)
+    try {
+      const window = await app.firstWindow()
+      await app.evaluate(({ ipcMain }) => {
+        type Handler = (...args: unknown[]) => unknown
+        const handlers = (ipcMain as unknown as { _invokeHandlers: Map<string, Handler> })
+          ._invokeHandlers
+        const real = handlers.get('recording:finalize') as Handler
+        handlers.set('recording:finalize', async (...args) => {
+          await new Promise((r) => setTimeout(r, 4_000))
+          return real(...args)
+        })
+      })
+      await gotoRecordFromHome(window)
+      await window.getByRole('checkbox').nth(2).uncheck()
+      await startScreenTake(window)
+      await window.getByRole('button', { name: 'Stop' }).click()
+      await window.getByRole('link', { name: 'Home' }).click()
+
+      await expect(window.getByText('Saved the recording')).toBeVisible({ timeout: 60_000 })
+      const saved = onlyRecording(userDataDir)
+      await window.getByRole('button', { name: 'Open in Video Studio' }).click()
+      await expect(window.locator('h1', { hasText: 'Video Studio' })).toBeVisible({ timeout: 30_000 })
+      await expect(window.getByText(path.basename(saved)).first()).toBeVisible({ timeout: 20_000 })
+    } finally {
+      await app.close()
+      cleanup(root)
+    }
+  })
+
+  test('global keys drop markers and stop the take; Video Studio makes the clips (T-132)', async () => {
+    test.setTimeout(240_000)
+    ensureScreenshots()
+    const root = makeRoot('hotkeys')
+    const userDataDir = path.join(root, 'userData')
+    seedUserData(userDataDir, SEED)
+
+    const app = await launchApp(userDataDir)
+    try {
+      const window = await app.firstWindow()
+      await captureHotkeys(app)
+      await gotoRecordFromHome(window)
+      await expect(window.getByText(/Ctrl\+Shift\+F9 stops, Ctrl\+Shift\+F8 drops/)).toBeVisible()
+      expect(await heldHotkeys(app)).toEqual([false, false])
+
+      await startScreenTake(window)
+      expect(await heldHotkeys(app)).toEqual([true, true])
+      await expect(window.getByRole('alert')).toHaveCount(0)
+      await pressHotkey(app, 'Ctrl+Shift+F8')
+      await expect(window.getByText('1 marker so far.', { exact: false })).toBeVisible()
+      // Far enough apart that the two clips do not overlap.
+      await expect(window.getByText(/REC 00:23/)).toBeVisible({ timeout: 40_000 })
+      await pressHotkey(app, 'Ctrl+Shift+F8')
+      await expect(window.getByText('2 markers so far.', { exact: false })).toBeVisible()
+      await window.screenshot({ path: path.join(SCREENSHOTS, 'record-19-markers.png') })
+      await pressHotkey(app, 'Ctrl+Shift+F9')
+
+      const card = window.locator('div.card', { hasText: 'Recording saved' })
+      await expect(card).toBeVisible({ timeout: 120_000 })
+      expect(await heldHotkeys(app)).toEqual([false, false])
+      const files = savedRecordings(userDataDir)
+      const video = files.find((f) => f.endsWith('.mp4')) as string
+      expect(files).toEqual([video, `${video}.markers.json`])
+      const sidecar = JSON.parse(
+        readFileSync(path.join(libraryDir(userDataDir), `${video}.markers.json`), 'utf8')
+      ) as { version: number; markers: number[] }
+      expect(sidecar.version).toBe(1)
+      expect(sidecar.markers).toHaveLength(2)
+      expect((sidecar.markers[1] as number) - (sidecar.markers[0] as number)).toBeGreaterThan(20)
+
+      await card.getByRole('button', { name: 'Open in Video Studio' }).click()
+      const offer = window.getByRole('button', { name: 'Make clips from 2 markers' })
+      await expect(offer).toBeVisible({ timeout: 30_000 })
+      await window.screenshot({ path: path.join(SCREENSHOTS, 'record-20-offer.png') })
+      await offer.click()
+      await expect(window.getByRole('heading', { name: 'Clips (2)', exact: true })).toBeVisible()
+      await expect(window.getByRole('textbox', { name: 'Rename clip Marker 1' })).toBeVisible()
+      await expect(window.getByRole('textbox', { name: 'Rename clip Marker 2' })).toBeVisible()
+      await expect(offer).toHaveCount(0)
+
+      // One undo step takes both away and brings the offer back.
+      await window.getByRole('button', { name: 'Undo' }).click()
+      await expect(window.getByRole('heading', { name: 'Clips (1)', exact: true })).toBeVisible()
+      await expect(window.getByRole('textbox', { name: 'Rename clip Clip 1' })).toBeVisible()
+      await expect(offer).toBeVisible()
+    } finally {
+      await app.close()
+      cleanup(root)
+    }
+  })
+
+  test('a hotkey another app holds is named while recording, and the other is freed on Stop (T-132)', async () => {
+    test.setTimeout(180_000)
+    const root = makeRoot('taken')
+    const userDataDir = path.join(root, 'userData')
+    seedBlockedFolder(root, userDataDir)
+
+    const app = await launchApp(userDataDir)
+    try {
+      const window = await app.firstWindow()
+      // Ends with a kept take: this also answers the native quit confirm.
+      await stubSaveDialog(app, null)
+      await captureHotkeys(app, ['Ctrl+Shift+F9'])
+      await gotoRecordFromHome(window)
+      await startScreenTake(window)
+      await expect(window.getByRole('alert')).toHaveText(
+        'Ctrl+Shift+F9 is taken by another app, so the stop hotkey is off. Use the Stop button.'
+      )
+      expect(await heldHotkeys(app)).toEqual([false, true])
+      await window.getByRole('button', { name: 'Stop' }).click()
+      // The save fails here, so the take is kept, and the key is already free.
+      await expect(window.getByText(NOT_SAVED)).toBeVisible({ timeout: 90_000 })
+      expect(await heldHotkeys(app)).toEqual([false, false])
     } finally {
       await app.close()
       cleanup(root)

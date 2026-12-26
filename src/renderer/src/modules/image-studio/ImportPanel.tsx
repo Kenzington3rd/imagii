@@ -3,6 +3,7 @@ import toast from 'react-hot-toast'
 import { nanoid } from 'nanoid'
 import { makeImageLayer, makeTextLayer, useCanvasStore } from './state/canvasStore'
 import { TemplatesDialog } from './TemplatesDialog'
+import { BlankCanvasDialog } from './BlankCanvasDialog'
 import {
   getTemplatesByCategory,
   TEMPLATE_CATEGORY_LABELS,
@@ -10,6 +11,7 @@ import {
   type CanvasTemplate,
   type TemplateCategory
 } from './templates'
+import { hasDialogClaim } from '../../hooks/useFocusTrap'
 import { Icon } from '../../components/Icon'
 import { PanelHeader } from '../../components/PanelHeader'
 import { reportFailure } from '../../lib/reportFailure'
@@ -34,6 +36,24 @@ function readFileAsDataUrl(file: File): Promise<string> {
   })
 }
 
+/** Pictures over this are stored as files rather than inside the project. */
+const INLINE_IMAGE_MAX_BYTES = 2 * 1024 * 1024
+
+/**
+ * T-115: the layer's `src` — the data URL itself, or a reference to a stored
+ * copy when it is large. If storing fails the picture still imports inline.
+ */
+async function layerSource(dataUrl: string): Promise<string> {
+  const bytes = ((dataUrl.length - dataUrl.indexOf(',') - 1) * 3) / 4
+  if (bytes <= INLINE_IMAGE_MAX_BYTES) return dataUrl
+  try {
+    return window.api.video.fileUrl(await window.api.image.storeAsset({ dataUrl }))
+  } catch (err) {
+    console.warn('[import] could not store the picture as a file', err)
+    return dataUrl
+  }
+}
+
 function loadImageDimensions(dataUrl: string): Promise<{ width: number; height: number }> {
   return new Promise((resolve, reject) => {
     const img = new Image()
@@ -46,7 +66,8 @@ function loadImageDimensions(dataUrl: string): Promise<{ width: number; height: 
 export function ImportPanel(): JSX.Element {
   const addLayer = useCanvasStore((s) => s.addLayer)
   const setDocument = useCanvasStore((s) => s.setDocument)
-  const layers = useCanvasStore((s) => s.doc.layers)
+  const hasDocument = useCanvasStore((s) => s.hasDocument)
+  const [showBlank, setShowBlank] = useState(false)
   const [dragOver, setDragOver] = useState(false)
   const [showTemplates, setShowTemplates] = useState(false)
 
@@ -72,7 +93,8 @@ export function ImportPanel(): JSX.Element {
       const scale = Math.min(1, maxDim / Math.max(dims.width, dims.height))
       const w = dims.width * scale
       const h = dims.height * scale
-      addLayer({ ...makeImageLayer(dataUrl, w, h), name: file.name })
+      const src = await layerSource(dataUrl)
+      addLayer({ ...makeImageLayer(src, w, h), name: file.name })
       toast.success(`Added ${file.name}`)
     } catch (err) {
       reportFailure(err, { failed: "Couldn't import that image." })
@@ -81,6 +103,8 @@ export function ImportPanel(): JSX.Element {
 
   useEffect(() => {
     function onPaste(e: ClipboardEvent): void {
+      // A dialog or coachmark owns the window; no layer behind its scrim (T-127).
+      if (hasDialogClaim()) return
       const items = e.clipboardData?.items
       if (!items) return
       for (const item of Array.from(items)) {
@@ -121,7 +145,7 @@ export function ImportPanel(): JSX.Element {
     addLayer(makeTextLayer(120, 120))
   }
 
-  if (layers.length > 0) {
+  if (hasDocument) {
     return (
       <>
         <div
@@ -149,11 +173,15 @@ export function ImportPanel(): JSX.Element {
           >
             <Icon name="sparkle" size={14} /> Templates
           </button>
+          <button className="btn-ghost px-3 py-1" onClick={() => setShowBlank(true)}>
+            Blank canvas
+          </button>
           <span className="text-xs text-ink-dim ml-auto">
             Drop, paste (Ctrl+V), or pick a file.
           </span>
         </div>
         <TemplatesDialog open={showTemplates} onClose={() => setShowTemplates(false)} />
+        <BlankCanvasDialog open={showBlank} onClose={() => setShowBlank(false)} />
       </>
     )
   }
@@ -230,6 +258,9 @@ export function ImportPanel(): JSX.Element {
             <button className="btn-primary" onClick={pickFile}>
               Import image
             </button>
+            <button className="btn-ghost" onClick={() => setShowBlank(true)}>
+              Blank canvas
+            </button>
             <button className="btn-ghost" onClick={addText}>
               Start with text
             </button>
@@ -237,6 +268,7 @@ export function ImportPanel(): JSX.Element {
         </div>
       </div>
       <TemplatesDialog open={showTemplates} onClose={() => setShowTemplates(false)} />
+      <BlankCanvasDialog open={showBlank} onClose={() => setShowBlank(false)} />
     </div>
   )
 }

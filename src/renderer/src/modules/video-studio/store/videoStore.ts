@@ -2,8 +2,25 @@ import { create } from 'zustand'
 import { nanoid } from 'nanoid'
 import type { PointerEvent as ReactPointerEvent } from 'react'
 import type { VideoProbe } from '@shared/api'
-import { DEFAULT_COLOR_GRADE } from '@shared/clip'
-import type { Clip, ColorGrade, CropRect, PlatformId, TextOverlay } from '@shared/clip'
+import type { ChatSpike } from '@shared/chatLog'
+import { DEFAULT_COLOR_GRADE, nextClipName } from '@shared/clip'
+import { NON_TEXT_INPUT_TYPES, endGestureFor, recordStep } from '@shared/undoHistory'
+import type {
+  Clip,
+  ColorGrade,
+  CropRect,
+  PlatformId,
+  ReframeLayout,
+  TextOverlay
+} from '@shared/clip'
+import { DEFAULT_CAPTION_STYLE } from '@shared/captions'
+import type {
+  CaptionSegment,
+  CaptionStyle,
+  CaptionsProgress,
+  ModelInstallProgress
+} from '@shared/captions'
+import type { AudioCandidate } from '@shared/highlights'
 
 export interface VideoSource {
   filePath: string
@@ -49,6 +66,12 @@ interface VideoStudioState {
    *  current source. Persisted across sessions via the project schema
    *  (videoStudio.srtPath). null when no transcription has been done. */
   srtPath: string | null
+  /** T-118 — the Captions panel's style choice and the Export panel's "Burn
+   *  captions into exports" tick. Here because Export and Clip Kit use them. */
+  captionStyle: CaptionStyle
+  burnCaptionsOnExport: boolean
+  setCaptionStyle: (patch: Partial<CaptionStyle>) => void
+  setBurnCaptionsOnExport: (on: boolean) => void
   /** Undo history for clip edits (UX round 18). Same shape and cap as
    *  audioStore/canvasStore so useGlobalUndo can treat all three studios
    *  uniformly. Source load/clear resets it rather than snapshotting. */
@@ -70,22 +93,28 @@ interface VideoStudioState {
   setSrtPath: (p: string | null) => void
 
   addClip: () => void
-  /** True when a clip was actually added, false when the range was refused
-   *  (no source, non-finite, reversed, or collapsed after clamping). The
-   *  panels that call it report success from this answer rather than
-   *  assuming one — a refusal used to be silent while the caller toasted
-   *  "Clip added" anyway (T-48). */
-  addClipFromRange: (name: string, startSec: number, endSec: number) => boolean
-  /** T-94 — the highlight scanners' add. Same range rules and the same one
-   *  undo step as `addClipFromRange`, plus one more thing the scanners are
-   *  entitled to: if the untouched whole-video clip that `loadSource` created
+  /** T-94 — the highlight scanners' add. A range that cannot be a clip (no
+   *  source, non-finite, reversed, or collapsed after clamping) is refused, so
+   *  the panel never claims a clip it did not make (T-48). One undo step, plus
+   *  one thing the scanners are entitled to: if the untouched whole-video clip that `loadSource` created
    *  is still in the list, it steps aside IN THE SAME ACTION. Someone who
    *  scans a VOD for highlights and presses "+ Clip" wants those excerpts, not
    *  the 3-hour original re-encoded beside them in every export. The answer
    *  says which of the three things happened so the caller can tell the user:
    *  'refused' (nothing changed), 'added', or 'added-dropped-whole-video'. One
    *  Ctrl+Z restores the whole-video clip and removes the highlight together. */
-  addScannedClip: (name: string, startSec: number, endSec: number) => ScannedClipResult
+  /** `peakSec`: where the loud moment is, when the scanner knows (T-119). */
+  addScannedClip: (
+    name: string,
+    startSec: number,
+    endSec: number,
+    peakSec?: number
+  ) => ScannedClipResult
+  /** T-132 — one clip per range, all in one undo step. Like a highlight, it
+   *  retires the untouched whole-video clip and nothing else. */
+  addMarkerClips: (
+    ranges: ReadonlyArray<{ startSec: number; endSec: number }>
+  ) => ScannedClipResult
   removeClip: (id: string) => void
   selectClip: (id: string) => void
   renameClip: (id: string, name: string) => void
@@ -103,10 +132,13 @@ interface VideoStudioState {
    *  deleted preset stop being an export target on every clip at once. */
   pruneCustomPresets: (existingIds: ReadonlyArray<string>) => void
   setClipSpeed: (id: string, speedMultiplier: number) => void
-  setClipColorGrade: (id: string, grade: ColorGrade) => void
+  /** `slider` names the control being dragged, so its input events coalesce;
+   *  leave it out for a one-off change (Reset), which is its own undo step. */
+  setClipColorGrade: (id: string, grade: ColorGrade, slider?: keyof ColorGrade) => void
   setClipAutoZoom: (id: string, on: boolean) => void
   setClipHypeShake: (id: string, on: boolean) => void
   setClipCrop: (id: string, cropRect: CropRect | null) => void
+  setClipReframeLayout: (id: string, reframeLayout: ReframeLayout) => void
   addTextOverlay: (id: string, overlay: Omit<TextOverlay, 'id'>) => void
   updateTextOverlay: (clipId: string, overlayId: string, patch: Partial<TextOverlay>) => void
   removeTextOverlay: (clipId: string, overlayId: string) => void
@@ -120,7 +152,7 @@ interface VideoStudioState {
    *  Timeline's mouseup, the crop rectangle's drag/resize stop, a slider
    *  release or blur, an in/out marker press — so the next mutation starts a
    *  fresh step even though it carries the same key. */
-  endGesture: () => void
+  endGesture: (historyKey?: string) => void
 
   undo: () => void
   redo: () => void
@@ -155,14 +187,10 @@ export function playableDuration(
   return source?.probe.duration ?? 0
 }
 
-function defaultClipName(index: number): string {
-  return `Clip ${index}`
-}
-
-function makeDefaultClip(duration: number, index: number): Clip {
+function makeDefaultClip(duration: number, name: string): Clip {
   return {
     id: nanoid(8),
-    name: defaultClipName(index),
+    name,
     startSec: 0,
     endSec: duration,
     cropRect: null,
@@ -180,10 +208,14 @@ export type ScannedClipResult = 'refused' | 'added' | 'added-dropped-whole-video
 export const WHOLE_VIDEO_DROPPED_MESSAGE =
   'Removed the whole-video clip — the highlights are your clips now. Press Ctrl+Z to keep it.'
 
+/** Ids of clips made with "+ Add clip": the user's, never a scanner's to
+ *  retire, even when untouched and named "Clip 1" (T-117). */
+const handAddedIds = new Set<string>()
+
 /**
  * T-94 — is this the whole-video clip `loadSource` made, untouched since?
  *
- * "Pristine" is exact: `makeDefaultClip(duration, 1)` and nothing else. It is
+ * "Pristine" is exact: `makeDefaultClip(duration, 'Clip 1')` and nothing else. It is
  * the one clip in the list the user never chose to make — loading a file
  * creates it so the editor has something to select — which is what lets a
  * highlight scan retire it without second-guessing anyone. Every field a user
@@ -203,10 +235,11 @@ export function isPristineWholeVideoClip(clip: Clip, durationSec: number): boole
       grade.saturation === DEFAULT_COLOR_GRADE.saturation &&
       grade.temperature === DEFAULT_COLOR_GRADE.temperature)
   return (
-    clip.name === defaultClipName(1) &&
+    clip.name === nextClipName([]) &&
     clip.startSec === 0 &&
     clip.endSec === durationSec &&
     !clip.cropRect &&
+    !clip.reframeLayout &&
     clip.textOverlays.length === 0 &&
     gradeUntouched &&
     (clip.speedMultiplier === undefined || clip.speedMultiplier === 1) &&
@@ -218,14 +251,13 @@ export function isPristineWholeVideoClip(clip: Clip, durationSec: number): boole
   )
 }
 
-const HISTORY_LIMIT = 50
-
-function pushHistory(history: History, snapshot: ClipsSnapshot): History {
-  const past = [...history.past, snapshot]
-  return {
-    past: past.length > HISTORY_LIMIT ? past.slice(past.length - HISTORY_LIMIT) : past,
-    future: []
-  }
+/** The coalescing keys that a control also needs, to end only its own gesture. */
+export const historyKeys = {
+  rename: (clipId: string): string => `rename:${clipId}`,
+  range: (clipId: string): string => `range:${clipId}`,
+  speed: (clipId: string): string => `speed:${clipId}`,
+  overlay: (clipId: string, overlayId: string, field: string): string =>
+    `overlay:${clipId}:${overlayId}:${field}`
 }
 
 const EMPTY_HISTORY: History = { past: [], future: [] }
@@ -238,12 +270,8 @@ export const useVideoStore = create<VideoStudioState>((set, get) => {
    *  mutation carried the same key — the first event of the gesture
    *  already captured the pre-gesture state). */
   function snapshot(key: string | null): Partial<VideoStudioState> {
-    const { history, historyKey, clips, selectedClipId } = get()
-    if (key !== null && key === historyKey) return {}
-    return {
-      history: pushHistory(history, { clips, selectedClipId }),
-      historyKey: key
-    }
+    const { clips, selectedClipId } = get()
+    return recordStep(get(), key, { clips, selectedClipId })
   }
 
   function applyRange(id: string, startSec: number, endSec: number, key: string): void {
@@ -258,42 +286,6 @@ export const useVideoStore = create<VideoStudioState>((set, get) => {
     })
   }
 
-  /** The one add-a-clip-from-a-range path: `addClipFromRange` (manual and
-   *  programmatic callers) and `addScannedClip` (the highlight scanners) share
-   *  it, so the guards and the single undo step cannot drift apart. */
-  function appendRange(
-    name: string,
-    startSec: number,
-    endSec: number,
-    retirePristine: boolean
-  ): ScannedClipResult {
-    const { source, clips } = get()
-    if (!source) return 'refused'
-    // Bug-fix (Phase 2.12): callers (auto-highlight finder, chat-spike
-    // panel, future scripts) sometimes hand us a reversed range. Reject
-    // outright rather than producing a clip with negative duration that
-    // breaks export math downstream.
-    if (!Number.isFinite(startSec) || !Number.isFinite(endSec)) return 'refused'
-    if (endSec <= startSec) return 'refused'
-    const duration = source.probe.duration
-    const safeStart = Math.max(0, Math.min(startSec, duration))
-    const safeEnd = Math.max(safeStart + 0.1, Math.min(endSec, duration))
-    const base = makeDefaultClip(duration, clips.length + 1)
-    const next = { ...base, name, startSec: safeStart, endSec: safeEnd }
-    const kept = retirePristine
-      ? clips.filter((c) => !isPristineWholeVideoClip(c, duration))
-      : clips
-    // ONE snapshot of the state before either change: the retirement and the
-    // add are a single undo step, so Ctrl+Z puts the whole-video clip back and
-    // takes the highlight away together (T-94).
-    set({
-      ...snapshot(null),
-      clips: [...kept, next],
-      selectedClipId: next.id
-    })
-    return kept.length < clips.length ? 'added-dropped-whole-video' : 'added'
-  }
-
   return {
     source: null,
     currentTime: 0,
@@ -302,13 +294,17 @@ export const useVideoStore = create<VideoStudioState>((set, get) => {
     clips: [],
     selectedClipId: null,
     srtPath: null,
+    captionStyle: DEFAULT_CAPTION_STYLE,
+    burnCaptionsOnExport: false,
+    setCaptionStyle: (patch) => set({ captionStyle: { ...get().captionStyle, ...patch } }),
+    setBurnCaptionsOnExport: (on) => set({ burnCaptionsOnExport: on }),
     history: EMPTY_HISTORY,
     historyKey: null,
 
     loadSource: async (filePath: string) => {
       const probe = await window.api.video.probe(filePath)
       const url = window.api.video.fileUrl(filePath)
-      const initial = makeDefaultClip(probe.duration, 1)
+      const initial = makeDefaultClip(probe.duration, nextClipName([]))
       // Loading a new source invalidates any prior SRT — captions belong
       // to the previous video, not this one. It also resets undo history:
       // steps recorded against the old source's duration make no sense here.
@@ -331,8 +327,10 @@ export const useVideoStore = create<VideoStudioState>((set, get) => {
         history: EMPTY_HISTORY,
         historyKey: null
       })
+      useVideoJobs.getState().resetForNewSource()
     },
-    clearSource: () =>
+    clearSource: () => {
+      useVideoJobs.getState().resetForNewSource()
       set({
         source: null,
         currentTime: 0,
@@ -343,7 +341,8 @@ export const useVideoStore = create<VideoStudioState>((set, get) => {
         srtPath: null,
         history: EMPTY_HISTORY,
         historyKey: null
-      }),
+      })
+    },
     setCurrentTime: (t: number) => set({ currentTime: t }),
     setMediaDuration: (seconds: number) =>
       set({
@@ -371,16 +370,65 @@ export const useVideoStore = create<VideoStudioState>((set, get) => {
     addClip: () => {
       const { source, clips } = get()
       if (!source) return
-      const next = makeDefaultClip(source.probe.duration, clips.length + 1)
+      const next = makeDefaultClip(
+        source.probe.duration,
+        nextClipName(clips.map((c) => c.name))
+      )
+      handAddedIds.add(next.id)
       set({
         ...snapshot(null),
         clips: [...clips, next],
         selectedClipId: next.id
       })
     },
-    addClipFromRange: (name, startSec, endSec) =>
-      appendRange(name, startSec, endSec, false) !== 'refused',
-    addScannedClip: (name, startSec, endSec) => appendRange(name, startSec, endSec, true),
+    // The highlight scanners' add: one range, one undo step (T-94).
+    addScannedClip: (name, startSec, endSec, peakSec) => {
+      const { source, clips } = get()
+      if (!source) return 'refused'
+      // Bug-fix (Phase 2.12): callers (auto-highlight finder, chat-spike
+      // panel) sometimes hand us a reversed range. Reject outright rather than
+      // producing a clip with negative duration that breaks export math.
+      if (!Number.isFinite(startSec) || !Number.isFinite(endSec)) return 'refused'
+      if (endSec <= startSec) return 'refused'
+      const duration = source.probe.duration
+      const safeStart = Math.max(0, Math.min(startSec, duration))
+      const safeEnd = Math.max(safeStart + 0.1, Math.min(endSec, duration))
+      const base = makeDefaultClip(duration, name)
+      const next: Clip = { ...base, startSec: safeStart, endSec: safeEnd }
+      if (peakSec !== undefined && Number.isFinite(peakSec)) next.peakSec = peakSec
+      const kept = clips.filter(
+        (c) => handAddedIds.has(c.id) || !isPristineWholeVideoClip(c, duration)
+      )
+      // ONE snapshot of the state before either change: the retirement and the
+      // add are a single undo step, so Ctrl+Z puts the whole-video clip back
+      // and takes the highlight away together (T-94).
+      set({
+        ...snapshot(null),
+        clips: [...kept, next],
+        selectedClipId: next.id
+      })
+      return kept.length < clips.length ? 'added-dropped-whole-video' : 'added'
+    },
+    addMarkerClips: (ranges) => {
+      const { source, clips } = get()
+      if (!source || ranges.length === 0) return 'refused'
+      const duration = source.probe.duration
+      const kept = clips.filter(
+        (c) => handAddedIds.has(c.id) || !isPristineWholeVideoClip(c, duration)
+      )
+      let n = 0
+      const added = ranges.map(({ startSec, endSec }): Clip => {
+        do n++
+        while (kept.some((c) => c.name === `Marker ${n}`))
+        return { ...makeDefaultClip(duration, `Marker ${n}`), startSec, endSec }
+      })
+      set({
+        ...snapshot(null),
+        clips: [...kept, ...added],
+        selectedClipId: added[0]!.id
+      })
+      return kept.length < clips.length ? 'added-dropped-whole-video' : 'added'
+    },
     removeClip: (id) => {
       const { clips, selectedClipId } = get()
       const filtered = clips.filter((c) => c.id !== id)
@@ -395,16 +443,24 @@ export const useVideoStore = create<VideoStudioState>((set, get) => {
     },
     // Selection is not undoable on its own, but it breaks a coalescing
     // run: after switching clips, the next gesture starts a fresh step.
-    selectClip: (id) => set({ selectedClipId: id, historyKey: null }),
+    // T-113: switching to a clip also jumps the player to its In, so the clip
+    // you picked is the one you are looking at. Re-clicking the selected clip
+    // (to rename it, say) leaves the playhead where you put it.
+    selectClip: (id) => {
+      const { clips, selectedClipId } = get()
+      set({ selectedClipId: id, historyKey: null })
+      const clip = clips.find((c) => c.id === id)
+      if (clip && id !== selectedClipId) get().requestSeek(clip.startSec)
+    },
     renameClip: (id, name) =>
       // Fired per keystroke by the inline name input — coalesce.
       set({
-        ...snapshot(`rename:${id}`),
+        ...snapshot(historyKeys.rename(id)),
         clips: get().clips.map((c) => (c.id === id ? { ...c, name } : c))
       }),
     // Fired per mousemove while dragging a timeline handle — coalesce so
     // one drag equals one undo step.
-    setClipRange: (id, startSec, endSec) => applyRange(id, startSec, endSec, `range:${id}`),
+    setClipRange: (id, startSec, endSec) => applyRange(id, startSec, endSec, historyKeys.range(id)),
     setClipStart: (id, startSec) => {
       const clip = get().clips.find((c) => c.id === id)
       if (!clip) return
@@ -468,7 +524,7 @@ export const useVideoStore = create<VideoStudioState>((set, get) => {
     setClipSpeed: (id, speedMultiplier) =>
       // Fired continuously by the speed slider — coalesce.
       set({
-        ...snapshot(`speed:${id}`),
+        ...snapshot(historyKeys.speed(id)),
         clips: get().clips.map((c) =>
           c.id === id
             ? {
@@ -481,10 +537,10 @@ export const useVideoStore = create<VideoStudioState>((set, get) => {
             : c
         )
       }),
-    setClipColorGrade: (id, grade) =>
-      // Fired continuously by the grade sliders — coalesce.
+    setClipColorGrade: (id, grade, slider) =>
+      // Fired continuously by the grade sliders — coalesce, per slider (T-125).
       set({
-        ...snapshot(`grade:${id}`),
+        ...snapshot(slider ? `grade:${id}:${slider}` : null),
         clips: get().clips.map((c) => (c.id === id ? { ...c, colorGrade: grade } : c))
       }),
     setClipAutoZoom: (id, on) =>
@@ -503,6 +559,11 @@ export const useVideoStore = create<VideoStudioState>((set, get) => {
         ...snapshot(`crop:${id}`),
         clips: get().clips.map((c) => (c.id === id ? { ...c, cropRect } : c))
       }),
+    setClipReframeLayout: (id, reframeLayout) =>
+      set({
+        ...snapshot(`reframe:${id}`),
+        clips: get().clips.map((c) => (c.id === id ? { ...c, reframeLayout } : c))
+      }),
     addTextOverlay: (id, overlay) =>
       set({
         ...snapshot(null),
@@ -513,9 +574,10 @@ export const useVideoStore = create<VideoStudioState>((set, get) => {
         )
       }),
     updateTextOverlay: (clipId, overlayId, patch) =>
-      // Fired per keystroke / per drag-move by the overlay editor — coalesce.
+      // Fired per keystroke / per drag-move by the overlay editor — coalesce,
+      // per field: a new field is a new edit even if no blur came between.
       set({
-        ...snapshot(`overlay:${clipId}:${overlayId}`),
+        ...snapshot(historyKeys.overlay(clipId, overlayId, Object.keys(patch).join())),
         clips: get().clips.map((c) =>
           c.id === clipId
             ? {
@@ -537,12 +599,12 @@ export const useVideoStore = create<VideoStudioState>((set, get) => {
         )
       }),
 
-    endGesture: () => {
-      // Cheap no-op when no window is open: gesture ends are frequent (every
+    endGesture: (historyKey) => {
+      // No write when there is nothing to end: gesture ends are frequent (every
       // pointerup in the studio reaches one) and writing the same null back
       // would notify every subscriber for nothing.
-      if (get().historyKey === null) return
-      set({ historyKey: null })
+      const end = endGestureFor(get(), historyKey)
+      if (end) set(end)
     },
 
     undo: () => {
@@ -579,24 +641,6 @@ export const useVideoStore = create<VideoStudioState>((set, get) => {
 })
 
 /**
- * Input types whose RELEASE is the end of a gesture: a slider let go, a box
- * ticked, a colour picked. Anything else — and anything unrecognized, which
- * is also what the DOM reports for a missing `type` — is text entry, where
- * the release is a caret being placed and the edit is still going.
- */
-const RELEASE_ON_POINTER_UP = new Set([
-  'range',
-  'checkbox',
-  'radio',
-  'color',
-  'button',
-  'submit',
-  'reset',
-  'image',
-  'file'
-])
-
-/**
  * T-80 — does this pointerup end the coalescing window?
  *
  * T-40 put one `onPointerUp` on each editing panel so that releasing ANY
@@ -605,9 +649,9 @@ const RELEASE_ON_POINTER_UP = new Set([
  * bubbles, though, and a click inside a text field you are already typing in
  * bubbles exactly the same event: repositioning the caret mid-caption, or
  * double-clicking a word to replace it, ended the edit and split one rename
- * into several undo steps. For a text field the gesture ends on BLUR — the
- * panels keep `onBlur={endGesture}` — so a release inside the focused one is
- * not an end at all.
+ * into several undo steps. For a text field the gesture ends on BLUR — each
+ * field ends its own key there (`endGesture(historyKeys...)`, T-128) — so a
+ * release inside the focused one is not an end at all.
  *
  * Focus is half the question: only the field the user is typing in is
  * mid-edit. A release over a text input that is NOT focused (a slider drag
@@ -626,7 +670,7 @@ export function endsGestureOnPointerUp(
   const tag = tagName.toUpperCase()
   if (tag === 'TEXTAREA') return false
   if (tag !== 'INPUT') return true
-  return RELEASE_ON_POINTER_UP.has((inputType ?? 'text').toLowerCase())
+  return NON_TEXT_INPUT_TYPES.has((inputType ?? 'text').toLowerCase())
 }
 
 /**
@@ -641,4 +685,185 @@ export function handleGestureEndPointerUp(event: ReactPointerEvent<HTMLElement>)
     if (!endsGestureOnPointerUp(target.tagName, type, target === document.activeElement)) return
   }
   useVideoStore.getState().endGesture()
+}
+
+// ─── T-112: running jobs ──────────────────────────────────────────────────
+//
+// What a panel is DOING lives here, not in the panel, so visiting another
+// studio and coming back shows the same bar and the same working Cancel.
+//
+// A store of its own, on purpose: none of this is project state (captureProject
+// never sees it), none of it is undoable, and progress arriving several times a
+// second must not keep re-arming the autosave debounce on `useVideoStore`.
+
+/** One row of the Export queue. */
+export interface ExportRow {
+  jobId: string
+  clipName: string
+  /** What the queue row shows — a platform's label or the user's own preset
+   *  name. Carried rather than looked up, because a custom preset deleted
+   *  mid-batch would otherwise leave the row with nothing to render (T-50). */
+  presetLabel: string
+  percent: number
+  outputPath?: string
+  /** Why the row did not finish — the sentence the toast showed. Set on a
+   *  failure AND a cancel; `canceled` says which. */
+  error?: string
+  canceled?: boolean
+}
+
+export type ChatPeak = ChatSpike
+
+export interface VideoJobs {
+  export: { running: boolean; batchId: string | null; outDir: string | null; rows: ExportRow[] }
+  clipKit: {
+    running: boolean
+    batchId: string | null
+    clipId: string | null
+    clipName: string
+    phase: string
+    cancelRequested: boolean
+  }
+  highlights: {
+    running: boolean
+    percent: number
+    candidates: AudioCandidate[] | null
+    /** The pasted chat log. It is the user's text, so no reset clears it. */
+    chatText: string
+  }
+  chatSpikes: { chatText: string; bucketSec: number; padSec: number; peaks: ChatPeak[] | null }
+  captions: {
+    running: boolean
+    kind: 'transcribe' | 'burn' | null
+    jobId: string | null
+    cancelRequested: boolean
+    /** The video the running or finished transcription belongs to. */
+    forPath: string | null
+    progress: CaptionsProgress | null
+    segments: CaptionSegment[] | null
+    /** How the last job ended when it did not finish. */
+    stopped: 'Transcription canceled' | 'Transcription failed' | 'Burn-in canceled' | 'Burn-in failed' | null
+  }
+  model: { running: boolean; progress: ModelInstallProgress | null }
+  reframe: { running: boolean; jobId: string | null; phase: string; percent: number }
+  gif: { running: boolean; jobId: string | null }
+  compile: { running: boolean; jobId: string | null }
+  /** The picks live here too: a panel showing "Base: none" beside a running
+   *  composite would not say what is being made. They are not tied to the
+   *  open video, so a new one leaves them alone. */
+  pip: {
+    running: boolean
+    jobId: string | null
+    basePath: string | null
+    overlayPath: string | null
+    outDir: string | null
+  }
+  import: { running: boolean; jobId: string | null; fileName: string; percent: number | null }
+}
+
+function idleJobs(): VideoJobs {
+  return {
+    export: { running: false, batchId: null, outDir: null, rows: [] },
+    clipKit: {
+      running: false,
+      batchId: null,
+      clipId: null,
+      clipName: '',
+      phase: '',
+      cancelRequested: false
+    },
+    highlights: { running: false, percent: 0, candidates: null, chatText: '' },
+    chatSpikes: { chatText: '', bucketSec: 10, padSec: 15, peaks: null },
+    captions: {
+      running: false,
+      kind: null,
+      jobId: null,
+      cancelRequested: false,
+      forPath: null,
+      progress: null,
+      segments: null,
+      stopped: null
+    },
+    model: { running: false, progress: null },
+    reframe: { running: false, jobId: null, phase: '', percent: 0 },
+    gif: { running: false, jobId: null },
+    compile: { running: false, jobId: null },
+    pip: { running: false, jobId: null, basePath: null, overlayPath: null, outDir: null },
+    import: { running: false, jobId: null, fileName: '', percent: null }
+  }
+}
+
+interface VideoJobsState extends VideoJobs {
+  patch: <K extends keyof VideoJobs>(key: K, patch: Partial<VideoJobs[K]>) => void
+  /** A different video: finished results go, running jobs and typed text stay. */
+  resetForNewSource: () => void
+  /** Attach a finished transcription, unless the user has since loaded another
+   *  video (T-112). False means it was dropped. */
+  applyTranscript: (
+    startedForPath: string,
+    result: { srtPath: string; segments: CaptionSegment[] }
+  ) => boolean
+}
+
+export const useVideoJobs = create<VideoJobsState>((set, get) => ({
+  ...idleJobs(),
+  patch: (key, patch) =>
+    set((state) => ({ [key]: { ...state[key], ...patch } }) as Partial<VideoJobsState>),
+  resetForNewSource: () => {
+    const state = get()
+    const idle = idleJobs()
+    set({
+      export: state.export.running ? state.export : idle.export,
+      highlights: state.highlights.running
+        ? { ...state.highlights, candidates: null }
+        : { ...idle.highlights, chatText: state.highlights.chatText },
+      chatSpikes: { ...state.chatSpikes, peaks: null },
+      captions: state.captions.running ? { ...state.captions, segments: null } : idle.captions
+    })
+  },
+  applyTranscript: (startedForPath, result) => {
+    if (useVideoStore.getState().source?.filePath !== startedForPath) return false
+    useVideoStore.getState().setSrtPath(result.srtPath)
+    get().patch('captions', { segments: result.segments, forPath: startedForPath })
+    return true
+  }
+}))
+
+let jobListenersOn = false
+
+/**
+ * Hear main's progress events for as long as the app runs. Registered once,
+ * from whichever panel mounts first, and never removed: a listener that lived
+ * with the panel stopped hearing the job the moment the user looked away.
+ */
+export function ensureVideoJobListeners(): void {
+  if (jobListenersOn) return
+  jobListenersOn = true
+  const jobs = (): VideoJobsState => useVideoJobs.getState()
+  const patchRow = (jobId: string, patch: Partial<ExportRow>): void => {
+    const rows = jobs().export.rows
+    // Clip Kit's jobs report on the same channel; they have no row here.
+    if (!rows.some((r) => r.jobId === jobId)) return
+    jobs().patch('export', { rows: rows.map((r) => (r.jobId === jobId ? { ...r, ...patch } : r)) })
+  }
+  window.api.video.onProgress((p) => patchRow(p.jobId, { percent: p.percent }))
+  window.api.video.onJobComplete(({ jobId, outputPath }) =>
+    patchRow(jobId, { outputPath, percent: 100 })
+  )
+  window.api.video.onHighlightProgress((p) => jobs().patch('highlights', { percent: p.percent }))
+  window.api.video.onReframeProgress((p) => {
+    if (p.jobId === jobs().reframe.jobId) {
+      jobs().patch('reframe', { percent: p.percent, phase: p.phase })
+    }
+  })
+  window.api.video.onConvertProgress((p) => {
+    if (p.jobId === jobs().import.jobId) jobs().patch('import', { percent: p.percent ?? null })
+  })
+  window.api.captions.onProgress((p) => {
+    const captions = jobs().captions
+    // While a job runs, only its own events move the bar.
+    if (captions.running && captions.jobId && p.jobId !== captions.jobId) return
+    jobs().patch('captions', { progress: p })
+  })
+  window.api.captions.onModelProgress((p) => jobs().patch('model', { progress: p }))
 }

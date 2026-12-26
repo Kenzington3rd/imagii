@@ -241,6 +241,17 @@ describe('captureProject -> validate -> applyProject round trip', () => {
     expect(useCanvasStore.getState().doc).toEqual(DOC)
   })
 
+  it('keeps the sample flag and the include choice of a layer through save and load (T-103)', async () => {
+    await seedAllStudios()
+    const flags = { sample: true, hint: true, hintChosen: true }
+    const layers = DOC.layers.map((l) => ({ ...l, ...flags }))
+    expect(layers.length).toBeGreaterThan(0)
+    useCanvasStore.getState().resetDocument({ ...DOC, layers })
+    const outcome = await loadProjectJson(JSON.stringify(captureProject()))
+    expect(outcome).toEqual({ ok: true })
+    for (const l of useCanvasStore.getState().doc.layers) expect(l).toMatchObject(flags)
+  })
+
   it('captureProject emits MAX_SCHEMA_VERSION and every studio key it has state for', async () => {
     await seedAllStudios()
     const captured = captureProject()
@@ -645,5 +656,26 @@ describe('describeUnavailableSources: the ONE message for the files a project co
         'The rest of your project is open — load the video again in Video Studio ' +
         'and the audio again in Audio Studio.'
     )
+  })
+})
+
+describe('a project opens as itself (T-115)', () => {
+  it('resets every studio the file does not mention', async () => {
+    useVideoStore.setState({ source: { filePath: VIDEO_PATH } as never, clips: [CLIP_A] })
+    useAudioStore.setState({ source: { filePath: AUDIO_PATH } as never })
+    useCanvasStore.getState().resetDocument({
+      width: 10,
+      height: 10,
+      background: '#000000',
+      layers: [{ id: 'old' } as never]
+    })
+
+    await applyProject({ schemaVersion: 3, savedAt: Date.now(), appVersion: '1.0.0' })
+
+    expect(useVideoStore.getState().source).toBeNull()
+    expect(useVideoStore.getState().clips).toEqual([])
+    expect(useAudioStore.getState().source).toBeNull()
+    expect(useCanvasStore.getState().doc.layers).toEqual([])
+    expect(useCanvasStore.getState().canUndo()).toBe(false)
   })
 })

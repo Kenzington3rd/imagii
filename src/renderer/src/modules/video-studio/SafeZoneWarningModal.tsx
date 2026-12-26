@@ -6,6 +6,7 @@ interface SafeZoneWarningModalProps {
   affectedClips: Array<{
     clipName: string
     clippedZones: string[]
+    coveredText?: string[]
   }>
   onCancel: () => void
   onContinue: () => void
@@ -30,29 +31,50 @@ interface SafeZoneWarningModalProps {
  */
 export function SafeZoneWarningModal(props: SafeZoneWarningModalProps): JSX.Element | null {
   const { open, affectedClips, onCancel, onContinue } = props
+  const cropped = affectedClips.some((row) => row.clippedZones.length > 0)
+  const covered = affectedClips.some((row) => (row.coveredText?.length ?? 0) > 0)
+  // Text near the top is under a title, not a button; say which.
+  const underButtons = affectedClips.some((row) =>
+    row.coveredText?.some((line) => line.endsWith(' buttons.'))
+  )
+  const textTitle = underButtons
+    ? 'Some text sits under app buttons'
+    : 'Some text sits under app titles'
+  const title = cropped ? 'Some platforms will crop the picture' : textTitle
   return (
     <Modal
       open={open}
       onClose={onCancel}
-      title="Some platforms will crop the picture"
+      title={title}
       className="max-w-md w-full p-5 ring-1 ring-ember/40"
     >
       <div className="flex items-center gap-2 mb-3">
         <span className="text-warn">
           <Icon name="warning" size={18} />
         </span>
-        <h2 className="text-lg font-semibold">Some platforms will crop the picture</h2>
+        <div aria-hidden="true" className="text-lg font-semibold">{title}</div>
       </div>
-      <p className="text-sm text-ink-base mb-3">
-        Wide and tall platforms need different shapes. When you export one clip for both, the
-        tall ones keep only the middle of the frame, and anything near the edges is lost.
+      {cropped ? (
+        <p className="text-sm text-ink-base mb-3">
+          Wide and tall platforms need different shapes. When you export one clip for both, the
+          tall ones keep only the middle of the frame, and anything near the edges is lost.
+        </p>
+      ) : null}
+      {covered ? (
+        <p className="text-sm text-ink-base mb-3">
+          TikTok, Reels and Shorts draw their own titles, buttons and captions over the top, bottom
+          and right of the video. To keep your text readable, cancel, then move it toward the
+          middle under Text overlays.
+        </p>
+      ) : null}
+      <p className="text-xs text-ink-muted mb-1.5">
+        {covered ? 'What to check:' : 'What gets cut down:'}
       </p>
-      <p className="text-xs text-ink-muted mb-1.5">What gets cut down:</p>
       <ul className="bg-bg-hover rounded p-2 text-xs flex flex-col gap-1.5 max-h-40 overflow-y-auto mb-4">
         {affectedClips.map((row) => (
           <li key={row.clipName}>
             <span className="font-medium">{row.clipName}</span>
-            {row.clippedZones.map((zone) => (
+            {[...row.clippedZones, ...(row.coveredText ?? [])].map((zone) => (
               <div key={zone} className="text-ink-muted">
                 {zone}
               </div>

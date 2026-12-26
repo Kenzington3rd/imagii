@@ -1,6 +1,6 @@
 import { test, expect, _electron as electron, type ElectronApplication, type Page } from '@playwright/test'
 import { spawn } from 'node:child_process'
-import { mkdirSync, existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, existsSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 import os from 'node:os'
 import { fileURLToPath } from 'node:url'
@@ -347,6 +347,10 @@ test.describe('T-47 session continuity', () => {
       await expect(window.getByRole('heading', { name: 'Clips (3)', exact: true })).toBeVisible()
       await window.getByRole('button', { name: 'Select clip Clip 1' }).click()
       await expect(selectedClipRow(window).getByLabel('Rename clip Clip 1')).toBeVisible()
+      // T-113: selecting a clip seeks to its In, so park the playhead again
+      // after the selection; the place record must carry where it ended up.
+      await window.mouse.click(box.x + box.width * 0.5, box.y + box.height / 2)
+      await expect.poll(() => playhead(window), { timeout: 15_000 }).toBeGreaterThan(0.5)
       parkedAt = await playhead(window)
       expect(parkedAt).toBeGreaterThan(0.5)
 
@@ -601,6 +605,241 @@ test.describe('T-47 session continuity', () => {
       expect(bounds.y).toBeGreaterThanOrEqual(work.y)
       expect(bounds.x + bounds.width).toBeLessThanOrEqual(work.x + work.width)
       expect(bounds.y + bounds.height).toBeLessThanOrEqual(work.y + work.height)
+    } finally {
+      await app.close().catch(() => undefined)
+      cleanup(root)
+    }
+  })
+})
+
+
+/**
+ * T-115 — a load never replaces work without asking, a project opens as
+ * itself, a saved project reopens whatever pictures are in it, and the restore
+ * offer is about the LAST session, once.
+ */
+
+/** Answer the native open/save dialogs from main, the OS boundary. */
+async function stubProjectDialogs(
+  app: ElectronApplication,
+  picks: { open?: string; save?: string }
+): Promise<void> {
+  await app.evaluate(({ dialog }, p) => {
+    const d = dialog as unknown as { showOpenDialog: unknown; showSaveDialog: unknown }
+    if (p.open) d.showOpenDialog = async () => ({ canceled: false, filePaths: [p.open] })
+    if (p.save) d.showSaveDialog = async () => ({ canceled: false, filePath: p.save })
+  }, picks)
+}
+
+const REPLACE_QUESTION =
+  'Replace your current work in Stream Graphics? Unsaved edits will be lost.'
+
+test.describe('T-115 loads and restores', () => {
+  test('a second load asks first, keeps the work by default, and opens the project as itself', async () => {
+    test.setTimeout(180_000)
+    const root = makeRoot('t115-guard')
+    const userDataDir = path.join(root, 'userData')
+    seedUserData(userDataDir, { welcomeSeen: true, tutorialSeen: ALL_TUTORIALS_SEEN })
+    const first = path.join(root, 'first.imagii.json')
+    const empty = path.join(root, 'empty.imagii.json')
+    writeFileSync(first, JSON.stringify(canvasProject('First rect', undefined)), 'utf8')
+    // No studios at all: opening it must leave Stream Graphics at its default,
+    // not holding the previous project's canvas.
+    writeFileSync(
+      empty,
+      JSON.stringify({ schemaVersion: 3, savedAt: Date.now(), appVersion: '1.0.0' }),
+      'utf8'
+    )
+
+    const app = await launchApp(userDataDir)
+    try {
+      const window = await app.firstWindow()
+      await waitForHome(window)
+      const open = window.getByRole('button', { name: 'Open project' })
+
+      // Nothing to lose yet: no question.
+      await stubProjectDialogs(app, { open: first })
+      await open.click()
+      await expect(window.getByText('Project loaded')).toBeVisible({ timeout: 20_000 })
+      await expect(window.getByRole('dialog')).toHaveCount(0)
+
+      await stubProjectDialogs(app, { open: empty })
+      await open.click()
+      const ask = window.getByRole('dialog')
+      await expect(ask).toContainText(REPLACE_QUESTION, { timeout: 10_000 })
+      // The default is to keep: Enter on the focused button changes nothing.
+      await expect(ask.getByRole('button', { name: 'Keep my work' })).toBeFocused()
+      await window.keyboard.press('Enter')
+      await expect(window.getByRole('dialog')).toHaveCount(0)
+      await window.locator('a', { hasText: 'Stream Graphics' }).first().click()
+      await expect(window.getByText('First rect')).toBeVisible({ timeout: 20_000 })
+
+      await goHome(window)
+      await open.click()
+      await window.getByRole('dialog').getByRole('button', { name: 'Replace' }).click()
+      await window.locator('a', { hasText: 'Stream Graphics' }).first().click()
+      await expect(window.getByText('Pick a template to start')).toBeVisible({ timeout: 20_000 })
+      await expect(window.getByText('First rect')).toHaveCount(0)
+    } finally {
+      await app.close().catch(() => undefined)
+      cleanup(root)
+    }
+  })
+
+  test('the restore offer is for the last session only, and Later hides it for good', async () => {
+    test.setTimeout(180_000)
+    const root = makeRoot('t115-offer')
+    const userDataDir = path.join(root, 'userData')
+    seedUserData(userDataDir, { welcomeSeen: true, tutorialSeen: ALL_TUTORIALS_SEEN })
+    seedAutosave(userDataDir, canvasProject('Old rect', undefined))
+
+    const app = await launchApp(userDataDir)
+    try {
+      const window = await app.firstWindow()
+      await waitForHome(window)
+      const offer = window.getByText(/imagii autosaved your work/)
+      await expect(offer).toBeVisible({ timeout: 20_000 })
+      await window.getByRole('button', { name: 'Later' }).click()
+
+      // New work, autosaved by THIS session, then back to Home.
+      await window.locator('a', { hasText: 'Stream Graphics' }).first().click()
+      await window.getByRole('button', { name: 'Start with text' }).click()
+      await expect
+        .poll(() => readSnapshot(userDataDir)?.imageCanvas?.doc?.layers?.[0]?.name, {
+          timeout: 30_000,
+          intervals: [500]
+        })
+        .not.toBe('Old rect')
+      await goHome(window)
+      // Give the banner's autosave read time to land before asserting absence.
+      await window.waitForTimeout(1500)
+      await expect(offer).toHaveCount(0)
+      await expect(window.getByText(/Last autosave/)).toBeVisible({ timeout: 20_000 })
+    } finally {
+      await app.close().catch(() => undefined)
+      cleanup(root)
+    }
+  })
+
+  test('a project with a large imported picture saves small and reopens with the picture', async () => {
+    test.setTimeout(180_000)
+    const root = makeRoot('t115-assets')
+    const userDataDir = path.join(root, 'userData')
+    mkdirSync(root, { recursive: true })
+    seedUserData(userDataDir, { welcomeSeen: true, tutorialSeen: ALL_TUTORIALS_SEEN })
+    const picture = path.join(root, 'screenshot.png')
+    // Noise does not compress: comfortably past the 2 MB line.
+    const made = await runBinary(ffmpegPath, [
+      '-y', '-f', 'lavfi', '-i', 'nullsrc=size=1600x1200,geq=random(1)*255:128:128',
+      '-frames:v', '1', '-pix_fmt', 'rgb24', picture
+    ])
+    expect(made.code, made.stderr.slice(-400)).toBe(0)
+    expect(readFileSync(picture).length).toBeGreaterThan(2 * 1024 * 1024)
+    const saved = path.join(root, 'saved.imagii.json')
+
+    const app = await launchApp(userDataDir)
+    try {
+      const window = await app.firstWindow()
+      await waitForHome(window)
+      await window.locator('a', { hasText: 'Stream Graphics' }).first().click()
+      const chooser = window.waitForEvent('filechooser')
+      await window.getByRole('button', { name: 'Import image' }).click()
+      await (await chooser).setFiles(picture)
+      await expect(window.getByText('Layers (1)')).toBeVisible({ timeout: 30_000 })
+
+      await goHome(window)
+      await stubProjectDialogs(app, { save: saved, open: saved })
+      await window.getByRole('button', { name: 'Save project' }).click()
+      await expect(window.getByText('Project saved')).toBeVisible({ timeout: 20_000 })
+      const onDisk = readFileSync(saved, 'utf8')
+      expect(onDisk.length).toBeLessThan(100_000)
+      expect(onDisk).toContain('imagii-file://local/')
+      expect(onDisk).not.toContain('data:image')
+
+      await window.getByRole('button', { name: 'Open project' }).click()
+      await window.getByRole('dialog').getByRole('button', { name: 'Replace' }).click()
+      await expect(window.getByText('Project loaded')).toBeVisible({ timeout: 20_000 })
+      await window.locator('a', { hasText: 'Stream Graphics' }).first().click()
+      // The picture really decodes, and the canvas is still exportable (an
+      // image served without CORS headers would be blank or taint it).
+      await expect
+        .poll(
+          () =>
+            window.evaluate(() => {
+              type Node = { getClassName: () => string; image: () => HTMLImageElement | undefined }
+              const stage = (window as unknown as {
+                __imagiiStage?: { find: (f: (n: Node) => boolean) => Node[]; toDataURL: () => string }
+              }).__imagiiStage
+              const node = stage?.find((n) => n.getClassName() === 'Image')[0]
+              const img = node?.image()
+              return img && stage ? [img.naturalWidth, stage.toDataURL().length > 100_000] : null
+            }),
+          { timeout: 20_000 }
+        )
+        .toEqual([1600, true])
+    } finally {
+      await app.close().catch(() => undefined)
+      cleanup(root)
+    }
+  })
+
+  test('Clean audio keeps the cleanup in progress, and asks before replacing it', async () => {
+    test.setTimeout(180_000)
+    const root = makeRoot('t115-cleanaudio')
+    const userDataDir = path.join(root, 'userData')
+    mkdirSync(root, { recursive: true })
+    const one = path.join(root, 'one.mp4')
+    const two = path.join(root, 'two.mp4')
+    await makeFixtureMp4(one)
+    await makeFixtureMp4(two)
+    seedUserData(userDataDir, {
+      welcomeSeen: true,
+      tutorialSeen: ALL_TUTORIALS_SEEN,
+      recentFiles: { video: [one, two] }
+    })
+
+    const app = await launchApp(userDataDir)
+    try {
+      const window = await app.firstWindow()
+      await waitForHome(window)
+      const loadVideo = async (name: RegExp): Promise<void> => {
+        await window.getByRole('button', { name: /^Recent \(/ }).click()
+        await window.getByRole('button', { name }).click()
+      }
+      const cleanAudio = window.getByRole('button', { name: 'Clean audio' })
+      const rumble = window.getByLabel('Remove low rumble (below 80 Hz)')
+      window.on('dialog', (d) => void d.accept())
+
+      await window.locator('a', { hasText: 'Video Studio' }).first().click()
+      await loadVideo(/one\.mp4/)
+      await cleanAudio.click()
+      await expect(window.locator('h1', { hasText: 'Audio Studio' })).toBeVisible({ timeout: 30_000 })
+      // The extracted audio is a working copy, not a temp file.
+      await expect
+        .poll(() => readdirSync(path.join(userDataDir, 'working')).length)
+        .toBe(1)
+      await rumble.check()
+
+      // The same video again: straight back to the work, nothing re-extracted.
+      await goHome(window)
+      await window.locator('a', { hasText: 'Video Studio' }).first().click()
+      await cleanAudio.click()
+      await expect(window.locator('h1', { hasText: 'Audio Studio' })).toBeVisible()
+      await expect(rumble).toBeChecked()
+
+      // A different video would replace it, so it asks first.
+      await goHome(window)
+      await window.locator('a', { hasText: 'Video Studio' }).first().click()
+      await window.getByRole('button', { name: 'Close', exact: true }).click()
+      await loadVideo(/two\.mp4/)
+      await cleanAudio.click()
+      const ask = window.getByRole('dialog')
+      await expect(ask).toContainText(
+        'Replace your current work in Audio Studio? Unsaved edits will be lost.'
+      )
+      await ask.getByRole('button', { name: 'Keep my work' }).click()
+      await expect(window.locator('h1', { hasText: 'Video Studio' })).toBeVisible()
+      expect(readdirSync(path.join(userDataDir, 'working'))).toHaveLength(1)
     } finally {
       await app.close().catch(() => undefined)
       cleanup(root)

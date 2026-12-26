@@ -195,8 +195,10 @@ describe('Captions say what they do (T-89)', () => {
     expect(panel).not.toMatch(/determines languages|English only by default/)
   })
 
-  it('says captions burn into the original video, not the platform exports', () => {
-    expect(panel).toMatch(/Captions burn into the original video, not the platform exports\./)
+  it('says which button captions the original and which box captions the exports (T-118)', () => {
+    expect(panel).toMatch(/Burn into video captions a copy of the original\./)
+    expect(panel).toMatch(/check Burn captions into exports in the Export panel\./)
+    expect(panel).not.toMatch(/not the platform exports/)
   })
 
   it('the size control is "Size" with the real height beside it — not "Font px", not "pixels"', () => {
@@ -208,7 +210,9 @@ describe('Captions say what they do (T-89)', () => {
   it('progress prints a plain label, never the phase id, and has an indeterminate branch', () => {
     expect(panel).toMatch(/captionPhaseLabel\(progress\.phase\)/)
     expect(panel).not.toMatch(/\{progress\.phase\}/)
-    expect(panel).toMatch(/progress-indeterminate/)
+    // T-116: the sliding bar lives in ProgressBar; an unknown length passes null.
+    expect(panel).toMatch(/percent=\{determinate \? percent : null\}/)
+    expect(read('src/renderer/src/components/ProgressBar.tsx')).toMatch(/progress-indeterminate/)
   })
 
   it('main sends no invented progress number', () => {

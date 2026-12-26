@@ -13,22 +13,21 @@ export function ColorGradePanel(): JSX.Element | null {
   if (!clip) return null
   const grade: ColorGrade = clip.colorGrade ?? DEFAULT_COLOR_GRADE
 
-  function patch(p: Partial<ColorGrade>): void {
+  function patch(slider: keyof ColorGrade, value: number): void {
     if (!clip) return
-    setClipColorGrade(clip.id, { ...grade, ...p })
+    setClipColorGrade(clip.id, { ...grade, [slider]: value }, slider)
   }
 
   return (
-    // T-40: every slider in this panel shares one coalescing key ("the grade
-    // of this clip"), which is what makes a drag one undo step — and what
-    // used to swallow the NEXT slider, and Reset, into the same step. Both
-    // handlers sit on the panel rather than on each control because pointerup
-    // and focusout bubble: one pair covers the four sliders, the two
-    // checkboxes and the Reset button, and any control added later.
+    // T-40: a drag is one undo step, closed when its control is released. The
+    // handlers sit on the panel because pointerup and keyup bubble, so any
+    // control added later gets them. No onBlur: dragging one slider while
+    // another has focus fires its first `input` BEFORE the blur, which split
+    // that drag into two steps (T-125).
     <div
       className="card p-3 flex flex-col gap-3 text-sm"
-      onPointerUp={endGesture}
-      onBlur={endGesture}
+      onPointerUp={() => endGesture()}
+      onKeyUp={() => endGesture()}
     >
       <PanelHeader icon="palette">Color & motion</PanelHeader>
       {/* T-92: the player shows the source as it was imported; the grade is
@@ -43,7 +42,7 @@ export function ColorGradePanel(): JSX.Element | null {
         min={-0.5}
         max={0.5}
         step={0.01}
-        onChange={(v) => patch({ brightness: v })}
+        onChange={(v) => patch('brightness', v)}
         formatValue={(v) => v.toFixed(2)}
       />
       <Slider
@@ -52,7 +51,7 @@ export function ColorGradePanel(): JSX.Element | null {
         min={0.5}
         max={1.5}
         step={0.01}
-        onChange={(v) => patch({ contrast: v })}
+        onChange={(v) => patch('contrast', v)}
         formatValue={(v) => v.toFixed(2)}
       />
       <Slider
@@ -61,7 +60,7 @@ export function ColorGradePanel(): JSX.Element | null {
         min={0}
         max={2}
         step={0.05}
-        onChange={(v) => patch({ saturation: v })}
+        onChange={(v) => patch('saturation', v)}
         formatValue={(v) => v.toFixed(2)}
       />
       <Slider
@@ -70,7 +69,7 @@ export function ColorGradePanel(): JSX.Element | null {
         min={-1}
         max={1}
         step={0.05}
-        onChange={(v) => patch({ temperature: v })}
+        onChange={(v) => patch('temperature', v)}
         formatValue={(v) => `${v >= 0 ? '+' : ''}${v.toFixed(2)}`}
       />
       <button

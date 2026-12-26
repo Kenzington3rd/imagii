@@ -3,6 +3,7 @@ import {
   expect,
   _electron as electron,
   type ElectronApplication,
+  type Locator,
   type Page
 } from '@playwright/test'
 import { spawn } from 'node:child_process'
@@ -11,7 +12,7 @@ import path from 'node:path'
 import os from 'node:os'
 import { fileURLToPath } from 'node:url'
 import { ffmpegPath, ffprobePath } from '../../src/main/ffmpeg/paths'
-import { dragTo } from './drag'
+import { dragThrough, dragTo } from './drag'
 import { readRevealCalls, stubShellReveal } from './shellReveal'
 import { installToastLog, readToastEntries, readToastLog } from './toastLog'
 
@@ -526,7 +527,9 @@ test.describe('imagii Audio Studio', () => {
       // Probe readout — these numbers came back over IPC from ffprobe.
       await expect(window.locator(WAVEFORM)).toContainText('44100 Hz')
       await expect(window.locator(WAVEFORM)).toContainText('1 ch')
-      await expect(window.locator(WAVEFORM)).toContainText('pcm_s16le')
+      // T-100: the format in words, not the codec id.
+      await expect(window.locator(WAVEFORM)).toContainText('1 ch · WAV')
+      await expect(window.locator(WAVEFORM)).not.toContainText('pcm_')
       const transport = window.locator(`${WAVEFORM} .font-mono`).first()
       await expect(transport).toHaveText(`0:00.00 / 0:0${FIXTURE_SECONDS}.00`)
       await expect
@@ -978,7 +981,8 @@ test.describe('imagii Audio Studio', () => {
       // round") is a creator-facing explanation of what the number means.
       await expect(levels).toContainText(
         'Loudness target — how loud the finished audio is. −16 suits talking and podcasts; ' +
-          "−14 matches YouTube, Spotify, TikTok and Reels. imagii measures the whole file first, so exports take a little longer."
+          "−14 matches YouTube, Spotify, TikTok and Reels. Any number from −70 to −5 works. " +
+          'imagii measures the whole file first, so exports take a little longer.'
       )
       await expect(levels).not.toContainText(/loudnorm|dBTP|this round/)
 
@@ -1009,13 +1013,31 @@ test.describe('imagii Audio Studio', () => {
 
       // Number -> "Custom" detection.
       await lufs.fill('-18')
+      await lufs.press('Enter')
       await expect(platform).toHaveValue('custom')
       // Selecting Custom explicitly leaves the typed value alone.
       await platform.selectOption('custom')
       await expect(lufs).toHaveValue('-18')
       // Back onto a preset value and the picker recognises it again.
       await lufs.fill('-23')
+      await lufs.press('Enter')
       await expect(platform).toHaveValue('broadcast')
+
+      // T-111: the box takes typing key by key (a lone "-" used to snap to -16),
+      // and settles on a number the export accepts when you leave it.
+      await lufs.fill('')
+      await lufs.pressSequentially('-18')
+      await expect(lufs).toHaveValue('-18')
+      await lufs.blur()
+      await expect(lufs).toHaveValue('-18')
+      await lufs.fill('-2')
+      await lufs.press('Enter')
+      await expect(lufs).toHaveValue('-5')
+      await lufs.fill('loud')
+      await lufs.blur()
+      await expect(lufs).toHaveValue('-5')
+      await lufs.fill('-23')
+      await lufs.blur()
 
       // Unticking hides the platform row but keeps the number.
       await loudnorm.uncheck()
@@ -1087,6 +1109,69 @@ test.describe('imagii Audio Studio', () => {
     }
   })
 
+  test('dragging any mix slider is one undo step, and two drags are two (T-78)', async () => {
+    test.setTimeout(180_000)
+    const studio = await openStudio('slider-undo')
+    const { app, window, fixture } = studio
+    try {
+      await dropAndWaitReady(studio)
+      const cleanup = window.locator(CLEANUP)
+      const levels = window.locator(LEVELS)
+      const multi = window.locator(MULTITRACK)
+      await cleanup.getByRole('button', { name: 'Custom', exact: true }).click()
+      await stubOpenDialog(app, fixture)
+      await multi.getByRole('button', { name: /Background music/ }).click()
+
+      // A real press, travel and release: a dozen input events, one gesture.
+      async function drag(slider: Locator, to: number): Promise<void> {
+        await slider.scrollIntoViewIfNeeded()
+        const box = await slider.boundingBox()
+        if (!box) throw new Error('slider has no box')
+        const at = (f: number) => ({ x: box.x + box.width * f, y: box.y + box.height / 2 })
+        await dragThrough(window, at(0.5), [at(0.6), at(0.7), at((0.7 + to) / 2), at(to)])
+      }
+
+      const sliders = [
+        cleanup.getByRole('slider', { name: 'Noise floor' }),
+        cleanup.getByRole('slider', { name: 'Reduction' }),
+        levels.getByRole('slider', { name: 'Manual gain in decibels' }),
+        multi.getByRole('slider', { name: 'Secondary track gain in decibels' }),
+        multi.getByRole('slider', { name: 'Threshold' }),
+        multi.getByRole('slider', { name: 'Ratio' }),
+        multi.getByRole('slider', { name: 'Attack' }),
+        multi.getByRole('slider', { name: 'Release' })
+      ]
+      for (const slider of sliders) {
+        const before = await slider.inputValue()
+        await drag(slider, 0.9)
+        await expect(slider).not.toHaveValue(before)
+        // The slider still has focus, which is where the user's Ctrl+Z lands.
+        await window.keyboard.press('Control+z')
+        await expect(slider).toHaveValue(before)
+      }
+
+      const gain = levels.getByRole('slider', { name: 'Manual gain in decibels' })
+      const before = await gain.inputValue()
+      await drag(gain, 0.9)
+      const first = await gain.inputValue()
+      await drag(gain, 0.1)
+      await expect(gain).not.toHaveValue(first)
+      await window.keyboard.press('Control+z')
+      await expect(gain).toHaveValue(first)
+      await window.keyboard.press('Control+z')
+      await expect(gain).toHaveValue(before)
+
+      // Each arrow key tap is its own step too.
+      await gain.press('ArrowRight')
+      const nudged = await gain.inputValue()
+      await gain.press('ArrowRight')
+      await window.keyboard.press('Control+z')
+      await expect(gain).toHaveValue(nudged)
+    } finally {
+      await closeStudio(studio)
+    }
+  })
+
   test('Fix Wizard reconfigures Cleanup and Levels, and resets on both exits', async () => {
     test.setTimeout(120_000)
     const studio = await openStudio('wizard')
@@ -1098,17 +1183,18 @@ test.describe('imagii Audio Studio', () => {
 
       // ── Escape at question 2 resets the run ──
       await openWizard.click()
-      await expect(dialog).toContainText('Quick fix · 1 of 3')
+      await expect(dialog).toContainText('Quick fix · 1 of 4')
       await dialog.getByRole('button', { name: 'A little' }).click()
-      await expect(dialog).toContainText('Quick fix · 2 of 3')
+      await expect(dialog).toContainText('Quick fix · 2 of 4')
       await window.keyboard.press('Escape')
       await expect(dialog).toHaveCount(0)
       await openWizard.click()
-      await expect(dialog).toContainText('Quick fix · 1 of 3')
+      await expect(dialog).toContainText('Quick fix · 1 of 4')
       await expect(dialog).toContainText('Is there background noise (HVAC, fan, traffic)?')
 
       // ── a full run, then Start over ──
       await dialog.getByRole('button', { name: 'Yes, pretty loud' }).click()
+      await dialog.getByRole('button', { name: "I don't know, or no hum" }).click()
       await dialog.getByRole('button', { name: 'Yeah, kind of echoy' }).click()
       await dialog.getByRole('button', { name: 'Talking / voice' }).click()
       await expect(dialog).toContainText('Ready to apply')
@@ -1116,26 +1202,28 @@ test.describe('imagii Audio Studio', () => {
       // nothing answered. (It used to close the dialog, which is Close's job.)
       await dialog.getByRole('button', { name: 'Start over' }).click()
       await expect(dialog).toHaveCount(1)
-      await expect(dialog).toContainText('Quick fix · 1 of 3')
+      await expect(dialog).toContainText('Quick fix · 1 of 4')
       await expect(dialog).toContainText('Is there background noise (HVAC, fan, traffic)?')
       await expect(dialog).not.toContainText('Ready to apply')
       // …and it is a real restart: a different run from here gives a different
       // summary, not the first run's answers.
       await dialog.getByRole('button', { name: 'None to speak of' }).click()
+      await dialog.getByRole('button', { name: "I don't know, or no hum" }).click()
       await dialog.getByRole('button', { name: 'Sounds dry' }).click()
       await dialog.getByRole('button', { name: 'Music', exact: true }).click()
       await expect(dialog).toContainText('Quieter background: off')
       await expect(dialog).not.toContainText('Quieter background: on (aggressive)')
       await dialog.getByRole('button', { name: 'Start over' }).click()
-      await expect(dialog).toContainText('Quick fix · 1 of 3')
+      await expect(dialog).toContainText('Quick fix · 1 of 4')
       // Close is what closes: it leaves a fresh wizard behind for next time.
       await dialog.getByRole('button', { name: 'Close' }).click()
       await expect(dialog).toHaveCount(0)
       await openWizard.click()
-      await expect(dialog).toContainText('Quick fix · 1 of 3')
+      await expect(dialog).toContainText('Quick fix · 1 of 4')
 
       // ── the run that applies ──
       await dialog.getByRole('button', { name: 'Yes, pretty loud' }).click()
+      await dialog.getByRole('button', { name: 'Yes: 60 Hz power (US, Canada)' }).click()
       await dialog.getByRole('button', { name: 'Yeah, kind of echoy' }).click()
       await dialog.getByRole('button', { name: 'Talking / voice' }).click()
       // The summary names exactly what will be set, in a streamer's words
@@ -1144,7 +1232,7 @@ test.describe('imagii Audio Studio', () => {
       await expect(dialog).not.toContainText("I'll")
       await expect(dialog).toContainText('Quieter background: on (aggressive)')
       await expect(dialog).toContainText('Low rumble removal: on')
-      await expect(dialog).toContainText('Hum removal: on')
+      await expect(dialog).toContainText('Hum removal: on (60 Hz)')
       await expect(dialog).toContainText("Softer harsh 's' sounds: on")
       await expect(dialog).toContainText('Compressor: voice')
       await expect(dialog).toContainText('Even volume: on (target −16)')
@@ -1176,7 +1264,7 @@ test.describe('imagii Audio Studio', () => {
 
       // ── the wizard's own close button, and the reset after Apply ──
       await openWizard.click()
-      await expect(dialog).toContainText('Quick fix · 1 of 3')
+      await expect(dialog).toContainText('Quick fix · 1 of 4')
       await dialog.getByRole('button', { name: 'Close' }).click()
       await expect(dialog).toHaveCount(0)
 
@@ -1189,11 +1277,11 @@ test.describe('imagii Audio Studio', () => {
       // ── the scrim dismisses and resets too ──
       await openWizard.click()
       await dialog.getByRole('button', { name: 'None to speak of' }).click()
-      await expect(dialog).toContainText('Quick fix · 2 of 3')
+      await expect(dialog).toContainText('Quick fix · 2 of 4')
       await window.mouse.click(12, 12) // outside the dialog card = the scrim
       await expect(dialog).toHaveCount(0)
       await openWizard.click()
-      await expect(dialog).toContainText('Quick fix · 1 of 3')
+      await expect(dialog).toContainText('Quick fix · 1 of 4')
 
       // ── the quiet-room answers CLEAR what a previous pass turned on ──
       // Hand-set the three toggles first so "off" is a real change rather
@@ -1204,6 +1292,7 @@ test.describe('imagii Audio Studio', () => {
       await cleanup.getByLabel("Softer harsh 's' sounds").check()
       await openWizard.click()
       await dialog.getByRole('button', { name: 'None to speak of' }).click()
+      await dialog.getByRole('button', { name: "I don't know, or no hum" }).click()
       await dialog.getByRole('button', { name: 'Sounds dry' }).click()
       await dialog.getByRole('button', { name: 'Music', exact: true }).click()
       await expect(dialog).toContainText('Quieter background: off')
@@ -1228,6 +1317,7 @@ test.describe('imagii Audio Studio', () => {
       // the panels agree with both after Apply.
       await openWizard.click()
       await dialog.getByRole('button', { name: 'None to speak of' }).click()
+      await dialog.getByRole('button', { name: "I don't know, or no hum" }).click()
       await dialog.getByRole('button', { name: 'Sounds dry' }).click()
       await dialog.getByRole('button', { name: 'Talking / voice' }).click()
       await expect(dialog).toContainText('Low rumble removal: on')
@@ -1240,12 +1330,13 @@ test.describe('imagii Audio Studio', () => {
       // ── the last two answers: mild noise, mixed content ──
       await openWizard.click()
       await dialog.getByRole('button', { name: 'A little' }).click()
+      await dialog.getByRole('button', { name: 'Yes: 60 Hz power (US, Canada)' }).click()
       await dialog.getByRole('button', { name: 'Sounds dry' }).click()
       await dialog.getByRole('button', { name: 'Both, mixed' }).click()
-      await expect(dialog).toContainText('Quieter background: on (medium)')
+      await expect(dialog).toContainText('Quieter background: on (light)')
       await expect(dialog).toContainText('Compressor: mixed')
       await dialog.getByRole('button', { name: 'Apply' }).click()
-      await expectSelected(cleanup.getByRole('button', { name: 'Medium', exact: true }))
+      await expectSelected(cleanup.getByRole('button', { name: 'Light', exact: true }))
       await expect(cleanup.getByLabel('Remove low rumble (below 80 Hz)')).toBeChecked()
       await expect(cleanup.getByLabel('Hum removal (60 Hz mains)')).toBeChecked()
       await expect(cleanup.getByLabel("Softer harsh 's' sounds")).toBeChecked()
@@ -1441,7 +1532,10 @@ test.describe('imagii Audio Studio', () => {
       // Ducking off hides the four sliders; back on restores the values.
       await duck.uncheck()
       await expect(panel.getByRole('slider', { name: 'Threshold' })).toHaveCount(0)
+      // T-111: the panel only says the track dips while ducking is on.
+      await expect(panel).not.toContainText('This track dips whenever you talk')
       await duck.check()
+      await expect(panel).toContainText('This track dips whenever you talk')
       await expect(panel.locator('label', { hasText: 'Release' })).toContainText('410 ms')
 
       // ── remove, then the other two roles and their defaults ──
@@ -1607,6 +1701,35 @@ test.describe('imagii Audio Studio', () => {
     }
   })
 
+  test('a silent take with Even volume on still exports, and says why it was not levelled (T-111)', async () => {
+    test.setTimeout(180_000)
+    const studio = await openStudio('silent')
+    const { app, window } = studio
+    try {
+      const silent = path.join(studio.root, 'source', 'muted-mic.wav')
+      const made = await runBinary(ffmpegPath, [
+        '-y', '-f', 'lavfi', '-i', 'anullsrc=r=48000:cl=mono', '-t', '3', silent
+      ])
+      expect(made.code).toBe(0)
+      await dropOnImporter(window, silent, 'muted-mic.wav')
+      await expect(playButton(window)).toBeEnabled({ timeout: 30_000 })
+      await window.locator(LEVELS).getByRole('checkbox').check()
+
+      const out = path.join(studio.root, 'muted-cleaned.mp3')
+      await stubSaveDialog(app, out)
+      await installToastLog(window)
+      await window.locator(EXPORT).getByRole('button', { name: 'Export', exact: true }).click()
+
+      await expect
+        .poll(() => readToastLog(window), { timeout: 60_000, intervals: [250] })
+        .toContain('This audio is silent, so volume levelling was skipped')
+      await expect.poll(() => readToastLog(window)).toContain('Cleaned audio exported')
+      expect(existsSync(out)).toBe(true)
+    } finally {
+      await closeStudio(studio)
+    }
+  })
+
   test('Cancel on a long render is a neutral toast in the panel\'s own words, and frees the button (T-84)', async () => {
     test.setTimeout(300_000)
     const studio = await openStudio('exportcancel')
@@ -1630,6 +1753,16 @@ test.describe('imagii Audio Studio', () => {
       const cancel = exportPanel.getByRole('button', { name: 'Cancel', exact: true })
       await expect(cancel).toBeVisible({ timeout: 30_000 })
       await expect(exportPanel.getByRole('button', { name: 'Exporting…' })).toBeDisabled()
+
+      // T-112: leave the studio mid-export; the bar and Cancel are still here.
+      await window.getByRole('link', { name: 'Home' }).click()
+      await window.locator('a', { hasText: 'Audio Studio' }).first().click()
+      await expect(exportPanel.getByRole('button', { name: 'Exporting…' })).toBeDisabled()
+      const bar = exportPanel.getByRole('progressbar', { name: 'Audio export progress' })
+      await expect(bar).toBeVisible()
+      await expect(exportPanel.getByRole('status')).toHaveText('Measuring loudness…')
+      // T-100: one bar, and measuring is only its first stretch.
+      expect(Number(await bar.getAttribute('aria-valuenow'))).toBeLessThanOrEqual(30)
       await cancel.click()
 
       // Raised from ONE place — the export call's rejection — not also by the
@@ -1650,6 +1783,9 @@ test.describe('imagii Audio Studio', () => {
       await expect(cancel).toHaveCount(0)
       expect(existsSync(out)).toBe(false)
       expect(entries.map((e) => e.text)).not.toContain('Cleaned audio exported')
+      // T-100: the row says why it stopped, in a neutral color.
+      await expect(exportPanel.getByRole('status')).toHaveText('Canceled')
+      await expect(exportPanel.locator('.bg-danger-strong')).toHaveCount(0)
     } finally {
       await closeStudio(studio)
     }

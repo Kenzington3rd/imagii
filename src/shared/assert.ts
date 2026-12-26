@@ -1,14 +1,13 @@
 /**
  * Runtime assertion helpers for Power-of-Ten rule 5 (≥2 assertions per function).
  *
- * `assert(cond, msg)` — dev throws on falsy; prod warns and continues. Safe
- * because the return type is void; downstream code that only relies on the
- * `asserts cond` narrowing degrades gracefully (TS still narrows; runtime
- * may misbehave but doesn't crash).
+ * `assert(cond, msg)` — always throws on falsy. It guards every IPC validator,
+ * so a `NODE_ENV=production` in the user's environment must not turn it into a
+ * warning (T-117).
  *
  * `assertDefined(value, name)` — throws in BOTH dev and prod when value is
- * null/undefined. Earlier we tried "warn + return value as T" in prod to
- * mirror `assert()`, but that defeats its own purpose: the next line that
+ * null/undefined. Earlier we tried "warn + return value as T" in prod, but
+ * that defeats its own purpose: the next line that
  * does `result.foo` or `result.length` crashes with a less helpful
  * `TypeError: Cannot read properties of null` instead of the named
  * assertion message. Crashing early with the right error beats crashing
@@ -38,10 +37,6 @@ export function assert(cond: unknown, msg: string): asserts cond {
     throw new AssertionError('assert() called without a non-empty message')
   }
   if (cond) return
-  if (isProd()) {
-    console.warn(`[assert] ${msg}`)
-    return
-  }
   throw new AssertionError(msg)
 }
 

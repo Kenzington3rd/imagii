@@ -876,7 +876,7 @@ test.describe('ChatHighlightPanel', () => {
       // addPeak clamps BOTH ends to the source now. This log's spike sits at
       // 0:30 — past the end of a 2 s video — so the clamped range collapses
       // and there is no clip to make. Before T-48 the end was clamped and
-      // the start was not, the range came out reversed, addClipFromRange
+      // the start was not, the range came out reversed, the store
       // refused it in silence, and the panel toasted "Clip added" anyway.
       await card.locator('textarea').fill(chatLogWithOneSpike())
       await analyze.click()
@@ -1254,13 +1254,16 @@ test.describe('CaptionsPanel', () => {
         expect.arrayContaining([expect.stringContaining('Captions ready')])
       )
 
-      // T-89: two facts the panel never stated, visible before and after any
-      // setup. The language is fixed (the model is English-only), and a
-      // burn-in reads the ORIGINAL file — the platform exports are separate.
+      // T-89 / T-118: visible before and after any setup — the language is
+      // fixed (the model is English-only), and there are two places captions go.
       await expect(card.getByText('Captions are English only.')).toBeVisible()
       await expect(
-        card.getByText('Captions burn into the original video, not the platform exports.')
+        card.getByText('check Burn captions into exports in the Export panel.')
       ).toBeVisible()
+      // No transcript, no export checkbox.
+      await expect(
+        exportCard(window).getByRole('checkbox', { name: /Burn captions into exports/ })
+      ).toHaveCount(0)
       await expect(card.getByText(/determines languages/)).toHaveCount(0)
       await expect(card.getByText(/English only by default/)).toHaveCount(0)
 
@@ -1327,34 +1330,34 @@ test.describe('CaptionsPanel', () => {
       const colors = card.locator('input[type="color"]')
       // The subtree only exists because srtPath survived the project load.
       await expect(fontSlider).toBeVisible()
-      await expect(fontSlider).toHaveValue('32')
+      await expect(fontSlider).toHaveValue('64')
       await expect(card.getByText('Size', { exact: true })).toBeVisible()
       await expect(card.getByText('Font px')).toHaveCount(0)
-      await expect(card.getByText('about 120 px tall on 1080p')).toBeVisible()
+      await expect(card.getByText('64 px tall on the exported video')).toBeVisible()
       await expect(position).toHaveValue('bottom')
       await expect(colors.nth(0)).toHaveValue('#ffffff')
       await expect(colors.nth(1)).toHaveValue('#000000')
 
       // ── the four style presets, each a complete CaptionStyle ──
       await card.getByRole('button', { name: 'TikTok bold' }).click()
-      await expect(fontSlider).toHaveValue('56')
-      await expect(card.getByText('about 210 px tall on 1080p')).toBeVisible()
+      await expect(fontSlider).toHaveValue('88')
+      await expect(card.getByText('88 px tall on the exported video')).toBeVisible()
       await card.getByRole('button', { name: 'Reels minimal' }).click()
-      await expect(fontSlider).toHaveValue('28')
-      await expect(card.getByText('about 105 px tall on 1080p')).toBeVisible()
+      await expect(fontSlider).toHaveValue('56')
+      await expect(card.getByText('56 px tall on the exported video')).toBeVisible()
       await expect(colors.nth(0)).toHaveValue('#f5f5f5')
       await expect(colors.nth(1)).toHaveValue('#222222')
       await card.getByRole('button', { name: 'Big-outline accessibility' }).click()
       await expect(colors.nth(0)).toHaveValue('#ffff00')
       await card.getByRole('button', { name: 'Subtle subtitle' }).click()
-      await expect(fontSlider).toHaveValue('24')
+      await expect(fontSlider).toHaveValue('44')
       await expect(colors.nth(0)).toHaveValue('#ffffff')
 
       // ── the dials stay editable after a preset (the panel's promise) ──
       await fontSlider.fill('72')
       await expect(card.getByText('72', { exact: true })).toBeVisible()
-      await expect(card.getByText('about 270 px tall on 1080p')).toBeVisible()
-      await expect(fontSlider).toHaveAttribute('aria-valuetext', '72, about 270 px tall on 1080p')
+      await expect(card.getByText('72 px tall on the exported video')).toBeVisible()
+      await expect(fontSlider).toHaveAttribute('aria-valuetext', '72 px tall on the exported video')
       await position.selectOption('middle')
       await expect(position).toHaveValue('middle')
       await position.selectOption('top')
@@ -1445,6 +1448,107 @@ test.describe('CaptionsPanel', () => {
       await expect(card.getByText('Done', { exact: true })).toBeVisible()
       await expect(bar).toHaveAttribute('aria-valuenow', '100')
       await expect(card.getByRole('button', { name: 'Cancel', exact: true })).toHaveCount(0)
+    } finally {
+      await app.close()
+    }
+  })
+
+  test('"Burn captions into exports" puts the transcript on the exported file and on the kit (T-118)', async () => {
+    test.setTimeout(300_000)
+    const studio = await launchHome('t118exports')
+    const { app, window, userDataDir, outDir } = studio
+    try {
+      const srtPath = path.join(userDataDir, 'captions', 'exports.srt')
+      mkdirSync(path.dirname(srtPath), { recursive: true })
+      writeFileSync(srtPath, '1\n00:00:00,000 --> 00:00:02,000\nHELLO CHAT\n', 'utf8')
+      const projectPath = path.join(root, `t118-${Date.now().toString(36)}.imagii.json`)
+      writeFileSync(
+        projectPath,
+        JSON.stringify({
+          schemaVersion: 2,
+          savedAt: Date.now(),
+          appVersion: '1.0.0',
+          videoStudio: {
+            sourcePath: clipSrc,
+            clips: [
+              {
+                id: 'c1',
+                name: 'Talk',
+                startSec: 0,
+                endSec: 2,
+                cropRect: null,
+                textOverlays: [],
+                selectedPresets: ['tiktok']
+              }
+            ],
+            selectedClipId: 'c1',
+            watermark: null,
+            srtPath
+          }
+        }),
+        'utf8'
+      )
+      const plainDir = path.join(outDir, 'plain')
+      const captionedDir = path.join(outDir, 'captioned')
+      mkdirSync(plainDir)
+      mkdirSync(captionedDir)
+      await stubDialogs(app, { open: [projectPath, plainDir, captionedDir] })
+      await window.getByRole('button', { name: 'Open project' }).click()
+      await gotoVideoStudio(window)
+      await installToastLog(window)
+
+      const panel = exportCard(window)
+      const box = panel.getByRole('checkbox', { name: /Burn captions into exports/ })
+      await expect(box).not.toBeChecked({ timeout: 30_000 })
+      await expect(kitButton(window)).toBeVisible()
+
+      /** Export the one TikTok file into the next chooser answer. */
+      const exportInto = async (dir: string): Promise<string> => {
+        await panel.getByRole('button', { name: 'Export 1 file' }).click()
+        await expect.poll(() => readdirSync(dir).filter((f) => f.endsWith('.mp4')).length, {
+          timeout: 120_000
+        }).toBe(1)
+        await expect(panel.getByRole('button', { name: 'Export 1 file' })).toBeEnabled({
+          timeout: 120_000
+        })
+        return path.join(dir, readdirSync(dir)[0]!)
+      }
+      // The first export asks for a folder; the second picks another by hand.
+      const plain = await exportInto(plainDir)
+      await box.check()
+      await panel.getByRole('button', { name: /plain/ }).click()
+      const captioned = await exportInto(captionedDir)
+
+      /** Luma of the lower fifth at 1 s. */
+      const lowerFifth = async (file: string): Promise<Buffer> => {
+        const raw = `${file}.raw`
+        await ffmpeg([
+          '-y', '-ss', '1', '-i', file,
+          '-vf', 'crop=1080:384:0:1536,format=gray',
+          '-frames:v', '1', '-f', 'rawvideo', raw
+        ])
+        return readFileSync(raw)
+      }
+      const a = await lowerFifth(plain)
+      const b = await lowerFifth(captioned)
+      let changed = 0
+      for (let i = 0; i < a.length; i++) if (Math.abs((a[i] ?? 0) - (b[i] ?? 0)) > 60) changed++
+      expect(changed, 'pixels the captions changed').toBeGreaterThan(1000)
+
+      // ── Clip Kit honours the same box and says so ──
+      await expect(
+        clipListCard(window).getByTitle(
+          'Export this clip for all 6 platforms + 3 thumbnails into one folder, with captions burned in'
+        )
+      ).toBeVisible()
+
+      // ── the transcript goes missing: the export says why, in words ──
+      rmSync(srtPath)
+      await panel.getByRole('button', { name: 'Export 1 file' }).click()
+      await expectToast(
+        window,
+        'The captions file has been moved or deleted. Transcribe again, then export again.'
+      )
     } finally {
       await app.close()
     }
@@ -1542,7 +1646,11 @@ test.describe('CaptionsPanel', () => {
 
 /** One platform checkbox in the Export panel's grid. */
 function presetBox(window: Page, label: string): Locator {
-  return exportCard(window).locator('label').filter({ hasText: label }).getByRole('checkbox')
+  // By the exact name on the tile: "YouTube" must not also find "YouTube Shorts".
+  return exportCard(window)
+    .locator('label')
+    .filter({ has: window.getByText(label, { exact: true }) })
+    .getByRole('checkbox')
 }
 
 test.describe('ExportPanel', () => {
@@ -1669,7 +1777,8 @@ test.describe('ExportPanel', () => {
       await expect(window.getByRole('dialog')).toHaveCount(0)
 
       // ── queue it alongside a platform preset ──
-      await expect(card.getByRole('checkbox')).toHaveCount(6)
+      // Six platforms, the one custom preset, and Even volume (T-131).
+      await expect(card.getByRole('checkbox')).toHaveCount(8)
       await presetBox(window, 'Discord 540p').check()
       const exportButton = card.getByRole('button', { name: 'Export 2' })
       await expect(exportButton).toBeEnabled()
@@ -1722,7 +1831,7 @@ test.describe('ExportPanel', () => {
       await window.screenshot({ path: path.join(SCREENSHOTS, 'pipelines-13-custompreset.png') })
 
       // ── the deleted preset is unqueued everywhere: no ghost row ──
-      await expect(card.getByRole('checkbox')).toHaveCount(5)
+      await expect(card.getByRole('checkbox')).toHaveCount(7)
       await expect(card.locator('label').filter({ hasText: 'Discord 540p' })).toHaveCount(0)
       await expect(card.getByRole('button', { name: 'Export 1' })).toBeEnabled()
       await expect(window.locator('h1', { hasText: 'Video Studio' })).toBeVisible()
@@ -1824,6 +1933,48 @@ test.describe('ExportPanel', () => {
       expect(readConfig(userDataDir).watermarkPosition).toBe('top-left')
     } finally {
       await app2.close()
+    }
+  })
+
+  test('T-113: clearing the watermark field is remembered, so Clip Kit stops stamping it', async () => {
+    test.setTimeout(120_000)
+    const { app, window, userDataDir } = await launchWithVideo('wmclear', clipSrc, {
+      streamerHandle: '@old_handle'
+    })
+    try {
+      const handle = exportCard(window).getByPlaceholder('@yourhandle (leave blank for none)')
+      await expect(handle).toHaveValue('@old_handle')
+      await handle.fill('')
+      await expect.poll(() => readConfig(userDataDir).streamerHandle).toBe('')
+    } finally {
+      await app.close()
+    }
+  })
+
+  test('T-113: "+ Add text" then Export is accepted and reaches the encoder', async () => {
+    test.setTimeout(300_000)
+    const { app, window, outDir } = await launchWithVideo('addtext')
+    try {
+      await stubDialogs(app, { open: [outDir] })
+      const consoleLines: string[] = []
+      window.on('console', (message) => consoleLines.push(message.text()))
+      await window.getByRole('button', { name: '+ Add text' }).click()
+      const card = exportCard(window)
+      await card.getByRole('button', { name: 'Choose folder…' }).click()
+      await card.getByRole('button', { name: 'Export 1' }).click()
+      if (process.platform === 'win32') {
+        await expectToast(window, 'Exported 1 file')
+        expect(mp4sIn(outDir)).toHaveLength(1)
+      } else {
+        // Same platform pin as T-49: the bundled Linux ffmpeg has no
+        // drawtext. Reaching it is the proof the job passed validation.
+        await expect
+          .poll(() => consoleLines.join('\n'), { timeout: 60_000 })
+          .toContain("No such filter: 'drawtext'")
+        expect(consoleLines.join('\n')).not.toContain('malformed')
+      }
+    } finally {
+      await app.close()
     }
   })
 
@@ -2177,12 +2328,13 @@ test.describe('ExportPanel', () => {
       expect(
         await card.getByRole('button', { name: 'Show in folder', exact: true }).count()
       ).toBeLessThan(3)
-      // The cancelled rows are painted (danger bar), not left at a hopeful
-      // accent-coloured percentage — and T-84 gives them WORDS that outlive
+      // T-100: a cancel is the user's decision, so its bar is neutral, not
+      // danger-red — and T-84 gives the rows WORDS that outlive
       // the toast: every row that did not finish says "Canceled", none says
       // "Failed" (a cancel is the user's decision, not a fault), and the rows
       // that did finish say neither.
-      await expect(card.locator('.bg-danger-strong')).not.toHaveCount(0)
+      await expect(card.locator('.w-40 > .bg-danger-strong')).toHaveCount(0)
+      await expect(card.locator('.w-40 > .bg-ink-dim')).not.toHaveCount(0)
       const shown = await card.getByRole('button', { name: 'Show in folder', exact: true }).count()
       await expect(card.getByText('Canceled', { exact: true })).toHaveCount(3 - shown)
       await expect(card.getByText('Failed', { exact: true })).toHaveCount(0)
@@ -2237,6 +2389,9 @@ test.describe('ExportPanel', () => {
       await expect(card.getByText('Failed', { exact: true })).toHaveCount(1)
       await expect(card.getByText('Canceled', { exact: true })).toHaveCount(0)
       await expect(card.locator('.w-40 > .bg-danger-strong')).toHaveCount(1) // the row's bar
+      // T-116: the row's bar says what it is, and how far it got.
+      const rowBar = card.getByRole('progressbar', { name: /^Export progress: / })
+      await expect(rowBar).toHaveAttribute('aria-valuenow', /^\d+$/)
       // …that OUTLIVES the toast: wait for the toaster to empty and look again.
       await expect(window.locator('[data-rht-toaster] [role="status"]')).toHaveCount(0, {
         timeout: 30_000
@@ -2250,6 +2405,7 @@ test.describe('ExportPanel', () => {
       copyFileSync(clipSrc, moved)
       await card.getByRole('button', { name: 'Export 1' }).click()
       await expectToast(window, 'Exported 1 file')
+      await expect(rowBar).toHaveAttribute('aria-valuenow', '100')
       await expect
         .poll(() => mp4sIn(outDir).length, { timeout: 540_000, intervals: [500] })
         .toBe(1)
@@ -2260,18 +2416,24 @@ test.describe('ExportPanel', () => {
     }
   })
 
-  test('refuses to start without an output folder, and cannot start with nothing selected', async () => {
-    test.setTimeout(120_000)
+  test('asks for a folder when none is chosen, and cannot start with nothing selected', async () => {
+    test.setTimeout(300_000)
     const studio = await launchWithVideo('exportneg')
     const { app, window, outDir } = studio
     try {
       const card = exportCard(window)
-      // ── negative 1: no output folder ──
+      // ── T-113: no output folder — the chooser opens; backing out is quiet ──
+      await stubDialogs(app, { open: [null, outDir] })
       await card.getByRole('button', { name: 'Export 1' }).click()
-      await expectToast(window, 'Choose an output folder first')
-      await expect(window.getByText('Choose an output folder first').first()).toBeVisible()
       await expect(card.getByText('Queue', { exact: true })).toHaveCount(0)
       expect(mp4sIn(outDir)).toEqual([])
+      expect(await readToastLog(window)).not.toEqual(
+        expect.arrayContaining([expect.stringContaining('folder')])
+      )
+      // …and picking one carries straight on into the export.
+      await card.getByRole('button', { name: 'Export 1' }).click()
+      await expectToast(window, 'Exported 1 file')
+      expect(mp4sIn(outDir)).toHaveLength(1)
 
       // ── negative 2: nothing selected disables the button outright ──
       await presetBox(window, 'YouTube').uncheck()
@@ -2289,8 +2451,8 @@ test.describe('ExportPanel', () => {
         expect.arrayContaining([expect.stringContaining('No presets selected')])
       )
 
-      // ── all five checkboxes are real, and the count follows them ──
-      const platforms = ['YouTube', 'Reels', 'TikTok', 'X / Twitter', 'Facebook']
+      // ── all six checkboxes are real, and the count follows them ──
+      const platforms = ['YouTube', 'YouTube Shorts', 'Reels', 'TikTok', 'X / Twitter', 'Facebook']
       for (let i = 0; i < platforms.length; i++) {
         const box = presetBox(window, platforms[i] as string)
         await box.check()
@@ -2422,14 +2584,15 @@ test.describe('CustomPresetManager', () => {
       await expect(modal.getByText(/scaffold metadata only/)).toHaveCount(0)
 
       // T-50 (was FINDING-4): a saved custom preset IS an export target now.
-      // It joins the five platform checkboxes in the per-clip grid, carrying
+      // It joins the six platform checkboxes in the per-clip grid, carrying
       // its own name, its stored geometry and a "custom" tag — the same
       // checkbox, one more row. Pinned in both directions: the count went
       // 5 -> 6, and the entry that used to be absent is present.
       await modal.getByRole('button', { name: 'Close' }).click()
       await expect(window.getByRole('dialog')).toHaveCount(0)
       const card = exportCard(window)
-      await expect(card.getByRole('checkbox')).toHaveCount(6)
+      // Six platforms, the one custom preset, and Even volume (T-131).
+      await expect(card.getByRole('checkbox')).toHaveCount(8)
       const customTile = card.locator('label').filter({ hasText: 'Discord 1080p' })
       await expect(customTile).toHaveCount(1)
       await expect(customTile).toContainText('Custom')
@@ -2439,7 +2602,7 @@ test.describe('CustomPresetManager', () => {
         /1280×720 · 60 fps/
       )
       // No platform tile wears the tag — it is what separates the groups.
-      await expect(card.locator('label').filter({ hasText: 'YouTube' })).not.toContainText(
+      await expect(card.locator('label').filter({ hasText: /^YouTube$/ })).not.toContainText(
         'Custom'
       )
 
@@ -2478,7 +2641,7 @@ test.describe('CustomPresetManager', () => {
       // still alive and interactive (no crash boundary, no dead panel).
       await modal.getByRole('button', { name: 'Close' }).click()
       await expect(window.getByRole('dialog')).toHaveCount(0)
-      await expect(card.getByRole('checkbox')).toHaveCount(5)
+      await expect(card.getByRole('checkbox')).toHaveCount(7)
       await expect(card.getByText('Discord 1080p')).toHaveCount(0)
       await expect(card.getByRole('button', { name: 'Export 1' })).toBeEnabled()
       await expect(window.locator('h1', { hasText: 'Video Studio' })).toBeVisible()
@@ -2508,7 +2671,7 @@ test.describe('CustomPresetManager', () => {
 /** The Clip Kit button, pinned by the one attribute that never changes. */
 function kitButton(window: Page): Locator {
   return clipListCard(window).getByTitle(
-    'Export this clip for all 5 platforms + 3 thumbnails into one folder'
+    'Export this clip for all 6 platforms + 3 thumbnails into one folder'
   )
 }
 
@@ -2518,7 +2681,157 @@ function kitStamp(): string {
 }
 
 test.describe('ClipKit', () => {
-  test('one click produces the whole kit — five platform MP4s and three thumbnails in one folder', async () => {
+  test("the kit's .srt is timed for the clip, not the source, and a clip with nothing said gets none (T-122)", async () => {
+    test.setTimeout(600_000)
+    const studio = await launchHome('t122kitsrt')
+    const { app, window, userDataDir, outDir } = studio
+    try {
+      const srtPath = path.join(userDataDir, 'captions', 'kit.srt')
+      mkdirSync(path.dirname(srtPath), { recursive: true })
+      writeFileSync(srtPath, '1\n00:00:01,000 --> 00:00:01,500\nHELLO CHAT\n', 'utf8')
+      const clip = (id: string, name: string, startSec: number, endSec: number): object => ({
+        id,
+        name,
+        startSec,
+        endSec,
+        cropRect: null,
+        textOverlays: [],
+        selectedPresets: ['tiktok'],
+        speedMultiplier: 2
+      })
+      const projectPath = path.join(root, `t122-${Date.now().toString(36)}.imagii.json`)
+      writeFileSync(
+        projectPath,
+        JSON.stringify({
+          schemaVersion: 2,
+          savedAt: Date.now(),
+          appVersion: '1.0.0',
+          videoStudio: {
+            sourcePath: clipSrc,
+            clips: [clip('c1', 'Talk', 0.5, 2), clip('c2', 'Quiet', 0, 0.5)],
+            selectedClipId: 'c1',
+            watermark: null,
+            srtPath
+          }
+        }),
+        'utf8'
+      )
+      await stubDialogs(app, { open: [projectPath, outDir, outDir] })
+      await window.getByRole('button', { name: 'Open project' }).click()
+      await gotoVideoStudio(window)
+      await installToastLog(window)
+      const kit = kitButton(window)
+      await expect(kit).toHaveAttribute('title', /, with a captions file$/)
+
+      // Said at 1.0 s of the source, from an In of 0.5 s, played at 2x.
+      await kit.click()
+      await expectToast(window, 'Saved your Clip Kit')
+      const talk = path.join(outDir, `Talk-kit-${kitStamp()}`)
+      expect(readFileSync(path.join(talk, 'Talk.srt'), 'utf8')).toBe(
+        '1\n00:00:00,250 --> 00:00:00,500\nHELLO CHAT\n'
+      )
+
+      // ── nothing is said in the second clip: no file, and the kit says so ──
+      await clipListCard(window)
+        .getByRole('button', { name: /^Select clip/ })
+        .nth(1)
+        .click()
+      await expect(kit).toHaveText('Clip Kit (6 + thumbs)', { timeout: 30_000 })
+      await kit.click()
+      await expectToast(
+        window,
+        'No captions fall inside this clip, so no captions file was added to your Clip Kit.'
+      )
+      const quiet = path.join(outDir, `Quiet-kit-${kitStamp()}`)
+      await expect
+        .poll(
+          () => (existsSync(quiet) ? readdirSync(quiet).filter((f) => /jpg$/.test(f)).length : 0),
+          { timeout: 120_000 }
+        )
+        .toBe(3)
+      await expect(kit).toHaveText('Clip Kit (6 + thumbs)', { timeout: 120_000 })
+      expect(readdirSync(quiet).filter((f) => f.endsWith('.srt'))).toEqual([])
+      // T-123: one sentence about captions for the whole kit, not two.
+      expect((await readToastLog(window)).filter((t) => /caption/i.test(t))).toHaveLength(1)
+    } finally {
+      await app.close()
+    }
+  })
+  test('with "Burn captions into exports" on, the kit adds no .srt and says it once (T-123)', async () => {
+    test.setTimeout(600_000)
+    const studio = await launchHome('t123kitburn')
+    const { app, window, userDataDir, outDir } = studio
+    try {
+      const srtPath = path.join(userDataDir, 'captions', 'kit.srt')
+      mkdirSync(path.dirname(srtPath), { recursive: true })
+      writeFileSync(srtPath, '1\n00:00:01,000 --> 00:00:01,500\nHELLO CHAT\n', 'utf8')
+      const clip = (id: string, name: string, startSec: number, endSec: number): object => ({
+        id,
+        name,
+        startSec,
+        endSec,
+        cropRect: null,
+        textOverlays: [],
+        selectedPresets: ['tiktok']
+      })
+      const projectPath = path.join(root, `t123-${Date.now().toString(36)}.imagii.json`)
+      writeFileSync(
+        projectPath,
+        JSON.stringify({
+          schemaVersion: 2,
+          savedAt: Date.now(),
+          appVersion: '1.0.0',
+          videoStudio: {
+            sourcePath: clipSrc,
+            clips: [clip('c1', 'Talk', 0.5, 2), clip('c2', 'Quiet', 0, 0.5)],
+            selectedClipId: 'c1',
+            watermark: null,
+            srtPath
+          }
+        }),
+        'utf8'
+      )
+      await stubDialogs(app, { open: [projectPath, outDir, outDir] })
+      await window.getByRole('button', { name: 'Open project' }).click()
+      await gotoVideoStudio(window)
+      await installToastLog(window)
+      const box = exportCard(window).getByRole('checkbox', {
+        name: /Burn captions into exports/
+      })
+      await box.check()
+      const kit = kitButton(window)
+      await expect(kit).toHaveAttribute('title', /, with captions burned in$/)
+
+      /** Run one kit to the end; return the toasts about captions so far. */
+      const makeKit = async (name: string): Promise<string[]> => {
+        await kit.click()
+        await expectToast(window, 'Saved your Clip Kit')
+        await expect(kit).toHaveText('Clip Kit (6 + thumbs)', { timeout: 120_000 })
+        const files = readdirSync(path.join(outDir, `${name}-kit-${kitStamp()}`))
+        expect(files.filter((f) => f.endsWith('.mp4'))).toHaveLength(6)
+        expect(files.filter((f) => f.endsWith('.srt'))).toEqual([])
+        return (await readToastLog(window)).filter((t) => /caption/i.test(t))
+      }
+
+      expect(await makeKit('Talk')).toEqual([
+        'Saved your Clip Kit. Captions are burned into the videos, so no separate captions file was added.'
+      ])
+      await installToastLog(window)
+
+      await clipListCard(window)
+        .getByRole('button', { name: /^Select clip/ })
+        .nth(1)
+        .click()
+      await expect(kit).toHaveText('Clip Kit (6 + thumbs)', { timeout: 30_000 })
+      expect((await makeKit('Quiet')).at(-1)).toBe(
+        'Saved your Clip Kit. No captions fall inside this clip, so the videos were saved without them.'
+      )
+    } finally {
+      await app.close()
+    }
+  })
+
+  test('one click produces the whole kit — six platform MP4s and three thumbnails in one folder', async () => {
     test.setTimeout(600_000)
     const studio = await launchWithVideo('kit')
     const { app, window, userDataDir, outDir } = studio
@@ -2528,7 +2841,7 @@ test.describe('ClipKit', () => {
       // its progress readout, so a name-based locator stops matching the
       // moment the kit starts — exactly the state under test.
       const kit = kitButton(window)
-      await expect(kit).toHaveText('Clip Kit (5 + thumbs)')
+      await expect(kit).toHaveText('Clip Kit (6 + thumbs)')
 
       // ── no safe-zone question (T-85) ──
       // The kit IS "all five platforms": picking it already answered the
@@ -2541,7 +2854,7 @@ test.describe('ClipKit', () => {
       await expect(window.getByRole('dialog')).toHaveCount(0)
 
       // ── the run: the button becomes its own progress readout ──
-      await expect(kit).toHaveText('Exporting 5 platform versions…', { timeout: 30_000 })
+      await expect(kit).toHaveText('Exporting 6 platform versions…', { timeout: 30_000 })
 
       const kitDir = path.join(outDir, `Clip_1-kit-${kitStamp()}`)
       await expect
@@ -2557,10 +2870,11 @@ test.describe('ClipKit', () => {
           'Clip_1_thumb_3.jpg',
           'Clip_1_tiktok.mp4',
           'Clip_1_twitter.mp4',
-          'Clip_1_youtube.mp4'
+          'Clip_1_youtube.mp4',
+          'Clip_1_youtube_short.mp4'
         ])
       await expectToast(window, 'Saved your Clip Kit')
-      await expect(kit).toHaveText('Clip Kit (5 + thumbs)', { timeout: 30_000 })
+      await expect(kit).toHaveText('Clip Kit (6 + thumbs)', { timeout: 30_000 })
       await window.screenshot({ path: path.join(SCREENSHOTS, 'pipelines-09-clipkit.png') })
 
       // ── the bytes: each slot carries its platform's geometry ──
@@ -2572,7 +2886,7 @@ test.describe('ClipKit', () => {
       expect(reels.height).toBe(1920)
       const thumb = await ffprobeJson(path.join(kitDir, 'Clip_1_thumb_2.jpg'))
       expect(videoStream(thumb).codec_name).toBe('mjpeg')
-      expect(videoStream(thumb).width).toBe(CLIP_WIDTH)
+      expect([videoStream(thumb).width, videoStream(thumb).height]).toEqual([1280, 720])
 
       // ── the parent folder is remembered for the next kit ──
       await expect
@@ -2598,11 +2912,11 @@ test.describe('ClipKit', () => {
 
       await kit.click()
       await expect(window.getByRole('dialog')).toHaveCount(0)
-      await expect(kit).toHaveText('Clip Kit (5 + thumbs)')
+      await expect(kit).toHaveText('Clip Kit (6 + thumbs)')
       expect(readdirSync(outDir)).toEqual([])
 
       await kit.click()
-      await expect(kit).toHaveText('Exporting 5 platform versions…', { timeout: 30_000 })
+      await expect(kit).toHaveText('Exporting 6 platform versions…', { timeout: 30_000 })
 
       // ── the confirm, in the kit's own words ──
       const cancelButton = clipListCard(window).getByRole('button', { name: 'Cancel', exact: true })
@@ -2610,13 +2924,13 @@ test.describe('ClipKit', () => {
       const modal = window.getByRole('dialog')
       await expect(modal.getByRole('heading', { name: 'Cancel Clip Kit' }).last()).toBeVisible()
       await expect(
-        modal.getByText('Cancel the Clip Kit batch (5 exports + thumbnails)?')
+        modal.getByText('Cancel the Clip Kit batch (6 exports + thumbnails)?')
       ).toBeVisible()
 
       // ── Keep running: the batch survives the near miss ──
       await modal.getByRole('button', { name: 'Keep running' }).click()
       await expect(window.getByRole('dialog')).toHaveCount(0)
-      await expect(kit).toHaveText('Exporting 5 platform versions…')
+      await expect(kit).toHaveText('Exporting 6 platform versions…')
 
       // ── Cancel jobs: the running ffmpeg is killed and the kit unwinds ──
       await cancelButton.click()
@@ -2625,18 +2939,18 @@ test.describe('ClipKit', () => {
         window,
         'Clip Kit canceled. Files already finished are in your folder.'
       )
-      await expect(kit).toHaveText('Clip Kit (5 + thumbs)', { timeout: 60_000 })
+      await expect(kit).toHaveText('Clip Kit (6 + thumbs)', { timeout: 60_000 })
       await expect(
         clipListCard(window).getByRole('button', { name: 'Cancel', exact: true })
       ).toHaveCount(0)
 
       // The kit folder was created, but the run stopped inside the export
-      // phase: fewer than five MP4s and not a single thumbnail. The three
+      // phase: fewer than six MP4s and not a single thumbnail. The three
       // extractFrame passes never spawned, so nothing leaked past the kill.
       const kitDir = path.join(outDir, `Clip_1-kit-${kitStamp()}`)
       expect(existsSync(kitDir)).toBe(true)
       const left = readdirSync(kitDir)
-      expect(left.filter((f) => f.endsWith('.mp4')).length).toBeLessThan(5)
+      expect(left.filter((f) => f.endsWith('.mp4')).length).toBeLessThan(6)
       expect(left.filter((f) => f.endsWith('.jpg'))).toEqual([])
     } finally {
       await app.close()
@@ -2659,17 +2973,19 @@ test.describe('ClipKit', () => {
         modal.getByRole('heading', { name: 'This clip is long for some platforms' }).last()
       ).toBeVisible()
       await expect(modal).toContainText(/This clip is 20:0\d\./)
-      // Exactly the platform that is over — not the four that are not.
-      await expect(modal.locator('li')).toHaveCount(1)
-      await expect(modal.locator('li')).toContainText('Reels')
-      await expect(modal.locator('li')).toContainText('the typical 3-minute limit')
+      // Exactly the two 3-minute platforms — not the four that are not.
+      await expect(modal.locator('li')).toHaveCount(2)
+      await expect(modal.locator('li')).toHaveText([
+        'YouTube Shorts — the typical 3-minute limit',
+        'Reels — the typical 3-minute limit'
+      ])
       // It is advice, never a fact: nothing says an upload would be refused.
       await expect(modal).not.toContainText(/rejected|refuse|not allowed|will fail/i)
 
       // ── declined: nothing starts and the folder is never even asked for ──
       await modal.getByRole('button', { name: 'Cancel', exact: true }).click()
       await expect(window.getByRole('dialog')).toHaveCount(0)
-      await expect(kit).toHaveText('Clip Kit (5 + thumbs)')
+      await expect(kit).toHaveText('Clip Kit (6 + thumbs)')
       expect(readdirSync(outDir)).toEqual([])
 
       // ── accepted: the kit runs. One question, asked once — no safe-zone
@@ -2677,7 +2993,7 @@ test.describe('ClipKit', () => {
       await kit.click()
       await window.getByRole('dialog').getByRole('button', { name: 'Export anyway' }).click()
       await expect(window.getByRole('dialog')).toHaveCount(0)
-      await expect(kit).toHaveText('Exporting 5 platform versions…', { timeout: 30_000 })
+      await expect(kit).toHaveText('Exporting 6 platform versions…', { timeout: 30_000 })
 
       // Wind it down: the point was the question, not a 20-minute encode.
       const cancelButton = clipListCard(window).getByRole('button', { name: 'Cancel', exact: true })
@@ -2687,7 +3003,7 @@ test.describe('ClipKit', () => {
         window,
         'Clip Kit canceled. Files already finished are in your folder.'
       )
-      await expect(kit).toHaveText('Clip Kit (5 + thumbs)', { timeout: 60_000 })
+      await expect(kit).toHaveText('Clip Kit (6 + thumbs)', { timeout: 60_000 })
     } finally {
       await app.close()
     }
@@ -2708,15 +3024,15 @@ test.describe('ClipKit', () => {
       await kit.click()
       const modal = window.getByRole('dialog')
       await expect(modal).toContainText(/This clip is 5:0\d\./)
-      await expect(modal.locator('li')).toHaveCount(1)
-      await expect(modal.locator('li')).toContainText('Reels')
+      await expect(modal.locator('li')).toHaveCount(2)
+      await expect(modal.locator('li')).toContainText(['Shorts', 'Reels'])
       await modal.getByRole('button', { name: 'Cancel', exact: true }).click()
       await expect(window.getByRole('dialog')).toHaveCount(0)
 
       // ── 2x: 2:30 of file, inside Reels' limit: no question, the kit starts ──
       await window.getByRole('slider', { name: 'Clip playback speed' }).fill('2')
       await kit.click()
-      await expect(kit).toHaveText('Exporting 5 platform versions…', { timeout: 30_000 })
+      await expect(kit).toHaveText('Exporting 6 platform versions…', { timeout: 30_000 })
       await expect(window.getByRole('dialog')).toHaveCount(0)
 
       // Wind it down: the point was that nothing was asked.
@@ -2726,7 +3042,7 @@ test.describe('ClipKit', () => {
         window,
         'Clip Kit canceled. Files already finished are in your folder.'
       )
-      await expect(kit).toHaveText('Clip Kit (5 + thumbs)', { timeout: 60_000 })
+      await expect(kit).toHaveText('Clip Kit (6 + thumbs)', { timeout: 60_000 })
     } finally {
       await app.close()
     }
@@ -2752,7 +3068,7 @@ test.describe('ClipKit', () => {
 
       const kitDir = path.join(outDir, `Clip_1-kit-${kitStamp()}`)
       if (process.platform === 'win32') {
-        // The shipping platform: five watermarked files render for real.
+        // The shipping platform: six watermarked files render for real.
         await expect
           .poll(() => (existsSync(kitDir) ? readdirSync(kitDir).filter((f) => f.endsWith('.mp4')).length : 0), {
             timeout: 540_000,
@@ -2775,7 +3091,7 @@ test.describe('ClipKit', () => {
           existsSync(kitDir) ? readdirSync(kitDir).filter((f) => f.endsWith('.mp4')) : []
         ).toEqual([])
       }
-      await expect(kit).toHaveText('Clip Kit (5 + thumbs)', { timeout: 60_000 })
+      await expect(kit).toHaveText('Clip Kit (6 + thumbs)', { timeout: 60_000 })
       // Reading the saved watermark does not rewrite it.
       const config = readConfig(userDataDir)
       expect(config.streamerHandle).toBe('@kit_e2e')
@@ -2864,6 +3180,14 @@ test.describe('PipPanel', () => {
       await card.getByRole('button', { name: 'Composite' }).click()
       const cancel = card.getByRole('button', { name: 'Cancel', exact: true })
       await expect(cancel).toBeVisible({ timeout: 30_000 })
+      // T-100: leave the studio and come back — still the same job: its picks,
+      // its bar, a Cancel that works, and no second Composite on top of it.
+      await visitAudioAndReturn(window)
+      await expect(
+        card.getByRole('button', { name: `Base: ${path.basename(longSrc)}` })
+      ).toBeVisible()
+      await expect(card.getByRole('button', { name: 'Compositing…' })).toBeDisabled()
+      await expect(card.getByRole('progressbar', { name: 'Compositing' })).toBeVisible()
       await cancel.click()
       // cancelPip -> cancelConcatJob -> SIGKILL. The kill is marked in main,
       // so the non-zero exit it causes arrives as a cancel (T-84), not as
@@ -2913,11 +3237,15 @@ test.describe('single-output panels', () => {
       }
       // Land on Left so the output filename carries the chosen position.
       await posButton('Left').click()
+      // T-141: nobody has touched Even volume and the new clip ticks YouTube, so
+      // the box is unticked; this file is short-form and is levelled anyway.
+      const even = exportCard(window).getByRole('checkbox', { name: 'Even volume' })
+      await expect(even).not.toBeChecked()
 
       await card.getByRole('button', { name: 'Choose folder…' }).click()
       await card.getByRole('button', { name: 'Reframe to 9:16' }).click()
 
-      const output = path.join(outDir, 'pipeline_reframe-1080x1920-left.mp4')
+      const output = path.join(outDir, 'pipeline_Clip 1_vertical_left.mp4')
       await expect
         .poll(() => existsSync(output), { timeout: 540_000, intervals: [500] })
         .toBe(true)
@@ -2926,11 +3254,172 @@ test.describe('single-output panels', () => {
       const v = videoStream(await ffprobeJson(output))
       expect(v.width).toBe(1080)
       expect(v.height).toBe(1920)
+      // The 44.1 kHz source comes out at 48 kHz only when it was levelled.
+      const sound = (await ffprobeJson(output)).streams?.find((x) => x.codec_type === 'audio')
+      expect((sound as { sample_rate?: string } | undefined)?.sample_rate).toBe('48000')
       // T-12: dimensions alone cannot see a stretched frame — the source's
       // display aspect leaks back through `scale` without `setsar=1`.
       expect(v.sample_aspect_ratio).toBe('1:1')
       expect(v.display_aspect_ratio).toBe('9:16')
       await expect(card.getByRole('button', { name: 'Reframe to 9:16' })).toBeEnabled()
+      // One click keeps the original sound, and the Export box agrees.
+      const levelled = card.getByText('Sound is levelled to what TikTok', { exact: false })
+      await expect(levelled).toBeVisible()
+      const rateAfterReframe = async (position: string): Promise<string | undefined> => {
+        await posButton(position).click()
+        await card.getByRole('button', { name: 'Reframe to 9:16' }).click()
+        const file = path.join(outDir, `pipeline_Clip 1_vertical_${position.toLowerCase()}.mp4`)
+        await expect
+          .poll(() => existsSync(file), { timeout: 540_000, intervals: [500] })
+          .toBe(true)
+        await expect(card.getByRole('button', { name: 'Reframe to 9:16' })).toBeEnabled()
+        const audio = (await ffprobeJson(file)).streams?.find((x) => x.codec_type === 'audio')
+        return (audio as { sample_rate?: string } | undefined)?.sample_rate
+      }
+      await card.getByRole('button', { name: 'Keep original sound' }).click()
+      await expect(card.getByText('The original sound is kept.')).toBeVisible()
+      await expect(even).not.toBeChecked()
+      expect(await rateAfterReframe('Right')).toBe('44100')
+      await card.getByRole('button', { name: 'Level the sound' }).click()
+      await expect(levelled).toBeVisible()
+      await expect(even).toBeChecked()
+      expect(await rateAfterReframe('Center')).toBe('48000')
+    } finally {
+      await app.close()
+    }
+  })
+
+  test('reframe: "Facecam over gameplay" stacks the two boxes the user drags (T-129)', async () => {
+    test.setTimeout(600_000)
+    // Blue picture, red where the webcam is (TOP RIGHT, not the box's starting
+    // corner) and green on the left of the game: only dragged boxes read them.
+    const src = path.join(root, 'facecam.mp4')
+    await ffmpeg([
+      '-y',
+      '-f', 'lavfi',
+      '-i',
+      'color=c=blue:s=640x360:r=15:d=2,drawbox=x=440:y=0:w=200:h=140:color=red:t=fill,' +
+        'drawbox=x=0:y=0:w=320:h=360:color=0x00ff00:t=fill',
+      '-c:v', 'libx264', '-preset', 'ultrafast', '-pix_fmt', 'yuv420p', src
+    ])
+    const studio = await launchWithVideo('facecam', src)
+    const { app, window, outDir } = studio
+    try {
+      await stubDialogs(app, { open: [outDir, outDir] })
+      await stubShellReveal(app)
+      const card = reframeCard(window)
+      const cam = window.locator('.reframe-box-facecam')
+      const game = window.locator('.reframe-box-gameplay')
+      const layout = card.getByRole('button', { name: 'Facecam over gameplay' })
+      const center = card.getByRole('button', { name: 'Center', exact: true })
+      await expect(cam).toHaveCount(0)
+      await layout.click()
+      await expect(layout).toHaveAttribute('aria-pressed', 'true')
+      await expect(card).toContainText('and Shorts. It stacks the two boxes you place')
+      await expect(center).toHaveAttribute('aria-pressed', 'false')
+      await expect(cam).toHaveText('Facecam')
+      await expect(game).toHaveText('Gameplay')
+
+      const box = async (l: Locator) => (await l.boundingBox())!
+      const picture = await box(window.locator('video'))
+      const drag = async (fromX: number, fromY: number, dx: number, dy: number) => {
+        await window.mouse.move(fromX, fromY)
+        await window.mouse.down()
+        await window.mouse.move(fromX + dx, fromY + dy, { steps: 8 })
+        await window.mouse.up()
+      }
+      const start = await box(cam)
+      expect(start.x - picture.x).toBeLessThan(3)
+      expect(start.y - picture.y).toBeLessThan(3)
+
+      // ── drag: facecam to the far right, gameplay to the far left ──
+      await drag(start.x + start.width / 2, start.y + start.height / 2, 2000, 0)
+      await expect.poll(async () => (await box(cam)).x).toBeGreaterThan(start.x + 100)
+      const parked = await box(cam)
+      // One drag is one undo step.
+      await window.keyboard.press('Control+z')
+      await expect.poll(async () => (await box(cam)).x).toBeLessThan(start.x + 3)
+      await window.keyboard.press('Control+y')
+      await expect.poll(async () => (await box(cam)).x).toBeGreaterThan(start.x + 100)
+      const g = await box(game)
+      await drag(g.x + g.width / 2, g.y + g.height * 0.7, -2000, 0)
+      await expect.poll(async () => (await box(game)).x).toBeLessThan(g.x - 50)
+
+      // ── resize: a corner drag shrinks the facecam box and keeps its shape ──
+      await drag(parked.x + 2, parked.y + parked.height - 2, parked.width * 0.15, -parked.height * 0.15)
+      await expect.poll(async () => (await box(cam)).width).toBeLessThan(parked.width - 5)
+      const sized = await box(cam)
+      expect(sized.width / sized.height).toBeCloseTo(1080 / 640, 1)
+
+      // ── a strip hides the boxes and keeps them for next time ──
+      await center.click()
+      await expect(cam).toHaveCount(0)
+      await layout.click()
+      expect((await box(cam)).x).toBeCloseTo(sized.x, 0)
+      expect((await box(cam)).width).toBeCloseTo(sized.width, 0)
+
+      // ── the preview draws the two boxes stacked ──
+      const preview = window.locator('.card').filter({ hasText: 'Output preview' })
+      await expect(preview.getByText('your facecam over your gameplay', { exact: false })).toBeVisible()
+      const sample = (): Promise<string[]> =>
+        preview.locator('canvas').evaluate((el) => {
+          const c = el as HTMLCanvasElement
+          const ctx = c.getContext('2d')!
+          return [1 / 6, 2 / 3].map((at) => {
+            const [r, gr, b] = ctx.getImageData(c.width / 2, c.height * at, 1, 1).data
+            return r! > 200 && gr! < 80 ? 'red' : gr! > 200 && r! < 80 ? 'green' : `${r},${gr},${b}`
+          })
+        })
+      await expect.poll(sample).toEqual(['red', 'green'])
+      await preview.getByRole('combobox', { name: 'Preview platform' }).selectOption('youtube')
+      await expect(
+        preview.getByText('Pick a vertical platform above', { exact: false })
+      ).toBeVisible()
+
+      // ── export ──
+      await card.getByRole('button', { name: 'Choose folder…' }).click()
+      await card.getByRole('button', { name: 'Reframe to 9:16' }).click()
+      const output = path.join(outDir, 'facecam_Clip 1_vertical_stacked.mp4')
+      await expectToast(window, 'Saved the vertical version')
+      await expectRevealToast(window, app, output)
+      const v = videoStream(await ffprobeJson(output))
+      expect([v.width, v.height]).toEqual([1080, 1920])
+      const pixel = async (x: number, y: number, file = output): Promise<number[]> => {
+        const rgb = path.join(root, `px-${x}-${y}.rgb`)
+        await ffmpeg([
+          '-y', '-ss', '0.5', '-i', file, '-frames:v', '1',
+          '-vf', `crop=2:2:${x}:${y}`, '-f', 'rawvideo', '-pix_fmt', 'rgb24', rgb
+        ])
+        return [...readFileSync(rgb).subarray(0, 3)]
+      }
+      for (const [x, y] of [[20, 20], [1060, 620]]) {
+        const [r, gr] = await pixel(x!, y!)
+        expect([r! > 200, gr! < 80], `red facecam at ${x},${y}`).toEqual([true, true])
+      }
+      for (const [x, y] of [[20, 660], [1060, 1900]]) {
+        const [r, gr] = await pixel(x!, y!)
+        expect([gr! > 200, r! < 80], `green gameplay at ${x},${y}`).toEqual([true, true])
+      }
+      await window.screenshot({ path: path.join(SCREENSHOTS, 'pipelines-facecam-stacked.png') })
+
+      // ── T-138: the Export panel's TikTok file is the same stack ──
+      const panel = exportCard(window)
+      await presetBox(window, 'TikTok').check()
+      await presetBox(window, 'YouTube').uncheck()
+      // Nothing is cut to a strip, so the grid must not say it is.
+      await expect(panel.getByText('Wrong shape', { exact: true })).toHaveCount(0)
+      await panel.getByRole('button', { name: 'Choose folder…' }).click()
+      await panel.getByRole('button', { name: 'Export 1 file' }).click()
+      const tiktok = path.join(outDir, 'facecam_Clip 1_tiktok.mp4')
+      // The file is there before it is finished; wait for the job to end.
+      await expect.poll(() => existsSync(tiktok), { timeout: 120_000 }).toBe(true)
+      await expect(panel.getByRole('button', { name: 'Export 1 file' })).toBeEnabled({
+        timeout: 120_000
+      })
+      const [topR, topG] = await pixel(540, 320, tiktok)
+      expect([topR! > 200, topG! < 80], 'red facecam in the top third').toEqual([true, true])
+      const [lowR, lowG] = await pixel(540, 1280, tiktok)
+      expect([lowG! > 200, lowR! < 80], 'green gameplay below it').toEqual([true, true])
     } finally {
       await app.close()
     }
@@ -2985,6 +3474,18 @@ test.describe('single-output panels', () => {
         .toBe(true)
       await expectToast(window, 'Saved the GIF')
       await expectRevealToast(window, app, output)
+      // T-116: an action toast has no timer, so someone tabbing to it gets
+      // there; it goes when they say so.
+      const reveal = window
+        .locator('[data-rht-toaster]')
+        .getByRole('button', { name: 'Show in folder', exact: true })
+      await window.waitForTimeout(10_000)
+      await expect(reveal, 'still there after 10 s').toBeVisible()
+      await window
+        .locator('[data-rht-toaster]')
+        .getByRole('button', { name: 'Dismiss', exact: true })
+        .click()
+      await expect(reveal).toHaveCount(0)
       const probe = await ffprobeJson(output)
       expect(probe.format?.format_name).toContain('gif')
       const v = videoStream(probe)
@@ -3147,6 +3648,48 @@ test.describe('single-output panels', () => {
     }
   })
 
+  test('gif: a 20 s clip at 2x is a 10 s GIF and is not warned about; compile says what a crop loses (T-120)', async () => {
+    test.setTimeout(300_000)
+    const twenty = path.join(root, 'source', 'twenty.mp4')
+    await ffmpeg([
+      '-y',
+      '-f', 'lavfi', '-i', 'color=c=gray:s=640x360:r=10:d=20',
+      '-c:v', 'libx264', '-preset', 'ultrafast', '-pix_fmt', 'yuv420p', twenty
+    ])
+    const { app, window } = await launchWithVideo('t120warn', twenty)
+    try {
+      const card = gifCard(window)
+      const warning = card.getByText('GIF exports over about 10 s get huge. Trim the clip first.')
+      const speed = card.locator('select').nth(2)
+      await expect(warning).toBeVisible()
+      // The clip's own speed is where the GIF starts.
+      await window.getByRole('slider', { name: 'Clip playback speed' }).fill('2')
+      await expect(speed).toHaveValue('2')
+      await expect(warning).toHaveCount(0)
+      // The GIF's own choice is what is measured.
+      await speed.selectOption('1')
+      await expect(warning).toBeVisible()
+
+      // ── Compile's verdict: the grid's words, before anything starts ──
+      const compile = compileCard(window)
+      await expect(compile.getByText('is trimmed to fit this shape', { exact: false })).toHaveCount(0)
+      await window.getByRole('checkbox', { name: 'Crop', exact: true }).check()
+      await window
+        .locator('[data-tutorial="video-crop"]')
+        .getByRole('button', { name: '1:1', exact: true })
+        .click()
+      await expect(
+        compile.getByRole('list', { name: 'Clips that lose picture' })
+      ).toContainText("44% of the picture's height is trimmed to fit this shape")
+      // Reframe says the strip comes out of that crop.
+      await expect(
+        reframeCard(window).getByText('The strip is cut from the crop you drew for this clip.')
+      ).toBeVisible()
+    } finally {
+      await app.close()
+    }
+  })
+
   test('a vanished source fails Reframe, GIF, Compile and PiP in each panel\'s own plain words, and frees each panel (T-84)', async () => {
     test.setTimeout(300_000)
     // The ordinary failure again — imported, then moved — met by every panel
@@ -3235,6 +3778,9 @@ test.describe('single-output panels', () => {
       await reframe.getByRole('button', { name: 'Reframe to 9:16' }).click()
       const reframeCancel = reframe.getByRole('button', { name: 'Cancel', exact: true })
       await expect(reframeCancel).toBeVisible({ timeout: 30_000 })
+      // T-100: the phase reads in words, never the raw id.
+      await expect(reframe.getByRole('progressbar', { name: 'Rendering…' })).toBeVisible()
+      await expect(reframe.getByText(/^(starting|analyzing|rendering)$/i)).toHaveCount(0)
       await reframeCancel.click()
       await expectCanceledNotFailed(window, 'Reframe canceled.')
       await expect(reframe.getByRole('button', { name: 'Reframe to 9:16' })).toBeEnabled({
@@ -3584,6 +4130,8 @@ test.describe('Open project with a moved file', () => {
       const before = (await readToastLog(window)).length
       await stubDialogs(app, { open: [writeProject('complete', clipSrc)] })
       await window.getByRole('button', { name: 'Open project' }).click()
+      // T-115: the first project is loaded now, so this one asks.
+      await window.getByRole('dialog').getByRole('button', { name: 'Replace' }).click()
       await expect
         .poll(async () => (await readToastLog(window)).slice(before), { timeout: 30_000 })
         .toContain('Project loaded')
@@ -3610,18 +4158,20 @@ test.describe('T-92 microcopy mechanics', () => {
     const { app, window } = await launchWithVideo('t92name')
     try {
       const card = exportCard(window)
+      // The fixture is 15 fps, and an export keeps the source's rate (T-119).
       const platforms: Array<[string, string]> = [
-        ['YouTube', '1920×1080 · 30 fps'],
-        ['Reels', '1080×1920 · 30 fps'],
-        ['TikTok', '1080×1920 · 30 fps'],
-        ['X / Twitter', '1280×720 · 30 fps'],
-        ['Facebook', '1280×720 · 30 fps']
+        ['YouTube', '1920×1080 · 15 fps'],
+        ['YouTube Shorts', '1080×1920 · 15 fps'],
+        ['Reels', '1080×1920 · 15 fps'],
+        ['TikTok', '1080×1920 · 15 fps'],
+        ['X / Twitter', '1280×720 · 15 fps'],
+        ['Facebook', '1280×720 · 15 fps']
       ]
       for (const [name, facts] of platforms) {
         const box = card.getByRole('checkbox', { name, exact: true })
         await expect(box, `a checkbox named exactly "${name}"`).toHaveCount(1)
         await expect(box).toHaveAccessibleName(name)
-        // The geometry (and the 30 fps every export is encoded at) and the
+        // The geometry (and the frame rate the file will have) and the
         // verdict are what it is DESCRIBED by, not what it is called.
         await expect(box).toHaveAccessibleDescription(new RegExp(facts))
       }
@@ -3637,7 +4187,8 @@ test.describe('T-92 microcopy mechanics', () => {
       // (YouTube is the platform a freshly loaded clip starts on.)
       const youtube = card.getByRole('checkbox', { name: 'YouTube', exact: true })
       await expect(youtube).toBeChecked()
-      const sizeLine = card.getByText('1920×1080 · 30 fps', { exact: true })
+      const sizeLine = card.getByText('1920×1080 · 15 fps', { exact: true })
+      await sizeLine.scrollIntoViewIfNeeded()
       const at = await sizeLine.boundingBox()
       if (!at) throw new Error('size line has no box')
       await window.mouse.click(at.x + at.width / 2, at.y + at.height / 2)
@@ -3711,6 +4262,335 @@ test.describe('T-92 microcopy mechanics', () => {
       // ── the labels say what the field wants ──
       await expect(modal.getByLabel('Video bitrate (e.g. 8M)')).toBeVisible()
       await expect(modal.getByLabel('Audio bitrate (e.g. 192k)')).toBeVisible()
+    } finally {
+      await app.close()
+    }
+  })
+})
+
+// ═════════════ T-112: a job outlives the screen that started it ════════════
+
+/** Out to Home and into another studio, then back to Video Studio. */
+async function visitAudioAndReturn(window: Page): Promise<void> {
+  await window.getByRole('link', { name: 'Home' }).click()
+  await window.locator('a', { hasText: 'Audio Studio' }).first().click()
+  await expect(window.locator('h1', { hasText: 'Audio Studio' })).toBeVisible({ timeout: 30_000 })
+  await window.getByRole('link', { name: 'Home' }).click()
+  await gotoVideoStudio(window)
+}
+
+test.describe('running jobs (T-112 / T-98 / T-100)', () => {
+  test('Export: leaving the studio and coming back keeps the bar and a working Cancel', async () => {
+    test.setTimeout(600_000)
+    const studio = await launchWithVideo('t112export', longSrc)
+    const { app, window, outDir } = studio
+    try {
+      await stubDialogs(app, { open: [outDir] })
+      const card = exportCard(window)
+      await card.getByRole('button', { name: 'Choose folder…' }).click()
+      await presetBox(window, 'X / Twitter').check()
+      await card.getByRole('button', { name: 'Export 2' }).click()
+      await expect(card.getByRole('status').filter({ hasText: /^[1-9]\d*%$/ })).toHaveCount(1, {
+        timeout: 120_000
+      })
+
+      await visitAudioAndReturn(window)
+
+      // The queue, its percentage and its Cancel are all still here, and a
+      // second batch cannot be started on top of the first.
+      await expect(card.getByRole('button', { name: 'Exporting…' })).toBeDisabled()
+      await expect(card.getByRole('button', { name: path.basename(outDir) })).toBeVisible()
+      await expect(card.getByRole('status').filter({ hasText: /^[1-9]\d*%$/ })).toHaveCount(1)
+      await card.getByRole('button', { name: 'Cancel', exact: true }).click()
+      await window.getByRole('dialog').getByRole('button', { name: 'Cancel jobs' }).click()
+      await expectCanceledNotFailed(
+        window,
+        'Export canceled. Files already finished are in your folder.'
+      )
+      await expect(card.getByRole('button', { name: 'Export 2' })).toBeEnabled({ timeout: 30_000 })
+      await expect(card.getByText('Canceled', { exact: true })).toHaveCount(2)
+      // T-100: the half-written file went with the job.
+      expect(mp4sIn(outDir)).toEqual([])
+    } finally {
+      await app.close()
+    }
+  })
+
+  test('a Cancel landing between two jobs writes nothing more (T-98)', async () => {
+    test.setTimeout(600_000)
+    const studio = await launchWithVideo('t98gap')
+    const { app, window, outDir } = studio
+    try {
+      await stubDialogs(app, { open: [outDir] })
+      // Deterministic: main cancels the batch synchronously from inside the
+      // "job finished" send, before the loop can reach the next job.
+      await app.evaluate(({ ipcMain, BrowserWindow }) => {
+        type Handler = (e: unknown, ...args: unknown[]) => unknown
+        const handlers = (ipcMain as unknown as { _invokeHandlers: Map<string, Handler> })
+          ._invokeHandlers
+        const exportBatch = handlers.get('video:exportBatch')!
+        let batchId: unknown
+        handlers.set('video:exportBatch', (e, ...args) => {
+          batchId = args[1]
+          return exportBatch(e, ...args)
+        })
+        const contents = BrowserWindow.getAllWindows()[0]!.webContents
+        const send = contents.send.bind(contents)
+        contents.send = (channel: string, ...args: unknown[]): void => {
+          send(channel, ...args)
+          if (channel === 'video:jobComplete') {
+            void handlers.get('video:cancelBatch')!({ _reply: () => undefined }, batchId)
+          }
+        }
+      })
+      const card = exportCard(window)
+      await card.getByRole('button', { name: 'Choose folder…' }).click()
+      await presetBox(window, 'X / Twitter').check()
+      await presetBox(window, 'Facebook').check()
+      await card.getByRole('button', { name: 'Export 3' }).click()
+
+      await expectCanceledNotFailed(
+        window,
+        'Export canceled. Files already finished are in your folder.'
+      )
+      await expect(card.getByRole('button', { name: 'Export 3' })).toBeEnabled({ timeout: 30_000 })
+      await expect(card.getByText('Canceled', { exact: true })).toHaveCount(2)
+      expect(mp4sIn(outDir)).toHaveLength(1)
+    } finally {
+      await app.close()
+    }
+  })
+
+  test('Clip Kit keeps running across studios, and its Cancel leaves the Export batch alone', async () => {
+    test.setTimeout(900_000)
+    const studio = await launchWithVideo('t112kit', midSrc)
+    const { app, window, outDir } = studio
+    try {
+      await stubDialogs(app, { open: [outDir] })
+      const card = exportCard(window)
+      await card.getByRole('button', { name: 'Choose folder…' }).click()
+      await card.getByRole('button', { name: 'Export 1' }).click()
+      const kit = kitButton(window)
+      await kit.click()
+      await window.getByRole('dialog').getByRole('button', { name: 'Export anyway' }).click()
+      await expect(kit).toHaveText('Exporting 6 platform versions…', { timeout: 30_000 })
+
+      await visitAudioAndReturn(window)
+      await expect(kit).toHaveText('Exporting 6 platform versions…')
+      await expect(kit).toBeDisabled()
+
+      // With another clip selected, the button says whose kit is running.
+      await clipListCard(window).getByRole('button', { name: '+ Add clip' }).click()
+      await expect(kit).toHaveText(/^.+: Exporting 6 platform versions…$/)
+      await expect(kit).toBeDisabled()
+
+      await clipListCard(window).getByRole('button', { name: 'Cancel', exact: true }).click()
+      await window.getByRole('dialog').getByRole('button', { name: 'Cancel jobs' }).click()
+      await expectCanceledNotFailed(
+        window,
+        'Clip Kit canceled. Files already finished are in your folder.'
+      )
+      await expect(kit).toHaveText('Clip Kit (6 + thumbs)', { timeout: 60_000 })
+
+      // The Export panel's batch was not the kit's business: still running,
+      // still moving, no row touched.
+      const readout = card.getByRole('status').filter({ hasText: /^\d+%$/ })
+      const before = Number((await readout.innerText()).replace('%', ''))
+      await expect
+        .poll(async () => Number((await readout.innerText()).replace('%', '')), {
+          timeout: 300_000,
+          intervals: [500]
+        })
+        .toBeGreaterThan(before)
+      await expect(card.getByRole('button', { name: 'Exporting…' })).toBeDisabled()
+      await expect(card.getByText('Canceled', { exact: true })).toHaveCount(0)
+      await card.getByRole('button', { name: 'Cancel', exact: true }).click()
+      // Two clips now, so the freed button counts two.
+      await expect(card.getByRole('button', { name: 'Export 2' })).toBeEnabled({ timeout: 30_000 })
+    } finally {
+      await app.close()
+    }
+  })
+
+  test('an import conversion shows a measured percentage, survives a studio switch, and cancels back to the empty importer', async () => {
+    test.setTimeout(600_000)
+    const seed = path.join(root, 'source', 't112-seed.mp4')
+    await ffmpeg([
+      '-y',
+      '-f', 'lavfi', '-i', 'testsrc2=duration=10:size=1280x720:rate=30',
+      '-f', 'lavfi', '-i', 'sine=frequency=440:duration=10',
+      '-shortest', '-c:v', 'libx264', '-preset', 'ultrafast', '-c:a', 'aac', seed
+    ])
+    const long = path.join(root, 'source', 't112-long.flv')
+    await ffmpeg(['-y', '-stream_loop', '29', '-i', seed, '-c', 'copy', long])
+    const studio = await launchHome('t112import')
+    const { app, window } = studio
+    try {
+      await gotoVideoStudio(window)
+      await installToastLog(window)
+      await dropOnVideoImporter(window, long, 't112-long.flv')
+      const bar = window.getByRole('progressbar', { name: 'Converting t112-long.flv' })
+      await expect(bar).toHaveAttribute('aria-valuenow', /^\d+$/, { timeout: 60_000 })
+      await expect(window.getByRole('button', { name: 'Choose file…' })).toBeDisabled()
+
+      await visitAudioAndReturn(window)
+      await expect(bar).toBeVisible()
+      await window.getByRole('button', { name: 'Cancel', exact: true }).click()
+
+      await expectCanceledNotFailed(window, 'Conversion canceled')
+      await expect(bar).toHaveCount(0)
+      await expect(window.getByRole('heading', { name: 'Drop a video here' })).toBeVisible()
+      await expect(window.getByRole('button', { name: 'Choose file…' })).toBeEnabled()
+    } finally {
+      await app.close()
+    }
+  })
+
+  test('a highlight scan and a pasted chat log are still there after a studio switch', async () => {
+    test.setTimeout(300_000)
+    const studio = await launchWithVideo('t112scan', longSrc)
+    const { app, window } = studio
+    try {
+      const chat = chatCard(window)
+      await chat.getByRole('textbox').fill('[0:42] viewer: kept')
+      const card = highlightCard(window)
+      await card.getByRole('button', { name: 'Scan VOD' }).click()
+      await expect(card.getByRole('button', { name: 'Cancel', exact: true })).toBeVisible({
+        timeout: 20_000
+      })
+      await visitAudioAndReturn(window)
+      await expect(chat.getByRole('textbox')).toHaveValue('[0:42] viewer: kept')
+      await expect(card.getByRole('button', { name: 'Scanning…' })).toBeDisabled()
+      await card.getByRole('button', { name: 'Cancel', exact: true }).click()
+      await expectCanceledNotFailed(window, 'Scan canceled.')
+      await expect(card.getByRole('button', { name: 'Scan VOD' })).toBeEnabled()
+    } finally {
+      await app.close()
+    }
+  })
+
+  test('Transcribe has a Cancel, and a transcript for a video you have since replaced is not applied', async () => {
+    test.setTimeout(300_000)
+    // Whisper is not installed here (HL-whisper): main's two handlers are
+    // stood in for, so everything the panel does around them is real.
+    const studio = await launchHome('t112captions')
+    const { app, window } = studio
+    try {
+      await app.evaluate(({ ipcMain }) => {
+        const held = globalThis as unknown as {
+          settle: { resolve: (v: unknown) => void; reject: (e: Error) => void }
+        }
+        for (const channel of ['captions:status', 'captions:transcribe', 'captions:cancelTranscribe']) {
+          ipcMain.removeHandler(channel)
+        }
+        ipcMain.handle('captions:status', () => ({
+          exeInstalled: true,
+          exePath: '',
+          modelInstalled: true,
+          modelPath: '',
+          modelsDir: '',
+          ready: true
+        }))
+        ipcMain.handle(
+          'captions:transcribe',
+          () => new Promise((resolve, reject) => (held.settle = { resolve, reject }))
+        )
+        ipcMain.handle('captions:cancelTranscribe', () => {
+          held.settle.reject(new Error('imagii:cancelled'))
+          return true
+        })
+      })
+      await gotoVideoStudio(window)
+      await installToastLog(window)
+      await dropOnVideoImporter(window, clipSrc, 'first.mp4')
+      const card = captionsCard(window)
+
+      await card.getByRole('button', { name: 'Transcribe' }).click()
+      await expect(card.getByRole('button', { name: 'Transcribing…' })).toBeDisabled()
+      await visitAudioAndReturn(window)
+      await card.getByRole('button', { name: 'Cancel', exact: true }).click()
+      await expectCanceledNotFailed(window, 'Transcription canceled.')
+      await expect(card.getByRole('status')).toHaveText('Transcription canceled')
+      await expect(card.getByRole('button', { name: 'Transcribe' })).toBeEnabled()
+      await expect(card.getByRole('button', { name: 'Cancel', exact: true })).toHaveCount(0)
+
+      // ── start again, then replace the video before it finishes ──
+      await card.getByRole('button', { name: 'Transcribe' }).click()
+      window.once('dialog', (d) => void d.accept())
+      await window.getByRole('button', { name: 'Close', exact: true }).click()
+      await dropOnVideoImporter(window, pipSrc, 'second.mp4')
+      await expect(card.getByRole('button', { name: 'Transcribing…' })).toBeDisabled()
+      await expect(card.getByText('Still working on pipeline.mp4.')).toBeVisible()
+      await app.evaluate(() => {
+        ;(globalThis as unknown as { settle: { resolve: (v: unknown) => void } }).settle.resolve({
+          jobId: 'j',
+          srtPath: '/nowhere/first.srt',
+          segments: [{ startSec: 0, endSec: 1, text: 'words from the first video' }],
+          durationMs: 1
+        })
+      })
+      await expectToast(window, 'Captions were made for the previous video and were not applied')
+      await expect(card.getByText('words from the first video')).toHaveCount(0)
+      await expect(card.getByRole('button', { name: 'Save .srt' })).toHaveCount(0)
+    } finally {
+      await app.close()
+    }
+  })
+
+  test('a canceled burn-in says so instead of freezing its bar, and a kit says in words why the captions were left out (T-100)', async () => {
+    test.setTimeout(600_000)
+    const studio = await launchHome('t100burn')
+    const { app, window, userDataDir, outDir } = studio
+    try {
+      const captions = path.join(userDataDir, 'captions')
+      mkdirSync(captions, { recursive: true })
+      const srtPath = path.join(captions, 'seeded.srt')
+      writeFileSync(srtPath, '1\n00:00:00,000 --> 00:00:01,000\nfirst line\n', 'utf8')
+      const projectPath = path.join(root, `t100-${Date.now().toString(36)}.imagii.json`)
+      const project = (sourcePath: string, srt: string): string =>
+        JSON.stringify({
+          schemaVersion: 2,
+          savedAt: Date.now(),
+          appVersion: '1.0.0',
+          videoStudio: {
+            sourcePath,
+            clips: [],
+            selectedClipId: null,
+            watermark: null,
+            srtPath: srt
+          }
+        })
+      writeFileSync(projectPath, project(longSrc, srtPath), 'utf8')
+      const goneProject = path.join(root, `t100-gone-${Date.now().toString(36)}.imagii.json`)
+      writeFileSync(goneProject, project(clipSrc, path.join(captions, 'gone.srt')), 'utf8')
+      const out = path.join(outDir, 'burned.mp4')
+      await stubDialogs(app, { open: [projectPath, goneProject, outDir], save: [out] })
+
+      await window.getByRole('button', { name: 'Open project' }).click()
+      await gotoVideoStudio(window)
+      await installToastLog(window)
+      const card = captionsCard(window)
+      await card.getByRole('button', { name: 'Burn into video' }).click()
+      const cancel = card.getByRole('button', { name: 'Cancel', exact: true })
+      await expect(cancel).toBeVisible({ timeout: 30_000 })
+      await cancel.click()
+      await expectCanceledNotFailed(window, 'Burn-in canceled.')
+      await expect(card.getByRole('status')).toHaveText('Burn-in canceled')
+      await expect(card.getByRole('progressbar')).toHaveCount(0)
+      await expect(cancel).toHaveCount(0)
+
+      // ── a kit whose captions file has gone ──
+      await window.getByRole('link', { name: 'Home' }).click()
+      await window.getByRole('button', { name: 'Open project' }).click()
+      // T-115: a second load over the first project's work asks first.
+      await window.getByRole('dialog').getByRole('button', { name: 'Replace' }).click()
+      await gotoVideoStudio(window)
+      await kitButton(window).click()
+      await expectToast(
+        window,
+        "The captions file wasn't added to your Clip Kit. It has been moved or deleted. Transcribe again, then make the kit again."
+      )
+      await expectToast(window, 'Saved your Clip Kit')
     } finally {
       await app.close()
     }

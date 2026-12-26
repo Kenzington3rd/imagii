@@ -1,5 +1,6 @@
 import type { ImagiiProject, PlaceRecord, ReferencesTab } from './workspace'
 import { isSafeAbsolutePath } from './pathSafety'
+import { IMAGII_FILE_SCHEME, imagiiFileUrlToPath } from './fileUrl'
 
 /**
  * Tech-debt fix: schema version is now ranged. Validator accepts any
@@ -34,7 +35,48 @@ export type ValidationResult =
   | { ok: true; project: ImagiiProject }
   | { ok: false; reason: string }
 
-const MAX_BYTES = 50 * 1024 * 1024 // 50 MB sanity cap on a project file
+/**
+ * T-115: nothing may be written that could not be opened again, so both
+ * limits are measured the same way, on the bytes that reach disk. Save and
+ * autosave stop at the lower one; load allows more (T-110) so a project an
+ * older build wrote before save had any limit still opens.
+ */
+export const PROJECT_SAVE_MAX_BYTES = 50 * 1024 * 1024
+export const PROJECT_LOAD_MAX_BYTES = 100 * 1024 * 1024
+
+function byteLength(serialized: string): number {
+  return new TextEncoder().encode(serialized).length
+}
+
+/** The sentence for a project too big to save, or null when it fits. */
+export function projectSizeRefusal(serialized: string): string | null {
+  const bytes = byteLength(serialized)
+  if (bytes <= PROJECT_SAVE_MAX_BYTES) return null
+  return (
+    `${PROJECT_TOO_BIG_PREFIX} (${Math.ceil(bytes / (1024 * 1024))} MB, mostly images). ` +
+    'Export the canvas and start a new project, or remove large images.'
+  )
+}
+
+export const PROJECT_TOO_BIG_PREFIX = 'This project is too big to save'
+
+const LAYER_SRC_REFUSAL =
+  "Couldn't open that project: an image layer points at a web address, which imagii never loads."
+
+/**
+ * T-110 — may the canvas load this? A project file is untrusted, and a layer
+ * pointing anywhere online is a tracking pixel that fires on open. Allowed:
+ * inline data, or a stored picture named by an imagii-file: URL. The latter
+ * is a path, so it is held to the path rules, and a `\\server\share` path is
+ * refused because reading it goes over the network.
+ */
+function isLocalLayerSrc(src: unknown): boolean {
+  if (typeof src !== 'string') return false
+  if (src.startsWith('data:')) return true
+  if (!src.startsWith(`${IMAGII_FILE_SCHEME}:`)) return false
+  const filePath = imagiiFileUrlToPath(src)
+  return isSafeAbsolutePath(filePath) && !filePath.replace(/\\/g, '/').startsWith('//')
+}
 
 export function isPlainObject(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
@@ -85,6 +127,18 @@ export function isValidTextOverlay(v: unknown): boolean {
 }
 
 /**
+ * T-113: "+ Add text" used to store the colour as `white`, which the validator
+ * then refused, so the whole autosave or project read as damaged. Rewrite that
+ * one literal, and give a bare six-digit value the `#` a colour picker needs.
+ * Runs before validation; everything else is left for the validator to judge.
+ */
+function migrateOverlayColor(overlay: unknown): void {
+  if (!isPlainObject(overlay) || typeof overlay.colorHex !== 'string') return
+  if (overlay.colorHex === 'white') overlay.colorHex = '#ffffff'
+  else if (/^[0-9A-Fa-f]{6}$/.test(overlay.colorHex)) overlay.colorHex = `#${overlay.colorHex}`
+}
+
+/**
  * Validate the `textOverlays` field of a clip. Absent is fine
  * (back-compat); if present it must be an array of well-formed overlays.
  * Returns a reason string on failure, or null on success.
@@ -97,6 +151,7 @@ function validateClipTextOverlays(clip: unknown, idx: number): string | null {
     return `videoStudio.clips[${idx}].textOverlays not an array`
   }
   for (let i = 0; i < overlays.length; i++) {
+    migrateOverlayColor(overlays[i])
     if (!isValidTextOverlay(overlays[i])) {
       return `videoStudio.clips[${idx}].textOverlays[${i}] malformed`
     }
@@ -240,6 +295,12 @@ export function validateProject(input: unknown): ValidationResult {
     const c = input.imageCanvas
     if (!isPlainObject(c)) return { ok: false, reason: 'imageCanvas not an object' }
     if (!isPlainObject(c.doc)) return { ok: false, reason: 'imageCanvas.doc missing' }
+    const layers = Array.isArray(c.doc.layers) ? c.doc.layers : []
+    for (const layer of layers) {
+      if (!isPlainObject(layer)) continue
+      if (layer.type !== 'image' && layer.src === undefined) continue
+      if (!isLocalLayerSrc(layer.src)) return { ok: false, reason: LAYER_SRC_REFUSAL }
+    }
   }
   // T-47: the place record is sanitized, never fatal — see sanitizePlace.
   if (input.place !== undefined) input.place = sanitizePlace(input.place)
@@ -248,8 +309,11 @@ export function validateProject(input: unknown): ValidationResult {
 
 export function validateProjectJsonString(raw: string): ValidationResult {
   if (raw.length === 0) return { ok: false, reason: 'empty file' }
-  if (raw.length > MAX_BYTES) {
-    return { ok: false, reason: `project too large (${raw.length} > ${MAX_BYTES} bytes)` }
+  if (byteLength(raw) > PROJECT_LOAD_MAX_BYTES) {
+    return {
+      ok: false,
+      reason: "Couldn't open that project. It is over imagii's 100 MB limit, mostly images."
+    }
   }
   let parsed: unknown
   try {
@@ -273,12 +337,8 @@ export function isSafeToAutosave(project: ImagiiProject): { ok: true } | { ok: f
       reason: `serialization failed: ${err instanceof Error ? err.message : 'unknown'}`
     }
   }
-  if (raw.length > MAX_BYTES) {
-    return {
-      ok: false,
-      reason: `project would be ${raw.length} bytes, exceeds ${MAX_BYTES}`
-    }
-  }
+  const tooBig = projectSizeRefusal(raw)
+  if (tooBig) return { ok: false, reason: tooBig }
   // Only autosave if there is actual user state. Empty project (default) shouldn't overwrite.
   if (!project.videoStudio && !project.audioStudio && !project.imageCanvas) {
     return { ok: false, reason: 'no studio state to save' }

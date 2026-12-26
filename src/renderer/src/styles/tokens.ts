@@ -55,6 +55,15 @@ export const INK_DIM = '#9c8f8b'
 export const EMBER = '#fbbf24'
 
 /**
+ * T-117 — the signal marks: the colours that tell the highlight bars and the
+ * safe-zone guides apart. The third one of each set is EMBER or ACCENT. Marks
+ * and large mono labels on the dark surfaces only: pink 6.9:1 and cyan 10:1
+ * on BG_ELEVATED.
+ */
+export const SIGNAL_PINK = '#f472b6'
+export const SIGNAL_CYAN = '#22d3ee'
+
+/**
  * T-71 — the semantic tier: danger / warn / ok.
  *
  * These three meanings were carried by RAW Tailwind palette classes — the

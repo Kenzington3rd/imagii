@@ -12,6 +12,7 @@ import path from 'node:path'
 import os from 'node:os'
 import { fileURLToPath } from 'node:url'
 import { ffmpegPath } from '../../src/main/ffmpeg/paths'
+import { BG_BASE } from '../../src/renderer/src/styles/tokens'
 import { dragThrough, dragTo } from './drag'
 import { installToastLog, readToastLog } from './toastLog'
 
@@ -431,23 +432,23 @@ function canvasSnapshot(window: Page): Promise<{ w: number; h: number; url: stri
 }
 
 /**
- * A canvas of the given size carrying nothing but OutputPreview's own black
- * backdrop. Same size, same fill, same encoder — so a preview that still
- * matches this has drawn no video frame at all.
+ * The undrawn preview: OutputPreview lays down BG_BASE before the frame (pure
+ * black until T-117). The reference must use the same colour or the "has a
+ * frame yet?" poll passes on an empty canvas and the next snapshot differs.
  */
 function blackCanvasUrl(window: Page, w: number, h: number): Promise<string> {
   return window.evaluate(
-    ({ w, h }) => {
+    ({ w, h, fill }) => {
       const c = document.createElement('canvas')
       c.width = w
       c.height = h
       const ctx = c.getContext('2d')
       if (!ctx) throw new Error('no 2d context')
-      ctx.fillStyle = '#000'
+      ctx.fillStyle = fill
       ctx.fillRect(0, 0, w, h)
       return c.toDataURL()
     },
-    { w, h }
+    { w, h, fill: BG_BASE }
   )
 }
 
@@ -856,7 +857,7 @@ test.describe('Video Studio core editing surface', () => {
        * single mouse round trip (T-55).
        */
       async function dragHandle(label: string, toRatio: number): Promise<void> {
-        const handle = window.getByRole('button', { name: label })
+        const handle = window.getByRole('slider', { name: label })
         const box = (await handle.boundingBox())!
         const readout = label === 'Trim start' ? 0 : 2
         await dragTo(
@@ -937,7 +938,7 @@ test.describe('Video Studio core editing surface', () => {
       const trackBox = (await track.boundingBox())!
 
       async function dragStartTo(toRatio: number): Promise<void> {
-        const handle = window.getByRole('button', { name: 'Trim start' })
+        const handle = window.getByRole('slider', { name: 'Trim start' })
         const box = (await handle.boundingBox())!
         await dragTo(
           window,
@@ -1067,7 +1068,7 @@ test.describe('Video Studio core editing surface', () => {
       // ── a mousedown that STARTS on a trim handle drags the handle only ──
       // The handles are the more specific gesture and they sit on top of the
       // scrub surface; the playhead must not jump to where the drag ended.
-      const handle = window.getByRole('button', { name: 'Trim end' })
+      const handle = window.getByRole('slider', { name: 'Trim end' })
       const handleBox = (await handle.boundingBox())!
       const dropAt = await trackPointAt(window, 0.6)
       await dragTo(
@@ -1334,6 +1335,55 @@ test.describe('Video Studio core editing surface', () => {
     }
   })
 
+  /**
+   * T-128 — the rename field's blur used to end whatever gesture was open,
+   * including the slider drag that had just started and taken focus from it.
+   */
+  test('clip list: a speed drag begun from the name field is one undo step (T-128)', async () => {
+    test.setTimeout(90_000)
+    const { app, window } = await launchWithVideo('keyed-blur')
+    try {
+      const clipCard = clipListCard(window)
+      const field = clipCard.locator('li').first().getByRole('textbox')
+      const slider = window.getByRole('slider', { name: 'Clip playback speed' })
+      const readout = clipCard.locator('span.font-mono.w-10')
+
+      await field.click()
+      await field.press('Control+a')
+      await field.pressSequentially('HOOK')
+      await expect(field).toBeFocused()
+
+      // Press the track well away from the thumb, so the first input fires
+      // before the field's blur does.
+      const box = (await slider.boundingBox())!
+      const at = (ratio: number): { x: number; y: number } => ({
+        x: box.x + box.width * ratio,
+        y: box.y + box.height / 2
+      })
+      await dragThrough(window, at(0.6), [at(0.75), at(0.9)])
+      await expect.poll(async () => parseFloat(await readout.innerText())).toBeGreaterThan(3)
+
+      await window.keyboard.press('Control+z')
+      await expect(readout).toHaveText('1.00×')
+      await expect(field).toHaveValue('HOOK')
+
+      // Reset from the keyboard is its own step: an arrow press after it does
+      // not merge into it.
+      await slider.fill('2')
+      const reset = clipCard.getByRole('button', { name: 'Reset speed to 1×' })
+      await reset.focus()
+      await window.keyboard.press('Enter')
+      await expect(readout).toHaveText('1.00×')
+      await slider.focus()
+      await window.keyboard.press('ArrowRight')
+      await expect(readout).toHaveText('1.05×')
+      await window.keyboard.press('Control+z')
+      await expect(readout).toHaveText('1.00×')
+    } finally {
+      await app.close()
+    }
+  })
+
   test('clip list: remove asks first — dismissing keeps the clip, accepting removes it', async () => {
     test.setTimeout(90_000)
     const { app, window } = await launchWithVideo('remove')
@@ -1530,7 +1580,7 @@ test.describe('Video Studio core editing surface', () => {
         .poll(async () => (await videoState(window)).ready, { timeout: 20_000 })
         .toBeGreaterThan(0)
 
-      const frame = window.locator('[data-tutorial="video-player"] .bg-black')
+      const frame = window.locator('[data-tutorial="video-player"] .bg-bg-base')
       // The safe-zone SVG, pinned by the labels it draws: every Icon in the
       // player is an <svg> too, and none of them contains a <text>.
       const guides = window.locator('[data-tutorial="video-player"] svg:has(g > text)')
@@ -1668,6 +1718,77 @@ test.describe('Video Studio core editing surface', () => {
     }
   })
 
+  test('dragging one grade slider right after another, or after Reset, is one undo step (T-125)', async () => {
+    test.setTimeout(90_000)
+    const { app, window } = await launchWithVideo('grade-drag')
+    try {
+      const gradeCard = window.locator('.card').filter({ hasText: 'Color & motion' })
+      const brightness = gradeCard.getByRole('slider', { name: 'Brightness' })
+      const contrast = gradeCard.getByRole('slider', { name: 'Contrast' })
+      // A real drag that presses the TRACK away from the thumb, so the first
+      // `input` fires on mouse-down, before the focused control blurs. A press
+      // on the thumb changes nothing until after the blur and hides the fault.
+      const drag = async (slider: typeof brightness, from: number, to: number): Promise<void> => {
+        await slider.scrollIntoViewIfNeeded()
+        const box = (await slider.boundingBox())!
+        const at = (f: number): { x: number; y: number } => ({
+          x: box.x + box.width * f,
+          y: box.y + box.height / 2
+        })
+        await dragThrough(window, at(from), [at((from + to) / 2), at(to)])
+      }
+
+      // Brightness keeps focus after its drag, which is the whole fault.
+      await drag(brightness, 0.65, 0.8)
+      const brightened = await brightness.inputValue()
+      expect(brightened).not.toBe('0')
+      await drag(contrast, 0.65, 0.85)
+      await expect(contrast).not.toHaveValue('1')
+      await window.keyboard.press('Control+z')
+      await expect(contrast, 'one Ctrl+Z takes the whole Contrast drag back').toHaveValue('1')
+      await expect(brightness, 'the Brightness drag stands').toHaveValue(brightened)
+
+      // Reset, then a drag: two steps, so one Ctrl+Z keeps the Reset.
+      await gradeCard.getByRole('button', { name: 'Reset color' }).click()
+      await expect(brightness).toHaveValue('0')
+      await drag(brightness, 0.35, 0.2)
+      await expect(brightness).not.toHaveValue('0')
+      await window.keyboard.press('Control+z')
+      await expect(brightness, 'Ctrl+Z undoes the drag, not the Reset with it').toHaveValue('0')
+    } finally {
+      await app.close()
+    }
+  })
+
+  test('the preview stays in view while the side panels scroll, and Export stays reachable (T-116)', async () => {
+    test.setTimeout(120_000)
+    const { app, window } = await launchWithVideo('sticky')
+    try {
+      for (const size of [
+        { width: 1920, height: 1080 },
+        { width: 2560, height: 1440 }
+      ]) {
+        await window.setViewportSize(size)
+        const scrolled = await window.locator('main').evaluate((main) => {
+          main.scrollTop = main.scrollHeight
+          return main.scrollTop
+        })
+        expect(scrolled, `${size.height}: the side panels do scroll`).toBeGreaterThan(200)
+        const video = window.locator('video')
+        await expect(video).toBeInViewport({ ratio: 0.9 })
+        const exportButton = window.getByRole('button', { name: /^Export \d/ })
+        await exportButton.scrollIntoViewIfNeeded()
+        await expect(exportButton).toBeInViewport()
+        await window.locator('[data-tutorial="video-player"]').scrollIntoViewIfNeeded()
+        await window.screenshot({
+          path: path.join(SCREENSHOTS, `video-core-sticky-${size.height}.png`)
+        })
+      }
+    } finally {
+      await app.close()
+    }
+  })
+
   test('output preview: the platform select redraws the canvas', async () => {
     test.setTimeout(90_000)
     const { app, window } = await launchWithVideo('preview')
@@ -1741,6 +1862,30 @@ test.describe('Video Studio core editing surface', () => {
 
   // ───────────────────────── TextOverlayEditor (4q) ─────────────────────────
 
+  test('text overlays: a typed caption is one undo step, and Enter ends it (T-126)', async () => {
+    test.setTimeout(90_000)
+    const { app, window } = await launchWithVideo('overlay-undo')
+    try {
+      const card = overlayCard(window)
+      await card.getByRole('button', { name: '+ Add text' }).click()
+      const caption = card.getByPlaceholder('Caption')
+      const undo = window.getByRole('button', { name: 'Undo' })
+
+      await caption.selectText()
+      await caption.pressSequentially('GG')
+      await caption.press('Enter')
+      await caption.pressSequentially(' WP')
+      await expect(caption).toHaveValue('GG WP')
+
+      await undo.click()
+      await expect(caption).toHaveValue('GG')
+      await undo.click()
+      await expect(caption).toHaveValue('Your text here')
+    } finally {
+      await app.close()
+    }
+  })
+
   test('text overlays: add, edit every field, remove', async () => {
     test.setTimeout(90_000)
     const { app, window } = await launchWithVideo('overlays')
@@ -1770,21 +1915,26 @@ test.describe('Video Studio core editing surface', () => {
       const numbers = row.locator('input[type="number"]')
       await expect(numbers).toHaveCount(5)
       await numbers.nth(0).fill('72')
+      await numbers.nth(0).press('Enter')
       await expect(numbers.nth(0)).toHaveValue('72')
 
-      await row.getByPlaceholder('white or #ffcc00').fill('#ffcc00')
-      await expect(row.getByPlaceholder('white or #ffcc00')).toHaveValue('#ffcc00')
+      await row.getByLabel('Text color').fill('#ffcc00')
+      await expect(row.getByLabel('Text color')).toHaveValue('#ffcc00')
 
       await numbers.nth(1).fill('0.42')
+      await numbers.nth(1).press('Enter')
       await expect(numbers.nth(1)).toHaveValue('0.42')
       await numbers.nth(2).fill('0.66')
+      await numbers.nth(2).press('Enter')
       await expect(numbers.nth(2)).toHaveValue('0.66')
 
       // The two time fields round-trip through the store, which re-formats
       // them to two decimals — proof the value went through the clip.
       await row.getByRole('spinbutton', { name: 'Overlay start second' }).fill('0.4')
+      await row.getByRole('spinbutton', { name: 'Overlay start second' }).press('Enter')
       await expect(row.getByRole('spinbutton', { name: 'Overlay start second' })).toHaveValue('0.40')
       await row.getByRole('spinbutton', { name: 'Overlay end second' }).fill('1.6')
+      await row.getByRole('spinbutton', { name: 'Overlay end second' }).press('Enter')
       await expect(row.getByRole('spinbutton', { name: 'Overlay end second' })).toHaveValue('1.60')
 
       // A second overlay proves the list is per-clip, not a singleton.
@@ -1800,6 +1950,346 @@ test.describe('Video Studio core editing surface', () => {
       await card.locator('li').first().getByRole('button', { name: 'Remove overlay' }).click()
       await expect(card.locator('h3')).toHaveText('Text overlays (0)')
       await expect(card.locator('li')).toHaveCount(0)
+    } finally {
+      await app.close()
+    }
+  })
+
+  // ─────────────────────────── T-113 (wrong files) ──────────────────────────
+
+  test('T-113: "+ Add text" shows on the output preview, and only inside its time window', async () => {
+    test.setTimeout(90_000)
+    const { app, window } = await launchWithVideo('t113preview')
+    try {
+      const card = overlayCard(window)
+      await card.getByRole('button', { name: '+ Add text' }).click()
+      const drawn = window.locator('[data-preview-overlay]')
+      await expect(drawn).toHaveText('Your text here')
+      await expect(drawn).toBeVisible()
+      await expect(drawn).toHaveCSS('color', 'rgb(255, 255, 255)')
+      // The colour, font and position the export will use.
+      await card.getByLabel('Text color').fill('#ffcc00')
+      await expect(drawn).toHaveCSS('color', 'rgb(255, 204, 0)')
+      await card.locator('li select').selectOption('Impact')
+      await expect(drawn).toHaveCSS('font-family', /Impact/)
+      await expect(drawn).toHaveAttribute('style', /left: 10%; top: 60%/)
+      // Every control sits inside its card, at the narrowest side column too.
+      const row = await boxOf(card.locator('li'), 'overlay row')
+      for (const control of await card.locator('li input, li select, li button').all()) {
+        const box = await boxOf(control, 'overlay control')
+        expect(box.x + box.w).toBeLessThanOrEqual(row.x + row.w)
+      }
+      await card.scrollIntoViewIfNeeded()
+      await window.screenshot({ path: path.join(SCREENSHOTS, 'video-core-t113-editor.png') })
+      await drawn.scrollIntoViewIfNeeded()
+      await window.screenshot({ path: path.join(SCREENSHOTS, 'video-core-t113-preview.png') })
+      await card.getByRole('spinbutton', { name: 'Overlay start second' }).fill('1.5')
+      await card.getByRole('spinbutton', { name: 'Overlay start second' }).press('Enter')
+      await expect(drawn).toHaveCount(0)
+      await seekTo(window, 1.8)
+      await expect(drawn).toBeVisible()
+    } finally {
+      await app.close()
+    }
+  })
+
+  test('T-133: the crop guides shade what TikTok covers, and text left there is named before export', async () => {
+    test.setTimeout(120_000)
+    const { app, window } = await launchWithVideo('t133zones')
+    try {
+      const exportPanel = window.locator('[data-tutorial="video-export"]')
+      const tile = (label: string): Locator =>
+        exportPanel
+          .locator('label')
+          .filter({ has: window.getByText(label, { exact: true }) })
+          .getByRole('checkbox')
+      await tile('TikTok').check()
+      await tile('YouTube').uncheck()
+
+      const shade = window.locator('[data-ui-inset]')
+      await window.getByRole('checkbox', { name: 'Crop guides' }).check()
+      // One label on the top band, one on the bottom.
+      await expect(shade.locator('text')).toHaveText(['TikTok', 'TikTok'])
+      const picture = await videoContentBox(window)
+      const shaded = await boxOf(shade.locator('path'), 'shaded strips')
+      // The strips reach the bottom right corner of the centered 9:16 frame.
+      const frameW = (picture.h * 9) / 16
+      expect(shaded.h).toBeGreaterThan(picture.h - 2)
+      expect(shaded.w).toBeGreaterThan(frameW - 2)
+      expect(shaded.w).toBeLessThan(frameW + 2)
+      // T-137: the clear hole starts 6% down, so TikTok's top band is shaded.
+      const [, frameTop, holeTop] = /^M\S+ (\S+?)h.* M\S+ (\S+?)h/.exec(
+        (await shade.locator('path').getAttribute('d')) ?? ''
+      ) ?? ['', 'NaN', 'NaN']
+      expect(Number(holeTop) - Number(frameTop)).toBeCloseTo(picture.h * 0.06, 0)
+      await window.screenshot({ path: path.join(SCREENSHOTS, 'video-core-t133-shade.png') })
+
+      // Two platforms share one label per band.
+      await tile('YouTube Shorts').check()
+      await expect(shade.locator('text')).toHaveText(['TikTok, Shorts', 'TikTok, Shorts'])
+      await tile('YouTube Shorts').uncheck()
+
+      // With a crop, the 9:16 frame is cut from the crop, as the export cuts it.
+      const cropRow = window.locator('[data-tutorial="video-crop"]')
+      await window.getByRole('checkbox', { name: 'Crop', exact: true }).check()
+      await cropRow.getByRole('button', { name: '16:9', exact: true }).click()
+      await expect
+        .poll(async () => (await boxOf(shade.locator('path'), 'shaded strips')).h)
+        .toBeLessThan(picture.h * 0.8)
+      await window.getByRole('checkbox', { name: 'Crop', exact: true }).uncheck()
+
+      // A new overlay starts clear of the buttons, so Export asks nothing yet.
+      const card = overlayCard(window)
+      await card.getByRole('button', { name: '+ Add text' }).click()
+      await expect(window.locator('[data-preview-overlay]')).toHaveAttribute('style', /top: 60%/)
+      await card.getByLabel('Text position down, 0 to 1').fill('0.85')
+      await card.getByLabel('Text position down, 0 to 1').press('Enter')
+
+      await app.evaluate(({ dialog }, dir) => {
+        dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [dir] })
+      }, root)
+      await exportPanel.getByRole('button', { name: 'Export 1' }).click()
+      const modal = window.getByRole('dialog')
+      await expect(modal.getByRole('heading', { name: 'Some text sits under app buttons' }).last())
+        .toBeVisible()
+      await expect(modal.locator('li > div')).toHaveText([
+        '"Your text here" sits under TikTok\'s buttons.'
+      ])
+      await window.screenshot({ path: path.join(SCREENSHOTS, 'video-core-t133-preflight.png') })
+      await modal.getByRole('button', { name: 'Cancel', exact: true }).click()
+      await expect(window.getByRole('dialog')).toHaveCount(0)
+
+      // T-137: text near the top is under the title, and the dialog says so.
+      await card.getByLabel('Text position down, 0 to 1').fill('0.02')
+      await card.getByLabel('Text position down, 0 to 1').press('Enter')
+      await exportPanel.getByRole('button', { name: 'Export 1' }).click()
+      await expect(modal.getByRole('heading', { name: 'Some text sits under app titles' }).last())
+        .toBeVisible()
+      await expect(modal.locator('li > div')).toHaveText([
+        '"Your text here" sits under TikTok\'s title.'
+      ])
+      await modal.getByRole('button', { name: 'Cancel', exact: true }).click()
+      await expect(window.getByRole('dialog')).toHaveCount(0)
+
+      await tile('TikTok').uncheck()
+      await expect(shade).toHaveCount(0)
+    } finally {
+      await app.close()
+    }
+  })
+
+  test('T-142: on a "Facecam over gameplay" clip the guides are drawn on the two boxes, not a centre strip', async () => {
+    test.setTimeout(120_000)
+    const { app, window } = await launchWithVideo('t142stacked')
+    try {
+      const exportPanel = window.locator('[data-tutorial="video-export"]')
+      const tile = (label: string): Locator =>
+        exportPanel
+          .locator('label')
+          .filter({ has: window.getByText(label, { exact: true }) })
+          .getByRole('checkbox')
+      await tile('TikTok').check()
+      await tile('YouTube').uncheck()
+      await window.getByRole('checkbox', { name: 'Crop guides' }).check()
+      const ratios = window.locator('svg text').filter({ hasText: /^(9:16|1:1|4:5)$/ })
+      const legend = window.getByText('Guides follow the Facecam over gameplay layout')
+      await expect(ratios).toHaveCount(3)
+      await expect(legend).toHaveCount(0)
+
+      const card = window.locator('[data-tutorial="video-reframe"]')
+      await card.getByRole('button', { name: 'Facecam over gameplay' }).click()
+      await expect(ratios).toHaveCount(0)
+      await expect(legend).toBeVisible()
+
+      // Each outline sits on its box, and carries its slot's share of TikTok's bands.
+      for (const slot of ['facecam', 'gameplay'] as const) {
+        const box = await boxOf(window.locator(`.reframe-box-${slot}`), `${slot} box`)
+        const outline = await boxOf(window.locator(`[data-guide-slot="${slot}"] rect`), 'outline')
+        for (const side of ['x', 'y', 'w', 'h'] as const) {
+          expect(Math.abs(outline[side] - box[side])).toBeLessThan(3)
+        }
+      }
+      const bands = async (slot: string): Promise<{ top: number; bottom: number; right: number }> => {
+        const d = await window.locator(`[data-guide-slot="${slot}"] path`).getAttribute('d')
+        const n = (d ?? '').match(/-?\d+(\.\d+)?(e-?\d+)?/g)!.map(Number)
+        const [x, y, w, h, , clearX, clearY, clearW, clearH] = n as number[]
+        expect(clearX).toBeCloseTo(x!, 3)
+        return {
+          top: (clearY! - y!) / h!,
+          bottom: (y! + h! - clearY! - clearH!) / h!,
+          right: (w! - clearW!) / w!
+        }
+      }
+      // TikTok: 6% of the frame at the top is 18% of the top third; 20% at the
+      // bottom is 30% of the lower two thirds. Its buttons run down both.
+      const cam = await bands('facecam')
+      expect(cam.top).toBeCloseTo(0.18, 3)
+      expect(cam.bottom).toBeCloseTo(0, 3)
+      expect(cam.right).toBeCloseTo(0.12, 3)
+      const game = await bands('gameplay')
+      expect(game.top).toBeCloseTo(0, 3)
+      expect(game.bottom).toBeCloseTo(0.3, 3)
+      expect(game.right).toBeCloseTo(0.12, 3)
+      await expect(window.locator('[data-guide-slot] text')).toHaveText(['TikTok', 'TikTok'])
+      await window.locator('video').scrollIntoViewIfNeeded()
+      await window.screenshot({ path: path.join(SCREENSHOTS, 'video-core-t142-stacked.png') })
+
+      // Text at the top of the stacked frame is under TikTok's title.
+      const textCard = overlayCard(window)
+      await textCard.getByRole('button', { name: '+ Add text' }).click()
+      await textCard.getByLabel('Text position down, 0 to 1').fill('0.02')
+      await textCard.getByLabel('Text position down, 0 to 1').press('Enter')
+      await app.evaluate(({ dialog }, dir) => {
+        dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [dir] })
+      }, root)
+      await exportPanel.getByRole('button', { name: 'Export 1' }).click()
+      const modal = window.getByRole('dialog')
+      await expect(modal.locator('li > div')).toHaveText([
+        '"Your text here" sits under TikTok\'s title.'
+      ])
+      await modal.getByRole('button', { name: 'Cancel', exact: true }).click()
+      await expect(window.getByRole('dialog')).toHaveCount(0)
+
+      // A strip layout brings the ratio guides back.
+      await card.getByRole('button', { name: 'Center', exact: true }).click()
+      await expect(ratios).toHaveCount(3)
+      await expect(legend).toHaveCount(0)
+      await expect(window.locator('[data-guide-slot]')).toHaveCount(0)
+    } finally {
+      await app.close()
+    }
+  })
+
+  test('T-113: typing a number into a field never rewrites it mid-typing', async () => {
+    test.setTimeout(90_000)
+    const { app, window } = await launchWithVideo('t113numbers')
+    try {
+      const card = overlayCard(window)
+      await card.getByRole('button', { name: '+ Add text' }).click()
+      const size = card.getByRole('spinbutton', { name: 'Text size' })
+      const field = card.locator('li input[type="number"]').first()
+      await field.press('Control+a')
+      await field.pressSequentially('64')
+      await expect(field).toHaveValue('64')
+      await field.press('Tab')
+      await expect(size).toHaveValue('64')
+      // Below the floor: clamped when the field is left, not while typing.
+      await size.press('Control+a')
+      await size.pressSequentially('3')
+      await expect(size).toHaveValue('3')
+      await size.press('Tab')
+      await expect(size).toHaveValue('8')
+      const start = card.getByRole('spinbutton', { name: 'Overlay start second' })
+      await start.press('Control+a')
+      await start.pressSequentially('0.5')
+      await expect(start).toHaveValue('0.5')
+      await start.press('Enter')
+      await expect(start).toHaveValue('0.50')
+    } finally {
+      await app.close()
+    }
+  })
+
+  test('T-113: selecting a clip jumps to its In, and Play clip stops at its Out', async () => {
+    test.setTimeout(90_000)
+    const { app, window } = await launchWithVideo('t113clip')
+    try {
+      const player = window.locator('[data-tutorial="video-player"] [tabindex="0"]')
+      await seekTo(window, 0.4)
+      await player.focus()
+      await window.keyboard.press('i')
+      await seekTo(window, 1.0)
+      await player.focus()
+      await window.keyboard.press('o')
+      await clipListCard(window).getByRole('button', { name: '+ Add clip' }).click()
+      await seekTo(window, 1.6)
+      await window.getByRole('button', { name: 'Select clip Clip 1' }).click()
+      await expect.poll(async () => (await videoState(window)).t).toBeCloseTo(0.4, 1)
+
+      // Started with the mouse, Space still pauses it rather than restarting.
+      await window.getByRole('button', { name: 'Play clip' }).click()
+      await expect.poll(async () => (await videoState(window)).paused).toBe(false)
+      await window.keyboard.press('Space')
+      await expect.poll(async () => (await videoState(window)).paused).toBe(true)
+
+      await window.getByRole('button', { name: 'Play clip' }).click()
+      await expect.poll(async () => (await videoState(window)).paused).toBe(false)
+      await expect.poll(async () => (await videoState(window)).paused, { timeout: 10_000 }).toBe(true)
+      expect(Math.abs((await videoState(window)).t - 1.0)).toBeLessThan(0.1)
+    } finally {
+      await app.close()
+    }
+  })
+
+  test('T-113: Space, I, O and frame keys work from anywhere in the studio, not only the player', async () => {
+    test.setTimeout(90_000)
+    const { app, window } = await launchWithVideo('t113keys')
+    try {
+      const blur = (): Promise<void> =>
+        window.evaluate(() => (document.activeElement as HTMLElement | null)?.blur())
+      await seekTo(window, 0.4)
+      await blur()
+      await window.keyboard.press('i')
+      // The readouts truncate to a tenth, so allow that much.
+      const marker = async (i: 0 | 2, at: number): Promise<number> =>
+        Math.abs((await timelineReadouts(window))[i] - at)
+      await expect.poll(() => marker(0, 0.4)).toBeLessThan(0.15)
+      await seekTo(window, 1.2)
+      await blur()
+      await window.keyboard.press('o')
+      await expect.poll(() => marker(2, 1.2)).toBeLessThan(0.15)
+      const parked = await seekTo(window, 0.8)
+      await window.keyboard.press('.')
+      await expectLanded(window, parked + 1 / FIXTURE_FPS, '. from the page body')
+      await window.keyboard.press('Space')
+      await expect.poll(async () => (await videoState(window)).paused).toBe(false)
+      await window.keyboard.press('Space')
+      await expect.poll(async () => (await videoState(window)).paused).toBe(true)
+      // Typing is typing: the same keys in a text field stay in the field.
+      await overlayCard(window).getByRole('button', { name: '+ Add text' }).click()
+      const caption = overlayCard(window).getByPlaceholder('Caption')
+      const before = await timelineReadouts(window)
+      await caption.fill('')
+      await caption.pressSequentially('i o . ,')
+      await expect(caption).toHaveValue('i o . ,')
+      expect(await timelineReadouts(window)).toEqual(before)
+      expect((await videoState(window)).paused).toBe(true)
+      // And an open dialog owns the keyboard.
+      await window.locator('h1').click()
+      await window.keyboard.press('?')
+      await expect(window.getByRole('dialog')).toBeVisible()
+      await window.keyboard.press('i')
+      expect(await timelineReadouts(window)).toEqual(before)
+    } finally {
+      await app.close()
+    }
+  })
+
+  test('T-113: the trim handles are sliders — arrows step a frame, Shift a second, Home/End to the limit', async () => {
+    test.setTimeout(90_000)
+    const { app, window } = await launchWithVideo('t113trim')
+    try {
+      const start = window.getByRole('slider', { name: 'Trim start' })
+      const end = window.getByRole('slider', { name: 'Trim end' })
+      const now = async (l: Locator): Promise<number> =>
+        Number(await l.getAttribute('aria-valuenow'))
+      await start.focus()
+      await window.keyboard.press('ArrowRight')
+      await expect.poll(() => now(start)).toBeCloseTo(1 / FIXTURE_FPS, 2)
+      await window.keyboard.press('Shift+ArrowRight')
+      await expect.poll(() => now(start)).toBeCloseTo(1 / FIXTURE_FPS + 1, 2)
+      await window.keyboard.press('Home')
+      await expect.poll(() => now(start)).toBe(0)
+      await window.keyboard.press('End')
+      await expect.poll(() => now(start)).toBeCloseTo(FIXTURE_SECONDS - 0.1, 2)
+      await window.keyboard.press('Home')
+      await end.focus()
+      await window.keyboard.press('ArrowLeft')
+      await expect.poll(() => now(end)).toBeCloseTo(FIXTURE_SECONDS - 1 / FIXTURE_FPS, 2)
+      await window.keyboard.press('Home')
+      await expect.poll(() => now(end)).toBeCloseTo(0.1, 2)
+      await window.keyboard.press('End')
+      await expect.poll(() => now(end)).toBeCloseTo(FIXTURE_SECONDS, 1)
     } finally {
       await app.close()
     }

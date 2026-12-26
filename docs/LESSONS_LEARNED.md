@@ -14,6 +14,973 @@ Entries are grouped by date. Most recent first.
 
 ---
 
+## 2026-12-22 — T-142: the crop guides drew a centre strip no vertical file would use
+
+**Symptoms.** With "Facecam over gameplay" set, "Crop guides" still drew the centre 9:16 strip and shaded the
+app's buttons inside it, far from where the webcam and the game end up.
+
+**Root cause.** T-138 gave the renderers and the advice one predicate, but the guides were not on the list:
+`SafeZoneOverlay` only knew aspect shapes and a crop.
+
+**Fix.** `stackedGuideFrames` (`shared/safeZone.ts`) maps the platforms' bands on the stacked frame onto the
+two boxes: top on the facecam, bottom on the gameplay, the button column down both, as the pre-flight judges
+it. The overlay draws those in place of the ratio guides, with a line under the player saying so. The
+pre-flight already judged text on the output frame, which is the stacked frame; a test now holds that.
+
+**Test.** `safeZone.test.ts` "stackedGuideFrames (T-142)", `ExportPanel.test.ts` "stacked frame" case,
+`video-core.spec.ts` "T-142: ..." (red before: 3 ratio guides where 0 were expected).
+
+**Lesson.** **A preview is one of the renderers.** When a choice changes what file is made, the guides drawn
+before export have to follow it too.
+
+---
+
+## 2026-12-22 — T-143: the live preview while recording was black
+
+**Symptoms.** During a take the screen and webcam areas were empty, so the streamer could not see what was
+being captured.
+
+**Root cause.** `startRecording` set `srcObject` through refs to `<video>` elements that only render once
+`phase === 'recording'`, which it sets afterwards. Both refs were null, and `if (ref.current)` skipped the
+work without a word. The E2E counted the `<video>` element and never asked whether it showed anything.
+
+**Fix.** Each preview has a stable callback ref that feeds it the stream when it mounts. The webcam preview
+renders only when the webcam is really in the take, and a camera that opens but cannot join is switched off
+there and then instead of staying on until Stop.
+
+**Test.** `record.spec.ts` "with the webcam on, the screen and the webcam are both on screen while recording
+(T-143)" and "a webcam that cannot join the take ... (T-143)"; the preview checks in the T-42 no-camera and
+WebM tests.
+
+**Lesson.** **A null check on a ref hides a timing bug. Attach to an element when it appears, and test what
+it shows, not that it exists.**
+
+## 2026-12-22 — T-139: the watermark's default corner was under every short-form app's buttons
+
+**Symptoms.** A bottom-right watermark, the default, was hidden by the caption and action column on TikTok,
+Reels and Shorts.
+
+**Root cause.** The watermark sat 20 px from the frame's edges on every output. T-133 taught the preview and
+pre-flight what the apps cover, but the one mark the app places itself never read it.
+
+**Fix.** `watermarkOffset` (`shared/safeZone.ts`) adds the platform's insets to the 20 px on the chosen
+corner's two sides. Exports, Clip Kit and custom 9:16 presets built on a short-form platform use that
+platform's figures. Reframe's file goes to any of the three, so it clears the widest band of each. GIFs and
+wide outputs are unchanged.
+
+**Test.** `safeZone.test.ts` "watermarkOffset (T-139)", `clipKitWatermark.test.ts`, `media.spec.ts`
+"... clear of the caption and buttons (T-139)" and the Reframe one (win32-gated, drawtext). Both were red
+on Linux against the old corner through a drawtext-capable system ffmpeg (`FFMPEG_BIN`).
+
+**Lesson.** **When the app learns where something is hidden, check what the app itself puts there.**
+
+## 2026-12-22 — T-138: the stacked layout was built in Reframe and lost on the TikTok button
+
+**Symptoms.** A clip set to "Facecam over gameplay" exported stacked only from the Reframe panel. Export to
+TikTok, Reels or Shorts, and the Clip Kit's vertical files, cut a centre strip. The export grid also called
+the clip "Wrong shape" for those platforms, and the pre-flight warned the shapes cut each other down.
+
+**Root cause.** The layout is a property of the clip (`reframeLayout`), but only the Reframe job read it.
+
+**Fix.** `usesStackedLayout(clip, aspect)` (`shared/reframeLayout.ts`) is the one answer to "is this file
+the two boxes": the layout is chosen and the shape is 9:16. `buildStackedFilter` moved to `filters.ts` and
+both Reframe and `runExportJob` call it, with captions after the stack. The preview, the grid's verdict
+(which judges the gameplay box for softness) and the pre-flight ask the same helper. Compile does not use
+the layout, so its line still judges the crop.
+
+**Test.** `media.spec.ts` "Platform exports keep the stacked layout" (red on the strip path:
+`red at 8,8: expected 0 to be greater than 200`; the kit's six files), `reframeLayout.test.ts`,
+`reframe.test.ts`, `presets.test.ts`, `ExportPanel.test.ts`, and the `video-pipelines.spec.ts` facecam case,
+which now also presses Export for TikTok and reads the pixels.
+
+**Lesson.** **A choice saved on the clip applies to every button that renders the clip.** When adding one,
+list the renderers and the advice written about them, and give them one predicate.
+
+---
+
+## 2026-12-22 — T-132: stopping a take or saving a moment meant leaving the game
+
+**Symptom.** Stop lived in a window that was behind the game, and there was no way to say "that was good"
+until the take was over and had to be scrubbed from the start.
+
+**Fix.** Main holds two global shortcuts for exactly as long as a recorder runs. The renderer owns the
+MediaRecorder, so the stop key only asks it to stop, and it tells main when the recorder has ended
+(`recording:ended`), which covers every way a take can end. Marker times stay with the take and are written
+to `<file>.markers.json` on save. The sidecar follows Rename and "Save as…", and a save with no markers
+deletes any leftover one. Video Studio offers clips for the markers no clip holds yet (`shared/markers.ts`).
+
+**Tests.** `markers.test.ts`, "recording hotkeys and markers (T-132)" in `recordingStream.test.ts`, the
+sidecar cases in `recordings.test.ts`, "addMarkerClips" in `videoStore.test.ts`, two E2E in
+`record.spec.ts`.
+
+**Lesson.** **A file kept beside another file is part of it.** Every place that renames, moves or replaces
+the first has to do the same to the second, or an old sidecar attaches itself to a new recording that
+reuses the name.
+
+## 2026-12-22 — T-137: the guides called the top of a Short clear, and under-shaded its bottom
+
+**Symptoms.** A title placed at the top of a Short, inside the area "Crop guides" left clear, ended up under
+the app's own title bar. Shorts' title, channel and Subscribe button covered well above the shaded strip.
+
+**Root cause.** `PLATFORM_UI_INSETS` had no `top` at all, and Shorts' 18% bottom / 12% right were set in the
+T-133 ticket without being compared with any safe-zone checker.
+
+**Fix.** The table gains `top`; Shorts is 15% top, 30% bottom, 16% right; TikTok's and Reels' top bands are
+6% and 11%. `platformUiUnder` says whether text is under the title, the buttons or both, and the pre-flight
+words it that way. With the larger Shorts strip the old "+ Add text" position (70% down) was itself
+flagged, so new text now starts at 60% (`NEW_OVERLAY_Y`).
+
+**Test.** `safeZone.test.ts` "platform UI insets (T-133)", `ExportPanel.test.ts` "T-137" cases and the
+new-overlay position case, `video-core.spec.ts` "T-133: ...".
+
+**Lesson.** **A guide that under-shades is worse than none**, because the person trusts the clear area. Check
+figures that no platform publishes against more than one outside source, and re-check the app's own
+defaults whenever the figures move.
+
+---
+
+## 2026-12-22 — T-136: the file size readout encoded the whole picture on the UI thread
+
+**Symptoms.** On a big document at 2x or 3x, the app stuttered a moment after every edit pause, while the
+person was still working.
+
+**Root cause.** T-134 measured with `toDataURL`, which renders and encodes before it returns, and did it
+twice when the JPG alternative was also measured.
+
+**Fix.** The card renders once with `stage.toCanvas` and encodes with `canvas.toBlob`, reading
+`blob.size`. `latestOnly` runs one measurement at a time and drops any that the canvas or settings have
+replaced; a thumbnail's JPG figure is encoded after its PNG, off the same render. Export itself still uses
+`toDataURL`. The render (not the encode) is still on the UI thread.
+
+**Test.** `ExportDialog.test.ts` "measureExport" (blob bytes, one encode at a time) and "latestOnly"
+(stale, cancelled and failed jobs).
+
+**Lesson.** **Background work nobody asked for must not block the person who is working.** Reach for the
+asynchronous form of an API, and once it is asynchronous, decide what happens to the answer that arrives
+late.
+
+---
+
+## 2026-12-22 — T-134: the export never said how big the file would be, and YouTube said no afterwards
+
+**Symptoms.** A 1280x720 thumbnail saved as PNG was often over 2 MB. The first anyone heard of it was
+YouTube refusing the upload.
+
+**Root cause.** The Export card stated the pixel size (T-91) and nothing about bytes, and PNG is the
+default.
+
+**Fix.** The card encodes what Export would write, with the same capture and options, 300 ms after the
+canvas or the settings stop changing, and shows the size. A thumbnail-shaped PNG over 2,000,000 bytes
+quotes a real 90% JPG encode and offers "Use JPG"; a JPG still over the limit says to lower Quality or
+Scale. A size measured under other settings is never shown, a failed capture shows none, and Export is
+never blocked. A picture decodes after its layer is added, so Canvas.tsx announces it
+(`PICTURE_READY_EVENT`) and the card measures again.
+
+**Test.** `ExportDialog.test.ts` (byte count, wording, threshold); image.spec.ts "T-134: the dialog says
+the file size…" (nudge, Use JPG, written file within 10% of the readout).
+
+**Lesson.** **If the destination has a limit, say where the file stands before it is written.** And a
+value read off a canvas goes stale without the document changing: listen for what actually repaints it.
+
+## 2026-12-22 — T-129: every 9:16 strip cut the webcam in half, so a gaming clip needs two pictures, not one
+
+**Symptoms.** A streamer with a corner webcam could not make a vertical clip that kept both their face and the game:
+Left, Center and Right each take one full-height strip.
+
+**Fix.** A fourth Reframe layout, "Facecam over gameplay". Two boxes on the player, held to their slot shapes, are
+stored on the clip (`reframeLayout`; absent means a strip, and choosing a strip keeps the boxes). `buildStackedFilter`
+cuts, scales and `vstack`s them into 1080x1920, then hands the stacked frame to `buildVideoFilter`, so text and the
+watermark keep their place on the output and colour, speed and effects cover both halves.
+
+**Test.** `media.spec.ts` "Reframe stacks the facecam over the gameplay" (red on the strip path:
+`red at 8,8: expected 0 to be greater than 200`), `reframe.test.ts`, `reframeLayout.test.ts`, and the
+`video-pipelines.spec.ts` T-129 case, which drags both boxes and reads the exported pixels.
+
+**Lesson.** **Composite first, decorate second.** Running the clip's recipe on the composed frame reused the one
+builder; running it on the source would have cropped the text the user had placed for the output.
+
+---
+
+## 2026-12-22 — T-133: the app put new text where TikTok covers it, and the crop guides ignored the crop
+
+**Symptoms.** "+ Add text" placed the caption at 85% down, under the caption and buttons TikTok, Reels and
+Shorts draw. Nothing on screen or at export said so. With a manual crop, "Crop guides" still cut each shape
+from the whole picture, so they marked a frame the export would not make.
+
+**Root cause.** The guides only knew aspect shapes, and computed them with `computeCropBox` on the picture.
+T-83 moved export, preview and pre-flight to "crop first, then shape"; the guides were not moved with them.
+
+**Fix.** `PLATFORM_UI_INSETS` (`shared/safeZone.ts`) is the one table of covered strips. The guides shade the
+ticked short-form platforms' strips and use `outputSourceRect`, so they follow the crop. The export pre-flight
+names each text overlay that reaches into a strip. New overlays start at 70% down.
+
+**Tests.** `safeZone.test.ts` "platform UI insets (T-133)", `ExportPanel.test.ts` "text under app buttons",
+`video-core.spec.ts` "T-133: ..." (red before: no shading; with only the crop fix removed, the shaded height
+stayed 240 where less than 192 was expected).
+
+**Lesson.** **A default position is advice.** The app must not place something where its own check, or the
+platform it is made for, will hide it. When one surface moves to a new frame of reference (the crop), move
+every surface that draws that frame.
+
+**Disposition.** The inset figures are approximations for organic posts, not numbers the platforms publish;
+their ad guidance reserves more. Text width comes from the canvas's font metrics. The watermark is not
+checked, and Clip Kit asks no pre-flight question (T-85).
+
+## 2026-12-22 — T-130: a Save dialog stood between Stop and the next take
+
+**Symptom.** Every Stop opened a dialog: type a name, pick a folder, then wait. Someone who had just
+clipped something mid-stream had to do paperwork before getting on with the show.
+
+**Cause.** The only destination the save path knew was the one a dialog returned.
+
+**Fix.** `recording:finalize` takes a `mode`. `auto` (Stop and Retry) writes into the recordings folder
+under a free name; `saveAs` asks. One card shows the file just saved, or the newest one in the folder.
+Renaming or moving a file that a studio has open repoints the studio (`followRecording.ts`), and is
+refused while a job is still reading it.
+
+**Tests.** `recordings.test.ts`, "saving into the recordings folder (T-130)" in `recordingStream.test.ts`,
+three E2E in `record.spec.ts` (seen failing against the dialog build first).
+
+**Lesson.** **Once the app chooses where a file goes, the app owns what a dialog used to guarantee:** no
+overwrite, a visible path, a way to move it, and no half-written file left behind by a quit. A test that
+records real media must also seed the destination, or it writes into the developer's own Videos folder.
+
+## 2026-12-22 — T-131: a clip went out at whatever level the stream was
+
+**Symptoms.** A clip cut from a quiet stream was posted quiet. Platforms even things out late, so the first
+second was lost.
+
+**Root cause.** Video export had one `-af`, for the speed change, and nothing set the loudness. Only Audio
+Studio could.
+
+**Fix.** An "Even volume" box in the Export panel, followed by Clip Kit and Compile. Until the user sets it,
+it is on when every ticked platform is taller than wide. `buildExportAudioFilter` writes the single `-af`:
+speed, then `loudnorm=I=-14:TP=-1.5:LRA=11`. `-ar 48000` goes with it, because loudnorm hands on 192 kHz
+audio. Compile levels each segment before its fades. Reframe and GIF are unchanged.
+**T-140 (follow-up).** Reframe writes a vertical file with sound and was left at stream level. It now builds
+the same `-af` from the same box. A feature that says "every export" needs a list of every writer of sound.
+Test: the same describe block, "Reframe with Even volume ..." (red: -30.7 LUFS).
+**T-141 (follow-up).** With no saved choice the box follows the ticked platforms, and a new clip ticks
+YouTube, so Reframe's short-form-only file went out at stream level. `readEvenVolume` now takes what the
+file is for; a saved choice still wins. The panel says which it will be and has one button to change it
+("Keep original sound" / "Level the sound"), saving the same choice as Export's box.
+**A shared default has to ask what each writer makes.** Tests:
+`readEvenVolume.test.ts`, video-pipelines.spec.ts "reframe: the three positions ..." (red: 44100 Hz).
+
+**Test.** `tests/integration/media.spec.ts` "Even volume on video export (real ffmpeg, T-131)" measures a
+-30 LUFS tone through export, a 2x export, a Clip Kit job and Compile. `filters.test.ts`,
+`presets.test.ts`, `videoCropPayload.test.ts`, `export.spec.ts`.
+
+**Lesson.** **A filter can change more than the thing it is named for.** loudnorm also changes the sample
+rate. Probe the output's other properties, not only the one the filter was added for.
+
+## 2026-12-22 — T-103: the template's own stand-in words shipped without a word, and there was no way to say what exports
+
+**Symptoms.** A thumbnail posted with "YOUR TITLE HERE" on it; an overlay with "Your Name". A safe-area
+frame or a reference a streamer wanted in the file could only be got there by deleting and redrawing it.
+
+**Root cause.** The hint rule (T-91) knew two kinds of layer, guidance and design. Stand-in copy is a
+third: it belongs in the file once it is the user's, and nothing recorded that it was not yet. And `hint`
+was an internal flag with no control.
+
+**Fix.** `BaseLayer.sample` marks stand-in copy in the template and asset data; retyping the words clears
+it. Export (and Thumbnail variants) names the layers that still hold it, and the button reads "Export
+anyway" — a heads-up, never a disabled control. Properties has "Include in export" on every layer.
+Choosing it sets `hintChosen`, so the older rule "retyping a hint clears it" cannot put back a layer the
+user left out.
+
+**Tests.** `canvas.test.ts`, `canvasStore.test.ts`, `templateTruth.test.ts` (every template text line is a
+hint, a sample, or listed as ready to post), `ProjectIO.test.ts`, three E2E in `image.spec.ts`.
+
+**Lesson.** **A rule that rewrites a flag automatically must know when the person has set that flag
+themselves.** The moment an inferred state gets a control, the inference has to give way to it.
+
+**Disposition.** Projects saved before this change carry no `sample` flag, so their untouched template
+copy raises no notice; pre-round-55 mood-board references carry no `hint` and still export (they cannot be
+told apart from the user's own pictures). No migration; "Include in export" is the way to leave one out.
+
+### Follow-up — the tag on a layer the person excluded
+- The layer list called a user-excluded ordinary layer a "hint" (an image a "reference"), the
+  template vocabulary. `hintTag` reads `hintChosen` and says only "won't export" for those: the
+  person knows what the layer is; the tag's job is the fact.
+
+## 2026-12-22 — T-128: one field's blur ended another control's drag, so Ctrl+Z gave back half of it
+
+**Symptoms.** In Video Studio, click into the clip-name box, then drag the speed slider: one Ctrl+Z left the speed
+part-way through the drag (2.55x, not 1x).
+
+**Cause.** `endGesture` cleared the one `historyKey` whoever called it. A slider fires its first `input` before the
+focused control blurs, so that blur ended the drag that had just started. T-78 and T-125 moved single panels off
+blur; the clip list, timeline and text overlay editor still had it.
+
+**Fix.** `endGestureFor` in `src/shared/undoHistory.ts` ends a gesture only when the caller's key matches, and all
+three stores' `endGesture` go through it. Each blur and Enter names its own key (`historyKeys` in `videoStore.ts`).
+A call with no key still ends anything: that is a pointer or key release. Because the store now takes an argument,
+release handlers are written `() => endGesture()`; passing `endGesture` straight to a handler would hand it the
+event as a key, and the release would end nothing.
+
+**Test.** `undoHistory.test.ts` and `videoStore.test.ts` (T-128), `video-core.spec.ts` "a speed drag begun from the
+name field is one undo step"; red first.
+
+**Lesson.** When a shared function is called by many controls, make the caller say which one it is. Fixing the call
+sites one at a time left the next one broken.
+
+## 2026-12-22 — T-126: typing a layer name took one Ctrl+Z per letter
+
+**Symptoms.** In Stream Graphics, typing "Intro" into the layer name left five undo steps. Every typed field in the
+Properties panel did the same.
+
+**Cause.** T-78 taught the store to coalesce under a history key, but only the slider passed one. In Video Studio
+the caption already coalesced, but one key covered a whole overlay and Enter never ended it.
+
+**Fix.** Each typed field passes `layerId:field` and ends it on blur or Enter (not Enter in the multi-line Text
+box, where it types a line). The end is scoped (`endFieldGesture`), so a late blur cannot split the slider drag
+that just started, and changing the selection closes the edit even if the field unmounted without blurring.
+Video overlay keys now name the field too.
+
+**Test.** `canvasStore.test.ts`, `videoStore.test.ts`, `image.spec.ts` "a typed layer name is one undo step",
+`video-core.spec.ts` "a typed caption is one undo step, and Enter ends it"; red first.
+
+**Lesson.** **A test of undo has to know whose undo answered.** Ctrl+Z inside a text box is Chromium's own field
+undo, which spans fields and put the name back on the broken build. Assert on the app's history from outside a
+text field.
+
+## 2026-12-22 — T-76: saving a picture already on the board said "Saved to" without saving
+
+**Symptoms.** A second Save of the same search result toasted `Saved to "X"`; nothing was written. It also
+left an undo step that undid nothing and emptied Redo.
+
+**Cause.** `addToCollection` returned the board whether or not it added the picture, so the dedupe was
+invisible to its caller and the panel and the store both assumed a write.
+
+**Fix.** `moodboard:addItem` returns `{ collection, added }` (null still means no board). A duplicate toasts
+`Already on "X"` and pushes no undo step. A flag rather than an item count compared in the renderer: main
+decides it under the board's write lock, so two quick clicks cannot both read as added.
+
+**Test.** `moodboard.test.ts` (two simultaneous saves), `referencesStore.test.ts` (no step, Redo kept),
+`references.spec.ts` "saving a result with no board yet..." (both toasts, one item); all red first.
+
+**Lesson.** **A call that may decline to write has to say so.** A "no-op" return shaped like success turns
+every message and undo step downstream into a false claim.
+
+## 2026-12-22 — T-125: a colour slider drag split into two undo steps, so Ctrl+Z gave back half of it
+
+**Symptoms.** In Video Studio, drag Brightness, then click-drag Contrast: one Ctrl+Z left Contrast part-way through
+the drag.
+
+**Cause.** The grade panel ended the gesture on `onBlur`. The second slider fires its first `input` before the
+focused one blurs. T-78 fixed this for audio and images and left the video panel. The blur was also hiding a second
+fault: all four sliders and "Reset color" shared the key `grade:<clip>`.
+
+**Fix.** The panel ends a gesture on pointer-up and key-up only. Each slider has its own key and Reset has none, so
+neither can be merged into a neighbour's step when no release reaches the panel.
+
+**Test.** `video-core.spec.ts` "dragging one grade slider right after another, or after Reset, is one undo step
+(T-125)" (red against the blur version: Contrast Expected "1", Received "1.17"); `videoStore.test.ts` "gives each
+grade slider its own step, and Reset another" (red: expected 2 to be 3).
+
+**Lesson.** A drag test must press the track away from the thumb. A press on the thumb changes nothing until after
+focus has moved, and the test passes against the broken code.
+
+## 2026-12-22 — T-78: one slider drag filled the undo stack, and Ctrl+Z after it did nothing
+
+**Symptoms.** In Audio Studio and Stream Graphics, one drag of a slider recorded a step per input event, so Ctrl+Z
+moved the value one notch.
+
+**Cause.** `patchChain`, `setSecondaryTrack` and `updateLayer` pushed history on every call. Two more faults sat
+behind that. A slider keeps focus after a drag, and `undoRedoIntent` ignored Ctrl+Z from every `INPUT`, so the
+keystroke right after a drag was dead. And closing the gesture on `onBlur` split drags: dragging slider B while
+slider A has focus fires B's first `input` BEFORE A's `blur`, so A's blur closed B's gesture.
+
+**Fix.** `recordStep` in `src/shared/undoHistory.ts` is the one history push for video, audio and canvas. Sliders
+pass a key and call `endGesture` on pointer-up and key-up, not on blur. The hotkey guard now yields only to typed
+fields; sliders, tick boxes and radios have no undo of their own.
+
+**Test.** `audioStore.test.ts`, `canvasStore.test.ts`, `useUndoRedoHotkeys.test.ts` (red before the fix);
+`audio.spec.ts` "dragging any mix slider is one undo step" (red with `onBlur` still wired: Expected "12",
+Received "26") and `image.spec.ts` "one drag of the opacity slider is one undo step".
+
+**Lesson.** A gesture ends when its own control is released, not when some other control loses focus. Test
+coalescing by dragging one control right after another, not each on a fresh panel.
+
+## 2026-12-22 — T-127: Ctrl+V still added a layer behind a dialog or coachmark
+
+**Symptoms.** With a tour or a dialog open over Stream Graphics, pasting a picture dropped a new layer on the
+canvas behind the scrim.
+
+**Root cause.** The T-68 and T-75 guards went on the `keydown` handlers. Paste arrives as a `paste` event, on
+its own window listener in `ImportPanel.tsx`, which asked nothing.
+
+**Fix.** The listener returns early when `hasDialogClaim()` is true, before it reads the clipboard, so pasting
+text into a dialog's own field still works.
+
+**Test.** `tests/e2e/image.spec.ts` "T-127: Ctrl+V adds no layer under a tutorial coachmark or dialog, and
+pastes once it closes". Red before the fix: `Layers (2)image.pngText` where the test wanted `Layers (1)`.
+
+**Lesson.** A guard on keyboard shortcuts does not cover the other events a key can raise. When guarding a
+studio against dialogs, check every window-level listener (`paste`, `drop`), not only `keydown`.
+
+## 2026-12-22 — T-75: studio hotkeys reached the canvas under a tutorial coachmark
+
+**Symptoms.** With a tour open over Stream Graphics, Delete removed the selected layer behind the scrim,
+R/O/L/P switched the tool and Ctrl+Z rolled the document back.
+
+**Root cause.** The T-68 guard asked `isModalOpen()`, and the coachmark is deliberately not a `Modal` so that
+`?` stays live during a tour (T-72). One count was answering two questions.
+
+**Fix.** `hasDialogClaim()` in `hooks/useFocusTrap.ts` reads the claim stack, which includes the coachmark.
+The three studios' key handlers and `useUndoRedoHotkeys` ask it. `?` keeps its own rule.
+
+**Test.** `tests/e2e/image.spec.ts` "T-75: studio hotkeys are inert under an open tutorial coachmark". Red before
+the fix: `Layers (1)` where the test wanted `Layers (2)`.
+
+**Lesson.** An exemption made for one key should not be inherited by every other reader of the same guard.
+When a new kind of dialog is added, the question to ask is which claim each window handler reads.
+
+## 2026-12-22 — T-77: a dialog left the whole studio readable behind it
+
+### Bug (T-77) — `aria-modal` hid nothing from a screen reader
+
+- **Root cause.** Every dialog said `aria-modal="true"` and relied on it.
+  Chromium does not enforce that for a screen reader's browse cursor, so the
+  Tab trap held the keyboard inside the dialog while the reader could still
+  walk into the studio behind the scrim.
+- **Fix.** The claim stack in `hooks/useFocusTrap.ts` sets `inert` on `#root`
+  while any claim is live. `Modal`, the coachmark and the toaster portal to
+  `document.body` so they stay outside it.
+- **Test.** `useFocusTrap.test.ts` "the app behind a dialog is inert" (two
+  claims, released in both orders; red: `expected false to be true`).
+  `home-chrome.spec.ts` "T-77 the app behind a dialog or coachmark is inert"
+  reads Chromium's accessibility tree through the lifecycle.
+- **Lesson.** **An ARIA attribute describes; it does not enforce.** When the
+  platform has the enforcing version (`inert`), use it, and drive it from the
+  one place that already knows whether any dialog is open.
+
+---
+
+## 2026-12-22 — T-124: the GIF still ignored the clip's colour grade and text
+
+**Symptoms.** A graded or captioned clip exported as a plain GIF. Auto zoom, hype shake and the watermark were
+missing too.
+
+**Cause.** T-120 moved Compile and Reframe onto `buildVideoFilter` and left `buildGifFilter` with its own chain
+(speed, crop, scale). The GIF request carried four fields picked off the clip.
+
+**Fix.** The GIF receives the clip and the watermark. `buildGifFilter` is `buildVideoFilter` with a GIF-shaped
+preset (chosen width, height from the crop's shape, panel fps), then `fps` and the palette stages. The panel's
+speed replaces the clip's, applied once. Overlay `sizePx` is output pixels on a 1080p-class frame, so it is scaled
+by the GIF's short side over 1080; unscaled, a 48 px caption on a 480 px GIF is four times too big.
+
+**Test.** `media.spec.ts` "a GIF runs the clip the user built" (red before the fix: `the graded GIF is still
+coloured: expected 191 to be less than 12`; the text and watermark pixels are win32-gated), `gif.test.ts`,
+`videoCropPayload.test.ts` for the IPC gate.
+
+**Lesson.** When runners are moved onto one builder, move all of them, and check what each size in the recipe is
+measured in before drawing it on a smaller frame.
+## 2026-12-22 — T-116: the accessibility pass across the whole renderer
+
+### Bug (T-116) — light-blue controls, invisible focus, state told by colour, fields with no name
+
+- **Bug.** Checkboxes, sliders and scrollbars were Chromium light blue on the dark theme; most buttons had no
+  focus ring and the filled button's was accent on accent; fields on cards had no visible edge; chosen
+  buttons differed only by colour; 11 fields and one focusable area had no name; six-plus hand-drawn progress
+  bars were mostly silent to a screen reader; "Show in folder" vanished on a timer; hover-only actions were
+  invisible when tabbed to; dialogs announced two headings.
+- **Root cause.** Every panel wrote its own field, bar and state classes, and nothing read them as a set.
+  A guide line said focus rings were "baked into `.btn-*`", which covered neither raw buttons nor fields.
+- **Fix.** One place for each: `color-scheme`/`accent-color` and a global `:focus-visible` in `index.css`,
+  `.input`, `ProgressBar`, `useFocusHeadingOnRoute`, Modal's single heading, action toasts that stay until
+  "Dismiss", `aria-pressed`/`aria-label` where named.
+- **Test.** `tests/unit/inputClass.test.ts` (red: 54 bare fields) and `accessibleMarkup.test.ts` (red: 19 of
+  20), `savedToast.test.tsx`, and E2E in home-chrome, references, video-core and video-pipelines.
+- **Lesson.** **An affordance every control needs belongs in the stylesheet or in one component, with a test
+  that reads the whole tree.** A convention that each file has to remember is followed by some files.
+
+
+---
+
+## 2026-12-22 — T-123: a kit with burned captions also shipped the .srt, and said it twice
+
+### Bug (T-123) — captions drawn twice, and two toasts for one silent clip
+
+- **Bug.** With "Burn captions into exports" on, the kit wrote captioned videos and the matching `.srt`; uploading
+  both draws the captions twice. A clip with nothing said raised one toast from T-118 and another from T-122.
+- **Root cause.** The burn step and the bundling step each looked only at "is there a transcript", and each
+  reported its own outcome.
+- **Fix.** The kit bundles the `.srt` only when burn is off, and one pure function
+  (`kitCaptionsOutcomeMessage`) picks the single sentence, which rides on the success toast. The button's title
+  says "with captions burned in" or "with a captions file".
+- **Test.** `captions.test.ts`; `video-pipelines.spec.ts` "... the kit adds no .srt and says it once (T-123)"
+  (red against the old build: `Talk.srt` was in the folder).
+- **Lesson.** **Two ways of delivering one thing are a choice, not a pair.** When a second route to the same
+  result is added, decide what the first one does when the second is on, and report the outcome from one place.
+
+---
+
+## 2026-12-22 — T-122: the Clip Kit's captions file was timed for the whole video
+
+### Bug (T-122) — a 20-second upload whose first caption was due at 2:10
+
+- **Bug.** The `.srt` bundled with a kit was a byte copy of the transcript, so its cue times belonged to the
+  source video. Uploaded with a clip, captions showed late or never.
+- **Root cause.** T-118 put burned-in cues on the clip's clock but the kit's copied file went through a second
+  path (`captions:copySrtTo`) that knew nothing about the clip.
+- **Fix.** The kit sends the clip's range and speed; main writes the cues through the same
+  `shiftSrtToRange`. A clip with nothing said gets no file, and a toast saying so.
+- **Test.** `captionsCopySrt.test.ts`; `video-pipelines.spec.ts` "the kit's .srt is timed for the clip...";
+  `srtNotBundledMessage` in `videoJobs.test.ts`.
+- **Lesson.** **A file that travels with a clip is on the clip's clock.** When a time conversion is added to one
+  output, find every other output that carries the same times.
+
+---
+
+## 2026-12-22 — T-120 (+ T-105): Compile and Reframe made a different video from the clip the user built
+
+**Symptoms.** A 2x clip compiled and reframed at 1x, sound included. Colour grade, text, auto zoom, hype shake and
+the watermark were dropped; Reframe also ignored the manual crop. Two reframes of one source shared a file name.
+The GIF panel's "over about 10 s" warning read source seconds, so a 20 s clip at 2x was warned about.
+
+**Cause.** Each runner took a few fields of the clip (`startSec`, `endSec`, `cropRect`) and wrote its own graph. A
+field added to a clip reached the platform export and nothing else. The speed rule had four copies.
+
+**Fix.** Compile and Reframe receive the clip and call `buildVideoFilter`, the export's builder; speed goes to the
+audio through `buildAudioSpeedFilter`; Reframe's position is the builder's `strip` argument, applied inside the
+user's crop. Both follow the source's frame rate as an export does (Compile was fixed at 30). Reframe names its
+file after the clip. `clipSpeed` (`shared/clip.ts`) is the one speed read. The GIF starts at the clip's speed
+and the warning measures the GIF. The Compile card says what each clip loses, in the export grid's words.
+
+**Test.** `media.spec.ts` "Compile and Reframe run the clip the user built", all five red before the fix
+(`video ran 4.02 s`, `expected 193 to be less than 12` for the grade, `old-name (2).mp4` for the names,
+`blue at x=10: expected 0 to be greater than 200` for the crop).
+
+**Lesson.** Hand a runner the clip, not fields picked off it, and let one builder turn a clip into a graph.
+
+## 2026-12-22 — T-117: names that repeated, outputs that overwrote, and checks that could be switched off
+
+**Symptoms.** Exporting, making a GIF, compiling, reframing or compositing
+twice replaced the first file (ffmpeg runs with `-y` and every name came from
+the settings). Two clips could both be "Clip 2" (`clips.length + 1` after a
+delete) and so export to one path. `video:exportBatch` checked neither the crop
+nor the file name. `NODE_ENV=production` in the user's own environment turned
+every `assert()` behind the IPC validators into a console warning.
+
+**Fixes.** `uniqueOutputPath` (`main/ffmpeg/paths.ts`) adds ` (2)` before the
+extension, used by every ffmpeg output and by the Clip Kit folder, whose
+thumbnails and captions were overwritten the same way. `nextClipName` takes the
+lowest number not in use. Since that can hand "Clip 1" to a clip made by hand,
+the store remembers hand-added ids so a highlight scan never retires one.
+`assert()` always throws.
+
+**Also.** `addClipFromRange` (T-101) had no caller and is gone; its guards are
+tested through `addScannedClip`. Raw colors (T-104) are out of the renderer and
+`noRawColors.test.ts` keeps them out; artwork colors are its listed exception.
+
+**Rules.** An output name derived from settings is not a new name: ask the disk.
+A number derived from a list's length is not unique once things can be removed.
+A guard must not read the user's environment to decide whether to guard. A
+colour scanner needs its own positive cases: `\brgba(` misses the Tailwind
+`shadow-[0_0_4px_rgba(…)]` form, because `_` is a word character.
+
+### Follow-up — the preview test's "blank canvas" was still black
+- **Root cause.** T-117 changed OutputPreview's letterbox from `#000` to `BG_BASE`, but the E2E
+  helper that paints the "nothing drawn yet" reference kept `#000`. The "has a frame landed?" poll
+  then passed on an empty canvas, the Reels snapshot was taken too early, and the TikTok comparison
+  failed on every run (`Expected … Received …`, two different PNGs).
+- **Fix.** The helper paints `BG_BASE` from tokens.ts, the same constant the component reads.
+- **Lesson.** A test that encodes a colour must import the token, never a literal: the scanner
+  that keeps literals out of `src/renderer` does not read the tests, so this is the one place a
+  stale copy survives.
+
+## 2026-12-22 — T-118: caption sizes were ten times what they read, and no export carried captions
+
+### Bug (T-118) — giant captions, sentence-long cues, and no captioned vertical clip
+
+- **Bug.** "TikTok bold" drew ~210 px text on 1080p and ~373 px on a 1080x1920 video, and the bottom margin
+  put it under TikTok's buttons. A cue could be a whole sentence. Captions burned only into the original
+  file; burning first and cropping afterwards cut the text off, so there was no way to make a captioned
+  vertical clip.
+- **Root cause.** libass reads an SRT against a 288-line script, and `force_style` numbers were passed
+  through as if they were pixels (T-89 only relabelled them). The export graph had no subtitle stage.
+- **Fix.** The stored size is pixels on the output (24-160) and `buildForceStyle` converts it, with the
+  margin and outline, for the frame being written. Whisper's SRT is re-cut to at most six words a cue.
+  "Burn captions into exports" adds `subtitles=` after crop, scale and watermark, on the clip's own clock at
+  its speed; Clip Kit follows the same box.
+- **Test.** Layer 5 "captions on exports (real ffmpeg, T-118)": bottom changes and top does not, text height
+  in pixels on 1080x1920, cue timing at 2x, no cue in range, missing file. Against the old code the burn-in
+  text measured 697 rows tall and the export was identical to the control (PSNR 99).
+  `src/shared/captions.test.ts`, `videoBatchCancel.test.ts`, `video-pipelines.spec.ts`.
+- **Lesson.** **A unit a library does not use is a conversion somebody has to write.** Relabelling a number
+  explains the mistake to the user without fixing it. And a filter added to a graph that already moves the
+  clock (`-ss`, `setpts`) must have its times converted: that is T-74 and T-81 again.
+
+---
+
+## 2026-12-22 — T-113: "+ Add text" made an export that could not run
+
+### Bug (T-113) — default text was refused, controls did nothing, and keys and clips ignored the user
+
+- **Bug.** "+ Add text" then Export, Clip Kit or Save project failed with `textOverlays[0] malformed`, and the
+  autosave holding it was reported as damaged. The font menu changed nothing. Overlays were placed blind. A
+  cleared watermark stayed saved, so Clip Kit kept stamping the old handle. Export with no folder only
+  complained. A selected clip could not be previewed. Space, I and O worked only with focus inside the player,
+  and the trim handles were tab stops with no keys. Neighbouring chat spikes came out as overlapping
+  duplicates. Typing "64" into the text size gave 84.
+- **Root cause.** The writer and the validator of one field never met (`'white'` against a six-digit hex
+  rule). The filter hardcoded one font. The watermark was saved only inside `if (watermark)`, which a blank
+  field never reaches. The spike merge compared a raw window start with a padded one, so at the default
+  padding the test could not pass. Number fields clamped inside `onChange`.
+- **Fix.** Default `#ffffff`, with a load-time rewrite of a saved `white`; the colour is a native picker, so
+  an unusable value cannot be typed. `shared/fonts.ts` is the one font table for drawtext and the preview,
+  and the preview draws each overlay at its place, size, colour and time. The watermark saves as typed. Export
+  asks for a folder and carries on. Selecting a clip seeks to its In; "Play clip" stops at its Out. Transport
+  keys are bound at studio level (`transportIntent`), trim handles are sliders, `findChatSpikes` merges by the
+  gap between windows, and number fields hold a draft until blur or Enter.
+- **Test.** `projectValidation.test.ts` "the `white` overlay colour", `filters.test.ts` "the overlay font
+  reaches drawtext", `chatLog.test.ts` "findChatSpikes merging", `fonts`/`clampDraft`/`transportKeys` tests;
+  `video-core.spec.ts` and `video-pipelines.spec.ts` "T-113: ..."; Layer 5 "T-113: an overlay in a
+  non-default font".
+- **Lesson.** A default value is input too: feed what the UI creates through the validator that will judge it.
+  And a control the preview cannot show is a control the user sets blind.
+
+## 2026-12-22 — T-109: the shell phoned home on launch and left the window unguarded
+
+### Bug — every launch downloaded a spellcheck dictionary from Google
+
+- **Bug.** Opening imagii, with no click at all, requested
+  `https://redirector.gvt1.com/edgedl/chrome/dict/en-us-10-1.bdic`. It was first seen as two rejected
+  connections in a proxy log during an E2E run, then confirmed with Chromium's own net log
+  (`--log-net-log=net.json`) against the built app.
+- **Root cause.** Electron's spellchecker is on by default and fetches Hunspell dictionaries from
+  Google's CDN. **`spellcheck: false` plus `setSpellCheckerEnabled(false)` does not stop the download.**
+  Electron 31.7 still requested the file with both set, on first and second launch. So did adding
+  `disable-component-update` and `disable-features=OptimizationHints,MediaRouter`. Only
+  `session.defaultSession.setSpellCheckerLanguages([])` made the request disappear.
+- **Fix.** All three spellcheck settings, with the empty language list doing the work. The component
+  switches were not added: they changed nothing.
+- **Test.** `tests/unit/shellHardening.test.ts` pins all three calls. Re-check by running the built app
+  with `--log-net-log` and grepping the file for `"url":"http`: the list must be empty.
+- **Lesson.** **A setting named "disabled" is a claim about behaviour, so observe the behaviour.** For a
+  local-first app the check is the network log, not the API name.
+
+### Bug — a crashed, duplicated or misdirected window had no guard
+
+- **Bug.** A renderer crash left a blank window. A second double-click during the portable exe's ten
+  silent seconds ran two instances over one autosave. A file dropped outside a drop zone could replace
+  the studio. The packaged app honoured `ELECTRON_RENDERER_URL`, kept the DevTools menu, allowed
+  websockets and named itself and its Electron version in the user agent.
+- **Fix.** Single-instance lock that focuses the open window; crash reload with a plain-language dialog
+  (a second crash within a minute asks instead of looping); `will-navigate` allows only the page already
+  loaded; a permission allowlist; no menu when packaged; dev-only `ws:` added by a `serve`-only Vite
+  hook; `object-src`, `base-uri`, `form-action`, a no-referrer meta and a generic user agent.
+- **Found while doing it, all three from trying the change rather than reading it:**
+  - Allowing only `media` and `display-capture` broke every Copy button ("Write permission denied") while
+    the toast still said "Copied". `clipboard-sanitized-write` is on the list too.
+  - A crash mid-recording left the take's session open in the main process. The reloaded window did not
+    know it, so quitting offered to discard the only copy. `releaseRecordingStreams` now closes it, keeps
+    the file and the dialog says where it is.
+  - Removing the default menu also removes Ctrl +, - and 0. They are handled in `before-input-event`,
+    because losing text zoom is an accessibility regression.
+- **Test.** `tests/unit/shellHardening.test.ts`, `src/shared/shellGuards.test.ts`,
+  `recordingStream.test.ts` ("a renderer crash releases the take"), and `tests/e2e/shell.spec.ts`, which
+  crashes the real renderer, starts a real second copy and tries to navigate away. Each E2E test was
+  seen to fail with its guard removed.
+- **Lesson.** **A guard added to the shell is a change to every feature behind it.** List what the app
+  asks the platform for before refusing anything.
+
+### Bug — the portable exe unpacked media binaries for other computers
+
+- **Bug.** `asarUnpack` shipped `ffprobe-static`'s whole `bin/` (336 MB: macOS, Linux, 32-bit and 64-bit
+  Windows), unpacked on every launch. Four dependencies with no import in `src/` shipped too.
+- **Fix.** `files` negations keep `bin/win32/x64` only, and drop an extensionless `ffmpeg` left by a
+  non-Windows install. `fluent-ffmpeg`, `@types/fluent-ffmpeg`, `music-metadata`, `file-type` and
+  `pdf-lib` removed.
+- **Test.** `shellHardening.test.ts` pins the globs and the dependency list. Inspected once with
+  `electron-builder --win --x64 --dir` from Linux (a copy of `node_modules/electron/dist` with the binary
+  renamed `electron.exe` as `-c.electronDist`, and `-c.win.signAndEditExecutable=false`):
+  `app.asar.unpacked` is 61 MB and the only media executable in it is
+  `ffprobe-static/bin/win32/x64/ffprobe.exe`. `ffmpeg.exe` is absent there only because `ffmpeg-static`
+  downloads the binary of the installing machine; a Windows install has it. A `--linux` target is no use
+  for this check, since it strips `.exe` files itself.
+
+---
+
+## 2026-12-22 — T-108: the Record studio could lose the take
+
+### Bug (T-108) — a failed save deleted the recording, and so did the X, Quit and a second Esc
+
+- **Bug.** A convert or copy that failed (disk full, a missing folder, an odd capture size) deleted the only
+  copy of the take while the toast said "try again". Closing or quitting during a recording threw it away
+  without asking. Esc stopped the recording and opened Save, and a second Esc closed that dialog and deleted
+  the file. A kept WebM would not open in Video Studio. A webcam recording froze when imagii was minimised.
+  A double-click on Start opened two recorders, and a closed game window recorded a frozen frame.
+- **Root cause.** The temp file's lifetime was tied to the save *attempt* (`finally { unlink(tempPath) }`)
+  rather than to the user's decision, and "Cancel" in an OS dialog was read as "discard". Separately:
+  MediaRecorder streams its WebM, so it has no duration header or cues, and `copyFile` kept it that way; the
+  compositor draws on `requestAnimationFrame`, which Electron throttles in a minimised window; Start had no
+  in-flight state and the capture track had no `ended` handler; MediaRecorder's default is 2.5 Mbps.
+- **Fix.** A session lives until the take is saved or discarded: `finalize` can be called again after a
+  failed or closed save, and only a result, a mid-convert discard, `abandon` or an agreed quit unlinks the
+  file. The post-Stop card stays up with Save/Retry, Show in folder and Discard (which asks), and survives
+  leaving the page. Close and quit ask first, defaulting to "Keep recording". A kept WebM is remuxed with
+  `-c copy` (`ffmpeg/remux.ts`). `backgroundThrottling: false`; a `starting` state; track `ended` stops the
+  take; `videoBitsPerSecond` scales with capture size (`shared/recordingBitrate.ts`).
+- **Test.** `recordingCancel.test.ts` / `recordingStream.test.ts` (temp survives a throwing convert, a
+  failed remux and a closed dialog; `hasLiveRecording`; the quit confirm), Layer 5 "the remux gives a
+  headerless recording a duration Video Studio accepts", and `record.spec.ts` (the card, Retry, the confirms,
+  the closed window, close/quit).
+- **Lesson.** **A temp file that is the only copy of the user's work is not a temp file.** Delete it on a
+  decision the user made (saved, or said discard), never in a `finally`. And closing a dialog means "not
+  now", not "destroy".
+
+---
+## 2026-12-22 — T-111: the mix bus dropped the voice, ran to the music's length, and failed on a muted mic
+
+- **Bug.** Adding a second track made the voice 6 dB quieter and it jumped back when the music ended; a 4 s
+  voice over a 12 s bed exported 12 s (4 s if ducking was ticked); a muted-mic take with Even volume failed
+  with an ffmpeg error; the gain slider did nothing with Even volume on; compressor plus gain clipped; a
+  re-attached screen recording with a 1 s cut came out 5.6 s from 10 s; Light noise reduction assumed the
+  loudest noise; the loudness box could not take "-18".
+- **Root cause.** `amix` defaults (`normalize=1`, and `duration=longest` asked for by name); loudnorm's
+  "-inf"/"inf" passed through as measurements; `volume` sat before `loudnorm`; no limiter outside loudnorm;
+  `setpts=N/FRAME_RATE/TB` on variable-frame-rate video; `afftdn`'s `nf` (where the noise is) used as a
+  strength; a controlled number input coercing every keystroke. A mono mic was also panned to the centre of a
+  stereo mix, 3 dB down per speaker.
+- **Fix.** `normalize=0:duration=first` then `alimiter=limit=0.84:level=false`; a mono voice is copied to both
+  sides before it is measured; non-finite measurements skip levelling and the panel says so; gain runs after
+  levelling (after the mix too), then the limiter; `fps=` before `select` and an even-size stage; one noise
+  floor (-30) with `nr` 8/14/22; the loudness box keeps text until it is left; targets are clamped to -70..-5.
+- **Test.** `tests/integration/media.spec.ts` "audio mix bus, levels and re-attach (real ffmpeg, T-111)";
+  `chain.test.ts`, `audio.test.ts`, `audioLufsClamp.test.ts`, `fixWizard.test.ts` (54 combinations); audio.spec.ts.
+- **Lesson.** **A mixer's defaults are decisions.** Every level, length and channel choice a filter makes when
+  nothing is said has to be said, and then measured on the output: the earlier mix tests read the music and the
+  total loudness, never the voice beside silence.
+
+## 2026-12-22 — T-107: filter graphs that changed a clip's length, dropped its text, or refused its frame
+
+Seven faults in the ffmpeg commands, each reproduced against the bundled binary. All of them sat behind
+green string-shape tests.
+
+> **Bug** — (1) Auto Zoom turned a 3 s clip into 3.6 s of video (7.2 s from 60 fps) against 3 s of audio,
+> and zoomed toward the top-left. (2) "Don't miss" broke an overlay or watermark; `%` was expanded and a
+> newline drawn as `n`. (3) A 641x361 window capture could not be converted, captioned or used as a PiP
+> base. (4) A rotated phone video was treated as landscape. (5) A longer PiP overlay ran on over a frozen
+> base. (6) Burn-in copied Opus/PCM audio into MP4. (7) Burn-in progress was an invented number.
+> **Root cause** — (1) `zoompan` restamps to 25 fps without `fps=`, and its `x`/`y` default to 0.
+> (2) `\'` does not escape anything inside a single-quoted filter value. (3) libx264 with yuv420p needs even
+> sides and only the preset-scaled paths guaranteed them. (4) ffprobe's `width`/`height` are the stored
+> pixels; rotation is separate metadata that ffmpeg applies before the filters. (5) `-shortest` only
+> compares OUTPUT streams, and the composited video is as long as its longest input. (6) `-c:a copy`.
+> (7) `out_time_ms` is microseconds, and no duration was read.
+> **Fix** — `fps=` before and inside `zoompan`, centred `x`/`y`. drawtext reads `textfile=` with
+> `expansion=none` from a per-job file under `imagii-export`; only the path is escaped
+> (`escapeSubtitlesPath`). One `EVEN_DIMENSIONS_FILTER` for convert, burn-in and PiP, which CROPS the spare
+> line rather than resampling every pixel of a screen capture. `probeVideo` swaps the sides at ±90/270.
+> PiP is bounded by `-t <base duration>`. Burn-in encodes AAC 192k. Progress is output time over the probed
+> length, and absent when the length cannot be read.
+> **Test** — `media.spec.ts` "T-107: ..." (nine cases, eight red before the fix; the shorter-overlay one is
+> a guard), `filters.test.ts` "drawtext text goes through textfile=", `probe.test.ts`,
+> `captionsProgress.test.ts` "progress is output time over the clip length".
+> **Lesson** — Do not escape user text into a filter graph; give the filter a file. Assert the OUTPUT's
+> duration for any filter that can restamp frames. Check that an "odd-sized" fixture really is odd: a 4:2:0
+> `testsrc2=size=641x361` silently encodes as 640x360, and the first version of these tests passed against
+> the bug because of it.
+
+## 2026-12-22 — T-112 + T-98 + T-100: a job belongs to the app, not to the screen that started it
+
+### Bug (T-112) — leaving a studio orphaned its job, and one panel's Cancel killed another's batch
+
+- **Bug.** Start an export, look at another studio, come back: no bar, no results, no Cancel, and an idle
+  Export button that started a second batch on top of the first. Clip Kit's Cancel also killed the Export
+  panel's batch. Transcribe had no Cancel, import conversion had no progress or Cancel, a transcript that
+  finished after the video was replaced attached to the new one, and audio extraction outlived quit.
+- **Root cause.** Running, progress and job ids were `useState` in the panel, and progress listeners
+  unmounted with it. Cancel was `video:cancelAll`. The extract child was in no registry.
+- **Fix.** Job state lives in `useVideoJobs` / `useAudioJob`, with listeners registered once per app.
+  These are SEPARATE stores, not a slice of the studio stores: autosave and global undo subscribe to the
+  whole studio store, so a progress tick several times a second would keep resetting autosave's debounce.
+  Cancel is `video:cancelBatch(batchId)`; transcribe and import have their own cancel IPC; a result for a
+  video that is no longer open is dropped with a plain toast.
+- **Test.** `store/videoJobs.test.ts`, `main/ipc/videoBatchCancel.test.ts`, `main/audio/extract.test.ts`,
+  `cancelSentinel.test.ts`; E2E "running jobs (T-112 / T-98 / T-100)".
+- **Lesson.** **State that outlives a screen must not be owned by it.** If main keeps working after a
+  component unmounts, the renderer's record of that work has to keep living too.
+
+### Bug (T-98) — Cancel clicked between jobs cancelled nothing
+
+- **Bug.** Between two jobs of a batch, during a runner's probe, or during Clip Kit's thumbnails there was no
+  child to kill, so the Cancel was lost and the work carried on.
+- **Root cause.** Cancel meant "kill the running process". It was never remembered.
+- **Fix.** Main latches the batch or job id; the loop checks it before each job, runners check
+  `isCancelled()` after probing and before spawning, and frame extracts are killable by batch.
+- **Test.** `videoBatchCancel.test.ts`, `leftovers.test.ts`; E2E lands the cancel inside the "job finished"
+  send and asserts exactly one file.
+- **Lesson.** **A cancel is a decision, not a signal to a process.** Store it, and check it at every point
+  where new work would start.
+
+### Bug (T-100) — half-written files, red "Canceled" bars, and internal ids on screen
+
+- **Bug.** A cancelled or failed render left a broken file under the finished name; a cancel looked like a
+  failure; the audio bar restarted at 0 between its passes; a cancelled burn-in froze at "Burning in… N%";
+  "pcm_s16le", raw reframe phase ids and a raw SRT reason reached the user.
+- **Fix.** `ffmpeg/partialOutput.ts` removes the file a cancelled or failed export, GIF, reframe, compile,
+  composite or frame run created or rewrote. **Deliberate exception:** a file of the same name that the run
+  never reopened (an earlier, finished export) is left alone, which is why the guard compares size and
+  modification time. Canceled bars are neutral; the audio bar is continuous and labeled; the words are plain.
+- **Still open.** Audio export (`audio/process.ts`) and caption burn-in (`whisperManager.ts`) do not yet
+  delete their partial output, and an audio Cancel during the initial probe is not latched.
+- **Test.** `leftovers.test.ts`, `shared/audio.test.ts`, `videoJobs.test.ts`; Layer 5 "cancelled work leaves
+  nothing half-written"; E2E as above plus the audio export and waveform rows.
+- **Lesson.** **Cleanup belongs to whoever created the file, and only for the file it actually touched.**
+
+**T-100 follow-up (the "Still open" items above, closed).** Audio export, the re-attach (video and its
+`.cleaned.wav`) and caption burn-in now go through `guardOutput`; before, each left the half-written file
+under the finished name (`expected [ 'clean.mp3' ] to deeply equal []`, and the same for the other two).
+The re-attach also deleted its intermediate unconditionally, so a Cancel during the probe removed an older
+`.cleaned.wav` the run had never opened. Audio and burn-in Cancel are now latched for as long as the job
+runs, so a click during the probe or between passes spawns nothing. The latch is released when the job
+ends: the first version kept ids forever, and `cancelSentinel.test.ts` caught a reused id starting out
+cancelled. The PiP panel's running state moved into `useVideoJobs`. The PiP runner also ignored the latch its IPC
+handler had set, so a Cancel during the base video's probe was lost (`expected 'spawned 1' to be
+'imagii:cancelled'`); it now takes `isCancelled` like the GIF runner. Tests: `leftovers.test.ts`,
+`captionsProgress.test.ts`, `videoJobs.test.ts`; Layer 5 "cancelled work leaves nothing half-written".
+
+## 2026-12-22 — T-110: project files and boards could reach the network unasked
+
+### Bug — opening a shared project fetched whatever a layer pointed at
+- **Root cause.** The validator checked that `imageCanvas.doc` was an object and never looked at a layer's
+  `src`, which the canvas loads on open. An `https:` address is a tracking pixel; a `\\server\share`
+  path behind `imagii-file:` goes over the network too.
+- **Fix.** A layer picture is `data:` or a local `imagii-file:` path, else the project is refused with one
+  sentence. The same round split T-115's single cap: save and autosave stop at 50 MB, load allows 100 MB,
+  because older builds saved with no limit.
+- **Test.** `projectValidation.test.ts`.
+- **Lesson.** A file someone else wrote can name addresses. Allowlist the forms, do not spot the bad ones.
+
+### Bug — a missing thumbnail quietly went online, and into the canvas
+- **Root cause.** T-79 healed a cleared cache by loading the picture's original address, forever, and
+  "-> Canvas" stored that address in the layer. The fetch also took `http:` and `file:` addresses.
+- **Fix.** A placeholder instead. A save to the board, or "Refresh thumbnails", fetches the missing ones
+  again (`https:` only). "-> Canvas" uses only the cached file, copied into `projects/assets` first so
+  clearing the cache cannot empty a saved layer.
+- **Test.** `moodboard.test.ts`, `searchValidate.test.ts`, E2E "a cleared thumbnail shows a placeholder…".
+- **Lesson.** A silent fallback to the network is a network call nobody asked for.
+
+### Bug — a `!g` search could be sent on to another company; a failed save said nothing
+- **Root cause.** DuckDuckGo redirects bang queries and `net.fetch` follows. Separately, no save path had a
+  `catch`, and a save into a vanished board returned `null` and was announced as "Saved".
+- **Fix.** Leading `!`/`\` words are dropped and both hops use `redirect: 'error'`. Saves report through
+  `reportFailure` with the board's name; a `null` save now throws.
+- **Test.** `duckduckgo.test.ts`, `referencesStore.test.ts`, E2E first-save test.
+- **Lesson.** "It did not throw" is not "it saved".
+
+### The T-115 CORS wildcard
+- `imagii-file:` now echoes only the app's own origin (`file://`, `null`, the dev server). Measured on the
+  built app under Linux: the packaged page loads and exports a stored picture with no header at all, so
+  the T-115 E2E does not prove the header is needed.
+
+## 2026-12-22 — T-115 (with T-99): projects that saved but would not reopen, and loads that replaced work without asking
+
+### Bug — "Project saved", then "Couldn't open that project"
+- **Root cause.** Loading refused anything over 50 MB; `project:save` had no check at all, and pictures were
+  stored inside the project as data URLs. Autosave hit the same limit and only wrote a console warning.
+- **Fix.** One `PROJECT_MAX_BYTES` / `projectSizeRefusal` for load, save and autosave, measured on the bytes
+  written. Save refuses before the dialog and says what to do; autosave says it once per session. Imported
+  pictures over 2 MB are stored in `userData/projects/assets/<hash>` and referenced by `imagii-file:` URL.
+  The protocol now sends `Access-Control-Allow-Origin`: the canvas loads layers with
+  `crossOrigin="anonymous"` and would not show a stored picture without it.
+- **Test.** `src/main/ipc/project.test.ts`, `src/main/autosave.test.ts`, `src/main/assetStore.test.ts`,
+  `src/main/protocol.test.ts`, E2E "a project with a large imported picture saves small and reopens".
+- **Lesson.** A limit on reading is a limit on writing. Put both on one constant and one measurement.
+
+### Bug — a project pointed at a file the next launch deleted (T-99)
+- **Root cause.** Extracted audio and converted imports were written to temp families that launch pruned by
+  age, while autosaves and projects referenced them by path.
+- **Fix.** They go to `userData/working/`, swept by REFERENCE (autosave, its backup, every project saved or
+  opened, recent files) plus a 7-day grace; unreadable autosave or project index means nothing is removed.
+  `userData/projects/index.json` remembers each project's files, so a moved project keeps them. Temp files
+  from older builds are no longer pruned, since saved projects still point at them.
+- **Test.** `src/main/workingFiles.test.ts`, `src/main/tempCleanup.test.ts`.
+- **Lesson.** User data must never point into a temp family; delete by reference (T-79), never by age alone.
+
+### Bug — a load replaced a studio's work, and opening a project kept the last one's
+- **Root cause.** Only Close asked. Open project, Restore, "Edit in Video Studio" and "Clean audio" wrote
+  straight over the stores, and `applyProject` skipped studios the file did not mention.
+- **Fix.** `confirmReplaceWork` asks when a studio holds work; "Keep my work" has focus. Reloading the file
+  already open just goes to it. Studios absent from a project reset to their defaults.
+- **Test.** `replaceWork.test.ts`, `ProjectIO.test.ts`, `interactionWiring.test.ts`, E2E "T-115 loads".
+- **Lesson.** `window.confirm` defaults to OK; a question about losing work needs its own default.
+
+### Bug — the restore banner offered the current session, and playback stopped autosave
+- **Root cause.** The banner re-read the autosave on every Home visit. The debounce had no maximum wait and
+  every playhead tick restarted it.
+- **Fix.** Offer only an autosave written before this launch, until answered. 30 s maximum wait; playheads
+  and view settings do not schedule a save.
+- **Test.** `autosaveSchedule.test.ts`, E2E "the restore offer is for the last session only".
+- **Lesson.** A debounce without a ceiling is a way to never run.
+
+---
+
+## 2026-12-22 — T-119: presets that halved gameplay, and a kit that cut vertical video down to a strip
+
+- **Bug.** Every export was `-r 30`, so 60 fps gameplay lost every other frame. There was no
+  YouTube Shorts preset and the kit made a Short only from a vertical source. From a vertical
+  picture the kit centre-cut X and Facebook to 16:9, keeping about a third of it, without a
+  word. Kit thumbnails ignored the crop and came out at the source's size. The hook badge
+  graded a scanned clip's first 3 s, which are the scanner's 5 s of lead-in.
+- **Root cause.** The preset table held a fixed `fps`, a platform's usual shape was treated as
+  its only shape, `extractFrame` was never given the clip, and the clip did not remember where
+  the loud moment was.
+- **Fix.** `maxFps` / `videoBitrateHighFps` and `encodeRate` (mirrored by the renderer's
+  `exportFps`, so the grid prints the real rate); a `youtube-shorts` preset; kit jobs carry
+  `keepShape` on X / Facebook for a vertical frame (crop or source) and skip YouTube 1080p;
+  `extractFrame` takes the crop and a size; `Clip.peakSec` moves the hook window.
+- **Test.** Red first: Layer 5 "a 60 fps source exports at 60 fps" (`Expected "60/1", Received
+  "30/1"`) and "a kit thumbnail is 1280x720" (`[640, 360]`); `clipKit.test.ts` T-119 block,
+  `frame.test.ts`, `HookIndicator.test.ts`.
+- **Lesson.** **A preset's frame rate and shape are ceilings, not orders.** Ask what the
+  source already has before replacing it, and judge "vertical" on the frame the export starts
+  from, not on the file.
+
+
+## 2026-12-22 — T-114: handles that never came, text the colour of the page, and a canvas that painted over its own panels
+
+### Bug (T-114) — images could not be resized
+- **Bug.** An imported picture had no handles, or the previously selected shape kept them. Handles also vanished after pressing R then V. They were Konva's default blue.
+- **Root cause.** The image case handed `ImageNode` a throwaway `{ current }` object, so `nodeRefs` never held an image. The Transformer effect left the old node attached when the new one was missing, did not depend on `tool` (which remounts the Transformer), and ran before `use-image` had decoded the bitmap.
+- **Fix.** Images register through `setNodeRef`; the effect always sets `nodes()` (empty when there is nothing or the layer is locked), depends on `tool` and on an image-ready counter. A resize is stored as width and height. Pictures and text keep their shape on a corner drag. Accent handles from tokens. A picture that would not fit the canvas is shrunk and centred.
+- **Test.** `tests/e2e/image.spec.ts` "an imported image has handles the moment it lands..."; `canvasStore.test.ts` "a picture bigger than the canvas is fitted inside it".
+- **Lesson.** **A node that appears after an async load is not there when the selection effect runs.** The loader has to say when it arrived, and "no node" must detach, not do nothing.
+
+### Bug (T-114) — new text could be invisible or off the canvas
+- **Bug.** "+ Add text" on a dark template drew text in the template's own background colour. On a 72px badge it landed at (120, 120), off the canvas.
+- **Root cause.** A fixed fill (`BG_BASE`) and a fixed spot, both chosen for one white 1200x800 document.
+- **Fix.** `inkForBackground(surfaceColorAt(doc, x, y))` picks the ink; a spot off a small canvas is moved onto it.
+- **Test.** `src/shared/canvas.test.ts`, `canvasStore.test.ts`, E2E "new text is readable...".
+- **Lesson.** **A default that depends on the document has to read the document.**
+
+### Bug (T-114) — removing the last layer took the canvas and tools away
+- **Bug.** Deleting the only layer dropped the user back to the template picker; there was no way to start blank.
+- **Root cause.** "No canvas" was spelled `layers.length === 0`.
+- **Fix.** The store carries `hasDocument`; "Blank canvas" offers streamer sizes and a custom one.
+- **Test.** E2E "blank canvas: preset and custom sizes..."; `canvasStore.test.ts` "a canvas stays open".
+- **Lesson.** **"Empty" and "absent" are different states; give them different values.**
+
+### Bug (T-114) — rows and fields a keyboard or a mouse could not reach
+- **Bug.** Layer and mood-board rows were `li onClick`. Line and pencil had no stroke controls; nothing had W or H. Names truncated to a few letters at 1280.
+- **Root cause.** A click handler on a non-control, and a property panel gated on two layer types.
+- **Fix.** The row name is a `<button aria-pressed>`; stroke fields for lines; W/H fields; a wider side column, two-line names, a short hint tag, wrapping rotation presets.
+- **Test.** E2E "layer rows select by keyboard..." and `references.spec.ts` mood boards.
+- **Lesson.** **If it can be clicked it needs to be a control.**
+
+### Bug (T-114) — a 1024x640 window painted the canvas over Layers and hid Export
+- **Bug.** Below `lg` the canvas covered the panels and Export was off screen with no scroll.
+- **Root cause.** `min-h-[400px]` on the canvas inside an `overflow-hidden` root.
+- **Fix.** No minimum; the root scrolls below `lg` or 720px tall and the canvas takes 60vh there.
+- **Test.** E2E "a 1024x640 window..." and its 1008px twin (below `lg`), which scroll with the mouse wheel: `scrollIntoView` can scroll an `overflow-hidden` box and would pass against the bug.
+- **Lesson.** **A fixed minimum inside a box that cannot scroll is content thrown away.**
+
+---
+
 ## 2026-10-10 — T-96 + T-97 (round 57): a crop that stopped at the export grid, and a grid that judged the file instead of the picture
 
 Both tickets are the stragglers of round 50. T-83 made a manual crop "the frame an export starts from" and

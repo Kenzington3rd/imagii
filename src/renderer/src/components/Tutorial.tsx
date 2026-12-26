@@ -1,9 +1,11 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { createPortal } from 'react-dom'
 import { assert } from '@shared/assert'
 import type { TutorialDef, TutorialStep } from '../tutorials/types'
 import { useFocusTrap } from '../hooks/useFocusTrap'
 import { Icon } from './Icon'
 import { ACCENT } from '../styles/tokens'
+import { BG_BASE, withAlpha } from '../styles/tokens'
 
 /** A box in viewport coordinates — the thing a step points at. */
 export interface Rect {
@@ -129,7 +131,12 @@ export function Tutorial({ def, onClose }: TutorialProps): JSX.Element | null {
       if (scrolled) return
       scrolled = true
       try {
-        ;(el as HTMLElement).scrollIntoView({ block: 'center', behavior: 'smooth' })
+        // T-116: an explicit 'smooth' beats the stylesheet's reduced-motion rule.
+        const still = window.matchMedia('(prefers-reduced-motion: reduce)').matches
+        ;(el as HTMLElement).scrollIntoView({
+          block: 'center',
+          behavior: still ? 'auto' : 'smooth'
+        })
       } catch {
         /* ignore */
       }
@@ -187,7 +194,8 @@ export function Tutorial({ def, onClose }: TutorialProps): JSX.Element | null {
   )
   const cutoutPad = 8
 
-  return (
+  // T-77: portaled out of #root, which is inert while the coachmark is up.
+  return createPortal(
     <div className="fixed inset-0 z-[1000] pointer-events-none">
       <svg className="absolute inset-0 w-full h-full pointer-events-auto">
         <defs>
@@ -209,7 +217,7 @@ export function Tutorial({ def, onClose }: TutorialProps): JSX.Element | null {
         <rect
           width="100%"
           height="100%"
-          fill="rgba(12, 8, 8, 0.78)"
+          fill={withAlpha(BG_BASE, 0.78)}
           mask="url(#tutorial-mask)"
           onClick={() => next()}
         />
@@ -248,8 +256,12 @@ export function Tutorial({ def, onClose }: TutorialProps): JSX.Element | null {
             Skip
           </button>
         </div>
-        <h3 className="text-lg font-semibold mb-2">{step.title}</h3>
-        <p className="text-sm text-ink-base leading-relaxed">{step.body}</p>
+        {/* T-116: focus stays on Next between steps, so the new words have to
+            announce themselves. */}
+        <div aria-live="polite" aria-atomic="true">
+          <h3 className="text-lg font-semibold mb-2">{step.title}</h3>
+          <p className="text-sm text-ink-base leading-relaxed">{step.body}</p>
+        </div>
         <div className="flex items-center gap-2 mt-5">
           {stepIndex > 0 ? (
             <button
@@ -277,7 +289,8 @@ export function Tutorial({ def, onClose }: TutorialProps): JSX.Element | null {
           </button>
         </div>
       </div>
-    </div>
+    </div>,
+    document.body
   )
 }
 

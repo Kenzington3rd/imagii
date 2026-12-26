@@ -175,7 +175,8 @@ describe('every site the ticket named routes through the helper', () => {
     ['modules/image-studio/ExportDialog.tsx', 'reportFailure(', 1],
     ['modules/image-studio/ImportPanel.tsx', 'reportFailure(', 1],
     ['modules/image-studio/ThumbnailVariants.tsx', 'reportFailure(', 3],
-    ['modules/references/MoodBoardPanel.tsx', 'reportFailure(', 1],
+    ['modules/references/MoodBoardPanel.tsx', 'reportFailure(', 4],
+    ['modules/references/ReferencePanel.tsx', 'reportFailure(', 2],
     ['modules/record-studio/RecordStudio.tsx', 'reportFailure(', 2],
     ['modules/record-studio/RecordStudio.tsx', 'userFacingError(', 1],
     ['modules/references/state/referencesStore.ts', 'userFacingError(', 1]

@@ -82,10 +82,11 @@ export function PresetPanel(): JSX.Element {
           value={name}
           onChange={(e) => setName(e.target.value)}
           onKeyDown={(e) => e.key === 'Enter' && save()}
+          aria-label="Preset name"
           placeholder="My mic preset"
-          className="flex-1 min-w-0 bg-bg-base rounded px-2 py-1 text-xs"
+          className="input flex-1 min-w-0 px-2 py-1 text-xs"
         />
-        <button className="btn-primary px-3 py-1 text-xs" onClick={save}>
+        <button className="btn-ghost px-3 py-1 text-xs" onClick={save}>
           Save current
         </button>
       </div>

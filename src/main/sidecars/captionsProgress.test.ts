@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { EventEmitter } from 'node:events'
-import { mkdtempSync, rmSync, writeFileSync, mkdirSync } from 'node:fs'
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync, mkdirSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import type { CaptionsProgress } from '../../shared/captions'
@@ -68,7 +68,16 @@ vi.mock('../audio/extract', () => ({
   })
 }))
 
-const { runTranscribe, runBurnIn } = await import('./whisperManager')
+/** The source's length as ffprobe would report it; null = the probe fails. */
+let probedDuration: number | null = 40
+vi.mock('../ffmpeg/probe', () => ({
+  probeVideo: async () => {
+    if (probedDuration === null) throw new Error('ffprobe exit 1')
+    return { duration: probedDuration, width: 1920, height: 1080 }
+  }
+}))
+
+const { runTranscribe, runBurnIn, cancelBurnIn } = await import('./whisperManager')
 
 const SRT =
   '1\n00:00:00,000 --> 00:00:03,000\nhello there\n\n2\n00:00:03,000 --> 00:00:06,000\nsecond line\n'
@@ -77,6 +86,7 @@ beforeEach(() => {
   scratch = mkdtempSync(path.join(tmpdir(), 'imagii-t89-'))
   mkdirSync(path.join(scratch, 'captions'), { recursive: true })
   spawned.length = 0
+  probedDuration = 40
 })
 afterEach(() => {
   rmSync(scratch, { recursive: true, force: true })
@@ -147,6 +157,20 @@ describe('runTranscribe — progress without invented numbers (T-89)', () => {
   })
 })
 
+describe('runTranscribe — short cues (T-118)', () => {
+  it('returns and writes back a 14-word sentence as 3 cues', async () => {
+    const sentence = 'one two three four five six seven eight nine ten eleven twelve thirteen fourteen'
+    onSpawn = (child, _cmd, args) => {
+      const outputBase = args[args.indexOf('-of') + 1] as string
+      writeFileSync(`${outputBase}.srt`, `1\n00:00:00,000 --> 00:00:07,000\n${sentence}\n`, 'utf8')
+      child.emit('close', 0)
+    }
+    const result = await runTranscribe({ jobId: 'j4', sourcePath: '/tmp/in.mp4' }, () => undefined)
+    expect(result.segments).toHaveLength(3)
+    expect(readFileSync(result.srtPath, 'utf8').match(/-->/g)).toHaveLength(3)
+  })
+})
+
 describe('runBurnIn — says whether the file got captions (T-89)', () => {
   function writeSrt(): string {
     const file = path.join(scratch, 'captions', 'talk.srt')
@@ -188,13 +212,106 @@ describe('runBurnIn — says whether the file got captions (T-89)', () => {
     const res = await runBurnIn({ ...base(writeSrt()), startSec: 20, endSec: 25 }, () => undefined)
     expect(res.captioned).toBe(false)
     expect(res.outputPath).toBe(path.join(scratch, 'out.mp4'))
-    // The same fact from the other side: the argv has no filter at all.
-    expect(spawned[0]?.args).not.toContain('-vf')
+    // The same fact from the other side: the graph has no subtitle stage.
+    expect(spawned[0]?.args.join(' ')).not.toContain('subtitles=')
   })
 
   it('a range that ends just before the only cue starts is not captioned', async () => {
     succeed()
     const res = await runBurnIn({ ...base(writeSrt()), startSec: 5, endSec: 10 }, () => undefined)
     expect(res.captioned).toBe(false)
+  })
+})
+
+describe('runBurnIn — progress is output time over the clip length (T-107)', () => {
+  function writeSrt(): string {
+    const file = path.join(scratch, 'captions', 'p.srt')
+    writeFileSync(file, SRT, 'utf8')
+    return file
+  }
+
+  /** ffmpeg's `-progress` blocks: BOTH keys are microseconds. */
+  function reportsSeconds(...seconds: number[]): void {
+    onSpawn = (child) => {
+      for (const s of seconds) {
+        const us = Math.round(s * 1_000_000)
+        child.stdout.emit('data', `frame=1\nout_time_us=${us}\nout_time_ms=${us}\n`)
+      }
+      child.emit('close', 0)
+    }
+  }
+
+  async function percents(extra: { startSec?: number; endSec?: number }): Promise<unknown[]> {
+    const events: CaptionsProgress[] = []
+    await runBurnIn(
+      {
+        jobId: 'p1',
+        videoPath: '/tmp/in.mp4',
+        srtPath: writeSrt(),
+        outputPath: path.join(scratch, 'out.mp4'),
+        fontSizePct: 3.2,
+        ...extra
+      },
+      (p) => events.push(p)
+    )
+    return events.filter((e) => e.phase === 'burning-in').map((e) => e.percent)
+  }
+
+  it('a whole-video burn divides by the probed duration', async () => {
+    reportsSeconds(10, 20, 30)
+    expect(await percents({})).toEqual([0, 25, 50, 75])
+  })
+
+  it('a ranged burn divides by the range', async () => {
+    reportsSeconds(1, 2)
+    expect(await percents({ startSec: 2, endSec: 6 })).toEqual([0, 25, 50])
+  })
+
+  it('a range running past the source is as long as what is left of it', async () => {
+    reportsSeconds(5)
+    expect(await percents({ startSec: 30, endSec: 90 })).toEqual([0, 50])
+  })
+
+  it('never passes 99 before the file is finished', async () => {
+    reportsSeconds(400)
+    expect(await percents({})).toEqual([0, 99])
+  })
+
+  it('sends no number when the duration cannot be read', async () => {
+    probedDuration = null
+    reportsSeconds(10)
+    expect(await percents({})).toEqual([undefined])
+  })
+})
+
+describe('runBurnIn — a burn that does not finish leaves no file (T-100)', () => {
+  const request = (): Parameters<typeof runBurnIn>[0] => {
+    const srtPath = path.join(scratch, 'captions', 'l.srt')
+    writeFileSync(srtPath, SRT, 'utf8')
+    return {
+      jobId: 'l1',
+      videoPath: '/tmp/in.mp4',
+      srtPath,
+      outputPath: path.join(scratch, 'out.mp4'),
+      fontSizePct: 3.2
+    }
+  }
+
+  it('the child exits non-zero: the half-written output is unlinked', async () => {
+    const req = request()
+    onSpawn = (child) => {
+      writeFileSync(req.outputPath, 'half')
+      child.emit('close', 1)
+    }
+    await expect(runBurnIn(req, () => undefined)).rejects.toThrow(/burn-in exit 1/)
+    expect(existsSync(req.outputPath)).toBe(false)
+  })
+
+  it('Cancel before ffmpeg has started spawns nothing (T-98)', async () => {
+    onSpawn = (child) => child.emit('close', 0)
+    const run = runBurnIn(request(), () => undefined)
+    expect(cancelBurnIn()).toBe(true)
+    await expect(run).rejects.toThrow('imagii:cancelled')
+    expect(spawned).toHaveLength(0)
   })
 })

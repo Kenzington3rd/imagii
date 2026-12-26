@@ -1,5 +1,5 @@
 import { nanoid } from 'nanoid'
-import { asHint, type CanvasDocument, type CanvasLayer } from '@shared/canvas'
+import { asHint, asSample, type CanvasDocument, type CanvasLayer } from '@shared/canvas'
 import type { IconName } from '../../components/Icon'
 
 export type TemplateCategory = 'thumbnail' | 'overlay' | 'banner' | 'emote'
@@ -33,9 +33,12 @@ export const TEMPLATE_CATEGORY_ICONS: Record<TemplateCategory, IconName> = {
  *   - guidance with a name that says so: "... hole", "... hint", "... placeholder",
  *     and the safe-area frames of the channel banner;
  *   - a placeholder TEXT that is literally a stand-in: "@yourhandle", "Game name".
- * Sample copy the user is expected to rewrite and keep ("YOUR TITLE HERE",
- * "TUTORIAL", a schedule line) is design, not a hint — it stays in the export.
  * A hint text layer stops being one the moment its words are edited.
+ *
+ * T-103 — `asSample(...)`: sample copy that stands in for something only the
+ * streamer knows ("YOUR TITLE HERE", "TUTORIAL", a schedule line). It is design,
+ * so it stays in the export, but Export names it until the words are edited.
+ * A line that is fine to post as written ("POG") is neither.
  */
 export interface CanvasTemplate {
   id: string
@@ -147,7 +150,7 @@ export const CANVAS_TEMPLATES: CanvasTemplate[] = [
       background: '#241614',
       layers: [
         rectLayer('Accent bar', 0, 540, 1280, 180, '#ff3131'),
-        textLayer('Title', 60, 60, 'YOUR TITLE\nHERE', 130, '#ffffff', 'Impact, Inter, sans-serif'),
+        asSample(textLayer('Title', 60, 60, 'YOUR TITLE\nHERE', 130, '#ffffff', 'Impact, Inter, sans-serif')),
         asHint(rectLayer('Face placeholder', 760, 110, 460, 460, 'rgba(255,49,49,0.18)', '#ff3131', 4, 24)),
         asHint(textLayer('Face hint', 880, 320, 'Drop face here', 36, '#ff3131'))
       ]
@@ -164,9 +167,9 @@ export const CANVAS_TEMPLATES: CanvasTemplate[] = [
       background: '#120c0c',
       layers: [
         rectLayer('Accent stripe', 0, 0, 12, 720, '#ff3131'),
-        textLayer('Eyebrow', 80, 80, 'TUTORIAL', 36, '#ff3131'),
-        textLayer('Title', 80, 160, 'How to do\nthe thing', 110, '#ffffff'),
-        textLayer('Subtitle', 80, 580, 'in 3 minutes', 48, '#a59a97')
+        asSample(textLayer('Eyebrow', 80, 80, 'TUTORIAL', 36, '#ff3131')),
+        asSample(textLayer('Title', 80, 160, 'How to do\nthe thing', 110, '#ffffff')),
+        asSample(textLayer('Subtitle', 80, 580, 'in 3 minutes', 48, '#a59a97'))
       ]
     }
   },
@@ -238,7 +241,7 @@ export const CANVAS_TEMPLATES: CanvasTemplate[] = [
         rectLayer('Bg accent', 0, 0, 1200, 480, '#ff3131', 'transparent', 0, 0),
         rectLayer('Bg dark', 0, 60, 1200, 360, '#120c0c', 'transparent', 0, 0),
         asHint(textLayer('Handle', 50, 140, '@yourhandle', 96, '#ffffff', 'Impact, Inter, sans-serif')),
-        textLayer('Schedule', 50, 280, 'Streams: Mon · Wed · Fri · 7pm ET', 32, '#ff3131')
+        asSample(textLayer('Schedule', 50, 280, 'Streams: Mon · Wed · Fri · 7pm ET', 32, '#ff3131'))
       ]
     }
   },
@@ -266,7 +269,7 @@ export const CANVAS_TEMPLATES: CanvasTemplate[] = [
         asHint(
           textLayer('Safe area hint', 695, 580, 'TV-safe — keep load-bearing text inside', 22, '#fbbf24')
         ),
-        textLayer('Channel name', 800, 700, 'YOUR\nCHANNEL', 140, '#ffffff', 'Impact, Inter, sans-serif')
+        asSample(textLayer('Channel name', 800, 700, 'YOUR\nCHANNEL', 140, '#ffffff', 'Impact, Inter, sans-serif'))
       ]
     }
   },
@@ -282,7 +285,7 @@ export const CANVAS_TEMPLATES: CanvasTemplate[] = [
       background: '#241614',
       layers: [
         rectLayer('Accent bar', 0, 1080, 2560, 360, '#ff3131'),
-        textLayer('Title', 120, 120, 'YOUR TITLE\nHERE', 260, '#ffffff', 'Impact, Inter, sans-serif'),
+        asSample(textLayer('Title', 120, 120, 'YOUR TITLE\nHERE', 260, '#ffffff', 'Impact, Inter, sans-serif')),
         asHint(rectLayer('Face placeholder', 1520, 220, 920, 920, 'rgba(255,49,49,0.18)', '#ff3131', 6, 36)),
         asHint(textLayer('Face hint', 1760, 640, 'Drop face here', 56, '#ff3131'))
       ]
@@ -300,7 +303,7 @@ export const CANVAS_TEMPLATES: CanvasTemplate[] = [
       background: '#241614',
       layers: [
         rectLayer('Accent bar', 0, 1620, 3840, 540, '#ff3131'),
-        textLayer('Title', 180, 180, 'YOUR TITLE\nHERE', 390, '#ffffff', 'Impact, Inter, sans-serif'),
+        asSample(textLayer('Title', 180, 180, 'YOUR TITLE\nHERE', 390, '#ffffff', 'Impact, Inter, sans-serif')),
         asHint(rectLayer('Face placeholder', 2280, 330, 1380, 1380, 'rgba(255,49,49,0.18)', '#ff3131', 8, 54)),
         asHint(textLayer('Face hint', 2640, 960, 'Drop face here', 84, '#ff3131'))
       ]

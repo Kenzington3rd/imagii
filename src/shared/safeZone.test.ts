@@ -4,7 +4,14 @@ import {
   cropFrameSize,
   findClippedSafeZones,
   outputSourceRect,
-  rectContains
+  overlayTextBox,
+  PLATFORM_UI_INSETS,
+  platformUiUnder,
+  rectContains,
+  shortFormPlatforms,
+  watermarkOffset,
+  uiSafeRect,
+  stackedGuideFrames
 } from './safeZone'
 
 describe('computeCropBox', () => {
@@ -218,5 +225,140 @@ describe('outputSourceRect — what the output preview draws from (T-83)', () =>
     expect(outputSourceRect(1920, 1080, { x: NaN, y: NaN, w: NaN, h: NaN }, 16 / 9)).toEqual(
       outputSourceRect(1920, 1080, null, 16 / 9)
     )
+  })
+})
+
+describe('platform UI insets (T-133)', () => {
+  const frame = { x: 0, y: 0, w: 1080, h: 1920 }
+
+  it('keeps the numbers of the ticket in one table', () => {
+    const rows = Object.values(PLATFORM_UI_INSETS).map((p) => [p.name, p.top, p.bottom, p.right])
+    expect(rows).toEqual([
+      ['TikTok', 0.06, 0.2, 0.12],
+      ['Reels', 0.11, 0.22, 0.1],
+      ['Shorts', 0.15, 0.3, 0.16]
+    ])
+  })
+
+  it('uiSafeRect is what is left after the top, bottom and right insets', () => {
+    const tiktok = uiSafeRect('tiktok', frame)
+    expect(tiktok.x).toBe(0)
+    expect(tiktok.y).toBeCloseTo(115.2, 5)
+    expect(tiktok.w).toBeCloseTo(950.4, 5)
+    expect(tiktok.h).toBeCloseTo(1420.8, 5)
+    const offset = uiSafeRect('reels', { x: 100, y: 50, w: 100, h: 200 })
+    expect(offset.x).toBe(100)
+    expect(offset.y).toBeCloseTo(72, 5)
+    expect(offset.w).toBeCloseTo(90, 5)
+    expect(offset.h).toBeCloseTo(134, 5)
+  })
+
+  const size = { w: 1080, h: 1920 }
+  const box = (x: number, y: number): { x: number; y: number; w: number; h: number } => ({
+    x,
+    y,
+    w: 200,
+    h: 100
+  })
+
+  it('says whether a box is under the title, the buttons, both or neither', () => {
+    expect(platformUiUnder('tiktok', size, box(100, 500))).toEqual([])
+    // Touching the edge of a strip is not under it.
+    expect(platformUiUnder('tiktok', size, box(100, 1436))).toEqual([])
+    expect(platformUiUnder('tiktok', size, box(100, 116))).toEqual([])
+    expect(platformUiUnder('tiktok', size, box(100, 1440))).toEqual(['buttons'])
+    expect(platformUiUnder('tiktok', size, box(800, 500))).toEqual(['buttons'])
+    expect(platformUiUnder('tiktok', size, box(100, 100))).toEqual(['title'])
+    expect(platformUiUnder('tiktok', size, box(800, 100))).toEqual(['title', 'buttons'])
+  })
+
+  it('gives each platform its own lines', () => {
+    // 0.02 of the height is in every top band; 200 px clears only TikTok's.
+    expect(platformUiUnder('youtube-shorts', size, box(100, 0.02 * 1920))).toEqual(['title'])
+    expect(platformUiUnder('tiktok', size, box(100, 200))).toEqual([])
+    expect(platformUiUnder('youtube-shorts', size, box(100, 200))).toEqual(['title'])
+    // 1300 clears Reels at the bottom and not Shorts.
+    expect(platformUiUnder('reels', size, box(100, 1300))).toEqual([])
+    expect(platformUiUnder('youtube-shorts', size, box(100, 1300))).toEqual(['buttons'])
+  })
+
+  it('a text box starts at x/y of the frame, one size tall per line', () => {
+    const overlay = { x: 0.1, y: 0.5, sizePx: 50, text: 'ab\nabcd' }
+    expect(overlayTextBox(overlay, { w: 1000, h: 2000 }, (line) => line.length * 10)).toEqual({
+      x: 100,
+      y: 1000,
+      w: 40,
+      h: 100
+    })
+  })
+
+  it('names only the short-form, tall targets, once each', () => {
+    expect(
+      shortFormPlatforms([
+        { id: 'youtube', aspectRatio: 16 / 9 },
+        { id: 'reels', aspectRatio: 9 / 16 },
+        { id: 'tiktok', aspectRatio: 9 / 16 },
+        { id: 'tiktok', aspectRatio: 720 / 1280 },
+        { id: 'youtube-shorts', aspectRatio: 1 }
+      ])
+    ).toEqual(['reels', 'tiktok'])
+  })
+})
+
+describe('watermarkOffset (T-139)', () => {
+  it('moves the chosen corner in past what TikTok covers', () => {
+    expect(watermarkOffset('bottom-right', ['tiktok'], 1080, 1920)).toEqual({ x: 150, y: 404 })
+    expect(watermarkOffset('bottom-left', ['tiktok'], 1080, 1920)).toEqual({ x: 20, y: 404 })
+    expect(watermarkOffset('top-right', ['tiktok'], 1080, 1920)).toEqual({ x: 150, y: 135 })
+    expect(watermarkOffset('top-left', ['tiktok'], 1080, 1920)).toEqual({ x: 20, y: 135 })
+  })
+
+  it('takes the widest band of each side for a file posted to all three', () => {
+    const all = ['tiktok', 'reels', 'youtube-shorts'] as const
+    expect(watermarkOffset('bottom-right', all, 1080, 1920)).toEqual({ x: 193, y: 596 })
+    expect(watermarkOffset('top-left', all, 1080, 1920)).toEqual({ x: 20, y: 308 })
+  })
+
+  it('keeps the plain margin when nothing draws over the picture', () => {
+    const platforms = shortFormPlatforms([{ id: 'youtube', aspectRatio: 16 / 9 }])
+    expect(watermarkOffset('bottom-right', platforms, 1920, 1080)).toEqual({ x: 20, y: 20 })
+  })
+})
+
+describe('stackedGuideFrames (T-142)', () => {
+  const picture = { x: 100, y: 0, w: 640, h: 360 }
+  const boxes = {
+    facecam: { x: 0.5, y: 0, w: 0.25, h: 0.25 },
+    gameplay: { x: 0.25, y: 0, w: 0.5, h: 1 }
+  }
+
+  it("puts each frame on its box, inside the picture's own coordinates", () => {
+    const [cam, game] = stackedGuideFrames(boxes, picture, [])
+    expect(cam).toEqual({
+      slot: 'facecam',
+      frame: { x: 320, y: 0, w: 160, h: 90 },
+      clear: { x: 320, y: 0, w: 160, h: 90 }
+    })
+    expect(game?.slot).toBe('gameplay')
+    expect(game?.frame).toEqual({ x: 160, y: 0, w: 320, h: 360 })
+  })
+
+  it("gives the facecam the top band and the gameplay the bottom, in each slot's own scale", () => {
+    const [cam, game] = stackedGuideFrames(boxes, picture, ['tiktok'])
+    // 6% of the 9:16 frame is 18% of its top third; 20% is 30% of the rest.
+    expect(cam?.clear.y).toBeCloseTo(90 * 0.18)
+    expect(cam!.clear.y + cam!.clear.h).toBeCloseTo(90)
+    expect(game?.clear.y).toBeCloseTo(0)
+    expect(game?.clear.h).toBeCloseTo(360 * 0.7)
+    // The button column runs the height of the frame, so down both.
+    expect(cam?.clear.w).toBeCloseTo(160 * 0.88)
+    expect(game?.clear.w).toBeCloseTo(320 * 0.88)
+  })
+
+  it('takes the widest band of each side across the ticked platforms', () => {
+    const [cam, game] = stackedGuideFrames(boxes, picture, ['tiktok', 'youtube-shorts'])
+    expect(cam?.clear.y).toBeCloseTo(90 * 0.45)
+    expect(game?.clear.h).toBeCloseTo(360 * 0.55)
+    expect(game?.clear.w).toBeCloseTo(320 * 0.84)
   })
 })

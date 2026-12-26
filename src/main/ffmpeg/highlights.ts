@@ -3,6 +3,7 @@ import { ffmpegPath } from './paths'
 import { probeVideo } from './probe'
 import { cancelledOr, killAsCancelled } from './cancelMark'
 import { assert, assertDefined } from '../../shared/assert'
+import { SCAN_PRE_ROLL_SEC } from '../../shared/highlights'
 
 export interface HighlightCandidate {
   startSec: number
@@ -147,7 +148,7 @@ export async function findHighlights(
       const peakEnd = s.t
       if (peakEnd - peakStart > 0.4) {
         const padded = {
-          startSec: Math.max(0, peakStart - 5),
+          startSec: Math.max(0, peakStart - SCAN_PRE_ROLL_SEC),
           endSec: Math.min(totalDuration, peakEnd + 5),
           peakDb: peakMax,
           reason: peakEnd - peakStart > 2 ? ('sustained-loud' as const) : ('loud' as const)
@@ -161,7 +162,7 @@ export async function findHighlights(
   if (inPeak) {
     const lastSample = assertDefined(samples[samples.length - 1], 'final sample')
     const padded = {
-      startSec: Math.max(0, peakStart - 5),
+      startSec: Math.max(0, peakStart - SCAN_PRE_ROLL_SEC),
       endSec: Math.min(totalDuration, lastSample.t + 5),
       peakDb: peakMax,
       reason: 'sustained-loud' as const

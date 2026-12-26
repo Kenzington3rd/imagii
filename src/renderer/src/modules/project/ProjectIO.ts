@@ -178,6 +178,11 @@ export async function applyProject(project: ImagiiProject): Promise<ApplyOutcome
   // to undo something: a board edit from the session being replaced is not
   // work the user did in the session they now have.
   useReferencesStore.getState().resetHistory()
+  // T-115: a project opens as itself — a studio the file does not mention
+  // goes back to its default instead of keeping the previous work.
+  if (!project.videoStudio?.sourcePath) useVideoStore.getState().clearSource()
+  if (!project.audioStudio?.sourcePath) useAudioStore.getState().clearSource()
+  if (!project.imageCanvas) useCanvasStore.getState().resetDocument()
   if (project.imageCanvas) {
     // resetDocument, not setDocument: restoring a snapshot is not an edit.
     // Through setDocument the restore pushed an undo step, so the app came

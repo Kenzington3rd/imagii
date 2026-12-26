@@ -16,7 +16,11 @@ interface SettingsSchema {
   'recentFiles.image'?: string[]
   'record.webcamCorner'?: 'top-left' | 'top-right' | 'bottom-left' | 'bottom-right'
   'record.convertToMp4'?: boolean
+  'recordings.outputDir'?: string
+  'hotkeys.stopRecording'?: string
+  'hotkeys.marker'?: string
   'export.lastOutputDir'?: string
+  'export.evenVolume'?: boolean
   'clipKit.lastOutputDir'?: string
   /** T-47: last window geometry. Shape is re-validated on read by
    *  shared/windowSizing.resolveWindowBounds — the schema below only keeps
@@ -62,7 +66,11 @@ const schema = {
     enum: ['top-left', 'top-right', 'bottom-left', 'bottom-right']
   },
   'record.convertToMp4': { type: 'boolean' },
+  'recordings.outputDir': { type: 'string' },
+  'hotkeys.stopRecording': { type: 'string', maxLength: 40 },
+  'hotkeys.marker': { type: 'string', maxLength: 40 },
   'export.lastOutputDir': { type: 'string' },
+  'export.evenVolume': { type: 'boolean' },
   'clipKit.lastOutputDir': { type: 'string' },
   windowBounds: {
     type: 'object',

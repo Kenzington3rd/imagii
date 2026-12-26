@@ -1,7 +1,8 @@
-import { app, BrowserWindow, screen, shell } from 'electron'
+import { app, BrowserWindow, dialog, Menu, screen, session, shell } from 'electron'
 import { fileURLToPath } from 'node:url'
 import path from 'node:path'
 import { resolveWindowBounds } from '../shared/windowSizing'
+import { isSamePage, zoomLevelForKey } from '../shared/shellGuards'
 import { getSetting, setSetting } from './store'
 import { flushAutosaveOnQuit } from './quitFlush'
 import { registerSettingsIpc } from './ipc/settings'
@@ -11,10 +12,17 @@ import { registerImageIpc } from './ipc/image'
 import { registerSearchIpc } from './ipc/search'
 import { registerCaptionsIpc } from './ipc/captions'
 import { registerProjectIpc } from './ipc/project'
-import { registerRecordingIpc, abandonAllRecordingStreams } from './ipc/recording'
+import {
+  registerRecordingIpc,
+  abandonAllRecordingStreams,
+  confirmDiscardForQuit,
+  releaseRecordingStreams,
+  releaseRecordingHotkeys
+} from './ipc/recording'
 import { smokeTestFfmpeg } from './ffmpeg/smoke'
 import { registerPrivilegedSchemes, registerFileProtocol } from './protocol'
 import { pruneStaleTempFiles } from './tempCleanup'
+import { sweepUnreferencedWorkingFiles } from './workingFiles'
 import { sweepOrphanThumbs } from './search/moodboard'
 import { cancelAllExportJobs } from './ffmpeg/export'
 import { cancelAllAudioJobs } from './audio/process'
@@ -35,6 +43,69 @@ registerPrivilegedSchemes()
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
 
 let mainWindow: BrowserWindow | null = null
+
+// T-109: thumbnail hosts learn "a Chromium browser", not the app's name or the
+// Electron version.
+app.userAgentFallback =
+  'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) ' +
+  `Chrome/${(process.versions.chrome ?? '').split('.')[0]}.0.0.0 Safari/537.36`
+
+// T-109: the portable exe takes ~10 s to show anything, so a second
+// double-click is normal. It must not open a twin writing the same autosave.
+const isPrimaryInstance = app.requestSingleInstanceLock()
+if (!isPrimaryInstance) app.quit()
+
+app.on('second-instance', () => {
+  if (!mainWindow || mainWindow.isDestroyed()) return
+  if (mainWindow.isMinimized()) mainWindow.restore()
+  mainWindow.focus()
+})
+
+/**
+ * What the app's own page may ask for: camera, mic and screen capture, plus
+ * writing to the clipboard (the Copy buttons). Everything else is refused.
+ */
+const ALLOWED_PERMISSIONS: readonly string[] = [
+  'media',
+  'display-capture',
+  'clipboard-sanitized-write'
+]
+
+/** A second crash this soon after the first means reloading is not working. */
+const CRASH_LOOP_MS = 60_000
+let lastRendererCrash = 0
+
+/**
+ * T-109: never leave a blank window. Reload it and say what happened in plain
+ * words; if it crashes again straight away, ask instead of looping.
+ */
+async function recoverRenderer(win: BrowserWindow): Promise<void> {
+  const takes = releaseRecordingStreams()
+  const looping = Date.now() - lastRendererCrash < CRASH_LOOP_MS
+  lastRendererCrash = Date.now()
+  const takeNote = takes.length
+    ? `\n\nWhat you had recorded up to that point is saved here:\n${takes.join('\n')}`
+    : ''
+  if (!looping) win.webContents.reload()
+  const buttons = looping ? ['Close imagii', 'Try again'] : ['OK']
+  if (takes.length) buttons.push('Show recording')
+  const { response } = await dialog.showMessageBox(win, {
+    type: 'warning',
+    title: 'imagii',
+    message: looping ? 'imagii keeps running into a problem.' : 'imagii had a problem and reloaded.',
+    detail: 'To get your work back, go to Home and choose Restore.' + takeNote,
+    buttons,
+    cancelId: looping ? 1 : 0
+  })
+  if (buttons[response] === 'Show recording' && takes[0]) shell.showItemInFolder(takes[0])
+  if (buttons[response] === 'Close imagii') {
+    // There is no live renderer to take a last snapshot from.
+    quitFlushed = true
+    app.quit()
+  } else if (looping && !win.isDestroyed()) {
+    win.webContents.reload()
+  }
+}
 
 /**
  * T-47 — the quit flush runs once per session. Both ways out of the app
@@ -122,7 +193,13 @@ function createWindow(): void {
       preload: path.join(__dirname, '../preload/index.mjs'),
       contextIsolation: true,
       nodeIntegration: false,
-      sandbox: false
+      sandbox: false,
+      // T-109: on by default, and on Windows it downloads dictionaries from
+      // Google with no user action.
+      spellcheck: false,
+      // T-108: the webcam compositor draws on requestAnimationFrame, which a
+      // throttled (minimised) window stops firing mid-recording.
+      backgroundThrottling: false
     }
   })
 
@@ -145,6 +222,11 @@ function createWindow(): void {
     // The X button. Bounds first — synchronous, and they must land whether
     // or not the flush below gets anywhere.
     flushBoundsNow(win)
+    // T-108: closing the window destroys an unsaved take — ask first.
+    if (!confirmDiscardForQuit(win)) {
+      event.preventDefault()
+      return
+    }
     if (quitFlushed) return
     // The renderer is still alive at `close` and dead by `before-quit` on
     // this path, so this is the only place a final snapshot can be taken
@@ -168,14 +250,52 @@ function createWindow(): void {
     return { action: 'deny' }
   })
 
-  if (process.env.ELECTRON_RENDERER_URL) {
-    mainWindow.loadURL(process.env.ELECTRON_RENDERER_URL)
+  // T-109: a crash reloads; a hang is only logged, because a long export or a
+  // big canvas can look hung and then finish.
+  win.webContents.on('render-process-gone', (_event, details) => {
+    console.error('[renderer] process gone:', details.reason, details.exitCode)
+    if (details.reason === 'clean-exit' || win.isDestroyed()) return
+    void recoverRenderer(win)
+  })
+  win.on('unresponsive', () => console.warn('[renderer] window is unresponsive'))
+
+  // T-109: the window only ever shows the app. This also stops a video dropped
+  // outside a drop zone from replacing the whole studio with itself.
+  win.webContents.on('will-navigate', (event, url) => {
+    if (!isSamePage(url, win.webContents.getURL())) event.preventDefault()
+  })
+
+  if (app.isPackaged) {
+    win.webContents.on('before-input-event', (event, input) => {
+      const level = zoomLevelForKey(input, win.webContents.getZoomLevel())
+      if (level === null) return
+      event.preventDefault()
+      win.webContents.setZoomLevel(level)
+    })
+  }
+
+  // Dev server only: an environment variable must not be able to point the
+  // shipped app, and its preload bridge, at another page.
+  const devServerUrl = !app.isPackaged ? process.env.ELECTRON_RENDERER_URL : undefined
+  if (devServerUrl) {
+    mainWindow.loadURL(devServerUrl)
   } else {
     mainWindow.loadFile(path.join(__dirname, '../renderer/index.html'))
   }
 }
 
 app.whenReady().then(async () => {
+  // A second instance is already quitting; it must not touch temp files or boards.
+  if (!isPrimaryInstance) return
+  session.defaultSession.setSpellCheckerEnabled(false)
+  // Disabling is not enough: with a language still listed, Electron 31 fetches
+  // its dictionary anyway. An empty list is what stops the request.
+  session.defaultSession.setSpellCheckerLanguages([])
+  session.defaultSession.setPermissionRequestHandler((_wc, permission, callback) =>
+    callback(ALLOWED_PERMISSIONS.includes(permission))
+  )
+  // The default menu carries DevTools and Reload. Development keeps it.
+  if (app.isPackaged) Menu.setApplicationMenu(null)
   registerFileProtocol()
   registerSettingsIpc()
   registerVideoIpc()
@@ -216,6 +336,22 @@ app.whenReady().then(async () => {
       console.warn('[tempCleanup] failed', err)
     }
   )
+  // T-115: converted imports and extracted audio are removed only when no
+  // autosave, project or recent file points at them any more.
+  sweepUnreferencedWorkingFiles({
+    userData: app.getPath('userData'),
+    recentPaths: [
+      ...(getSetting<string[]>('recentFiles.video') ?? []),
+      ...(getSetting<string[]>('recentFiles.audio') ?? []),
+      ...(getSetting<string[]>('recentFiles.image') ?? [])
+    ]
+  })
+    .then((removed) => {
+      if (removed > 0) console.log(`[working] removed ${removed} unused working file(s)`)
+    })
+    .catch((err) => {
+      console.warn('[working] sweep failed', err)
+    })
   // T-58: a deleted board keeps its cached thumbnails so the session's undo
   // can put it back whole. Launch is the first moment those orphans are
   // certainly unreachable, so this is where they are reclaimed. Same
@@ -243,6 +379,8 @@ app.whenReady().then(async () => {
 })
 
 app.on('window-all-closed', () => {
+  // T-132: macOS keeps running with no window; the global keys must not.
+  releaseRecordingHotkeys()
   if (process.platform !== 'darwin') app.quit()
 })
 
@@ -265,6 +403,11 @@ app.on('before-quit', (event) => {
   // is gone; and `before-quit` is the only event on a shutdown that
   // destroys windows instead of closing them.
   const win = mainWindow
+  // T-108: the same question on the quit route, before anything is torn down.
+  if (!confirmDiscardForQuit(win)) {
+    event.preventDefault()
+    return
+  }
   if (!quitFlushed && win && !win.isDestroyed()) {
     event.preventDefault()
     void flushAutosaveOnQuit(win)
@@ -334,8 +477,9 @@ app.on('before-quit', (event) => {
   } catch {
     /* ignore */
   }
-  // Round 18: reap any open streaming-recording session and its partial
-  // temp file — quit mid-recording must not leave GB-scale .webm partials.
+  // Round 18: reap any streaming-recording session and its temp file — quit
+  // mid-recording must not leave GB-scale .webm partials. (T-108: the user
+  // has already agreed to the discard above.)
   try {
     abandonAllRecordingStreams()
   } catch {

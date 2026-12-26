@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { KeyboardEvent as ReactKeyboardEvent, MouseEvent as ReactMouseEvent } from 'react'
-import { playableDuration, useVideoStore } from './store/videoStore'
+import { historyKeys, playableDuration, useVideoStore } from './store/videoStore'
 
 function formatShort(seconds: number): string {
   if (!Number.isFinite(seconds) || seconds < 0) return '0:00.0'
@@ -116,6 +116,62 @@ export function Timeline(): JSX.Element | null {
 
   if (!source || !clip || duration <= 0) return null
 
+  const fps = source.probe.fps > 0 ? source.probe.fps : 30
+  // Where each handle may go: never past the other one.
+  const limits = {
+    start: { min: 0, max: clip.endSec - 0.1, now: clip.startSec },
+    end: { min: clip.startSec + 0.1, max: duration, now: clip.endSec }
+  }
+
+  /** Slider keys for a trim handle: arrows step one frame, Shift+arrow one
+   *  second, Home and End go as far as the handle can. */
+  function onTrimKey(which: 'start' | 'end', e: ReactKeyboardEvent<HTMLDivElement>): void {
+    if (!clip) return
+    const { min, max, now } = limits[which]
+    const step = e.shiftKey ? 1 : 1 / fps
+    let next: number
+    if (e.key === 'ArrowLeft' || e.key === 'ArrowDown') next = now - step
+    else if (e.key === 'ArrowRight' || e.key === 'ArrowUp') next = now + step
+    else if (e.key === 'Home') next = min
+    else if (e.key === 'End') next = max
+    else return
+    e.preventDefault()
+    const value = Math.min(Math.max(next, min), max)
+    if (which === 'start') setClipRange(clip.id, value, clip.endSec)
+    else setClipRange(clip.id, clip.startSec, value)
+  }
+
+  function trimHandle(which: 'start' | 'end'): JSX.Element {
+    const { min, max, now } = limits[which]
+    return (
+      <div
+        role="slider"
+        tabIndex={0}
+        aria-label={which === 'start' ? 'Trim start' : 'Trim end'}
+        aria-valuemin={Number(min.toFixed(3))}
+        aria-valuemax={Number(max.toFixed(3))}
+        aria-valuenow={Number(now.toFixed(3))}
+        aria-valuetext={formatShort(now)}
+        onMouseDown={(e) => {
+          e.preventDefault()
+          // Focus follows the pointer, so the arrows can finish the trim.
+          e.currentTarget.focus()
+          setDrag(which)
+        }}
+        onKeyDown={(e) => onTrimKey(which, e)}
+        // A held arrow is one edit; letting go ends it (T-40).
+        onKeyUp={() => endGesture()}
+        onBlur={() => {
+          if (clip) endGesture(historyKeys.range(clip.id))
+        }}
+        className={`absolute top-0 bottom-0 w-4 -ml-2 cursor-ew-resize bg-accent hover:bg-accent-muted focus:outline-none focus:ring-2 focus:ring-ink-base ${
+          which === 'start' ? 'rounded-l' : 'rounded-r'
+        }`}
+        style={{ left: `${(now / duration) * 100}%` }}
+      />
+    )
+  }
+
   const startPct = (clip.startSec / duration) * 100
   const endPct = (clip.endSec / duration) * 100
   const playheadPct = (currentTime / duration) * 100
@@ -166,29 +222,14 @@ export function Timeline(): JSX.Element | null {
           className="absolute top-0 bottom-0 w-0.5 bg-ember pointer-events-none"
           style={{ left: `calc(${playheadPct}% - 1px)` }}
         />
-        <button
-          aria-label="Trim start"
-          onMouseDown={(e) => {
-            e.preventDefault()
-            setDrag('start')
-          }}
-          className="absolute top-0 bottom-0 w-4 -ml-2 cursor-ew-resize bg-accent rounded-l hover:bg-accent-muted"
-          style={{ left: `${startPct}%` }}
-        />
-        <button
-          aria-label="Trim end"
-          onMouseDown={(e) => {
-            e.preventDefault()
-            setDrag('end')
-          }}
-          className="absolute top-0 bottom-0 w-4 -ml-2 cursor-ew-resize bg-accent rounded-r hover:bg-accent-muted"
-          style={{ left: `${endPct}%` }}
-        />
+        {trimHandle('start')}
+        {trimHandle('end')}
       </div>
       <p className="text-xs text-ink-dim">
         Click or drag the track to scrub. Drag the handles, or press{' '}
         <kbd className="px-1 bg-bg-hover rounded">I</kbd> /{' '}
-        <kbd className="px-1 bg-bg-hover rounded">O</kbd> to set in/out at the playhead.
+        <kbd className="px-1 bg-bg-hover rounded">O</kbd> to set in/out at the playhead. On a
+        focused handle, arrows move one frame (Shift: 1 s).
       </p>
     </div>
   )

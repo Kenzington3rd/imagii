@@ -42,6 +42,7 @@ function fileNameFromPath(p: string): string {
 export function SecondaryTrackPanel(): JSX.Element {
   const secondary = useAudioStore((s) => s.chain.secondaryTrack)
   const setSecondaryTrack = useAudioStore((s) => s.setSecondaryTrack)
+  const endGesture = useAudioStore((s) => s.endGesture)
 
   async function pickAndAdd(role: SecondaryTrackRole): Promise<void> {
     const filePath = await window.api.audio.pickFile()
@@ -58,15 +59,19 @@ export function SecondaryTrackPanel(): JSX.Element {
     toast.success(`${opt.label} added`)
   }
 
-  function update(patch: Partial<NonNullable<typeof secondary>>): void {
+  function update(patch: Partial<NonNullable<typeof secondary>>, historyKey?: string): void {
     if (!secondary) return
-    setSecondaryTrack({ ...secondary, ...patch })
+    setSecondaryTrack({ ...secondary, ...patch }, historyKey)
   }
 
   function updateDuck(patch: Partial<DuckingParams>): void {
     if (!secondary) return
     const current = secondary.duckParams ?? DEFAULT_DUCK_PARAMS
-    setSecondaryTrack({ ...secondary, duckParams: { ...current, ...patch } })
+    // Only the sliders call this: one undo step per drag of each.
+    setSecondaryTrack(
+      { ...secondary, duckParams: { ...current, ...patch } },
+      `duck:${Object.keys(patch)[0]}`
+    )
   }
 
   return (
@@ -112,7 +117,11 @@ export function SecondaryTrackPanel(): JSX.Element {
               max={12}
               step={0.5}
               value={secondary.gainDb}
-              onChange={(e) => update({ gainDb: Number(e.target.value) })}
+              onChange={(e) => update({ gainDb: Number(e.target.value) }, 'secondary:gain')}
+              // No onBlur: the slider losing focus blurs AFTER this one's first input,
+              // which split the next drag into two steps (T-78).
+              onPointerUp={() => endGesture()}
+              onKeyUp={() => endGesture()}
               className="flex-1"
               // M11 fix (round 15)
               aria-label="Secondary track gain in decibels"
@@ -150,6 +159,7 @@ export function SecondaryTrackPanel(): JSX.Element {
                 step={1}
                 value={secondary.duckParams?.thresholdDb ?? DEFAULT_DUCK_PARAMS.thresholdDb}
                 onChange={(thresholdDb) => updateDuck({ thresholdDb })}
+                onGestureEnd={() => endGesture()}
                 hint="How loud your voice has to be before this track starts to dip."
               />
               <DuckSlider
@@ -160,6 +170,7 @@ export function SecondaryTrackPanel(): JSX.Element {
                 step={0.5}
                 value={secondary.duckParams?.ratio ?? DEFAULT_DUCK_PARAMS.ratio}
                 onChange={(ratio) => updateDuck({ ratio })}
+                onGestureEnd={() => endGesture()}
                 hint="How far this track dips (8:1 is a strong dip)."
               />
               <DuckSlider
@@ -170,6 +181,7 @@ export function SecondaryTrackPanel(): JSX.Element {
                 step={1}
                 value={secondary.duckParams?.attackMs ?? DEFAULT_DUCK_PARAMS.attackMs}
                 onChange={(attackMs) => updateDuck({ attackMs })}
+                onGestureEnd={() => endGesture()}
                 hint="How fast this track dips once you start talking."
               />
               <DuckSlider
@@ -180,14 +192,17 @@ export function SecondaryTrackPanel(): JSX.Element {
                 step={10}
                 value={secondary.duckParams?.releaseMs ?? DEFAULT_DUCK_PARAMS.releaseMs}
                 onChange={(releaseMs) => updateDuck({ releaseMs })}
+                onGestureEnd={() => endGesture()}
                 hint="How fast this track comes back up once you stop talking."
               />
             </div>
           ) : null}
-          <p className="text-xs text-ink-dim">
-            This track dips whenever you talk, so your voice cuts through on its own.
-            Common for music beds.
-          </p>
+          {secondary.duckUnderPrimary ? (
+            <p className="text-xs text-ink-dim">
+              This track dips whenever you talk, so your voice cuts through on its own.
+              Common for music beds.
+            </p>
+          ) : null}
         </div>
       )}
     </div>
@@ -202,11 +217,12 @@ interface DuckSliderProps {
   step: number
   value: number
   onChange: (next: number) => void
+  onGestureEnd: () => void
   hint: string
 }
 
 function DuckSlider(props: DuckSliderProps): JSX.Element {
-  const { label, unit, min, max, step, value, onChange, hint } = props
+  const { label, unit, min, max, step, value, onChange, onGestureEnd, hint } = props
   return (
     <label className="flex flex-col gap-0.5" title={hint}>
       <div className="flex items-center justify-between">
@@ -222,6 +238,8 @@ function DuckSlider(props: DuckSliderProps): JSX.Element {
         step={step}
         value={value}
         onChange={(e) => onChange(Number(e.target.value))}
+        onPointerUp={onGestureEnd}
+        onKeyUp={onGestureEnd}
         // M11 fix (round 15)
         aria-label={label}
         aria-valuetext={`${value} ${unit}`}

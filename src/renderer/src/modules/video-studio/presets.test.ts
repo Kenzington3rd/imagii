@@ -1,3 +1,4 @@
+import { gifRunsLong } from './GifPanel'
 import { describe, it, expect } from 'vitest'
 import { computeCropBox } from '@shared/safeZone'
 import {
@@ -5,8 +6,11 @@ import {
   customPresetInfo,
   evaluateSuccess,
   outputDurationSec,
+  resolveEvenVolume,
   type JudgedClip
 } from './presets'
+import type { PlatformId } from '@shared/clip'
+import type { CustomPreset } from '@shared/customPresets'
 
 /**
  * The export grid's per-platform indicator (T-83, T-97). The verdict reads the
@@ -337,5 +341,104 @@ describe('evaluateSuccess — the length is judged at the clip\'s speed (T-97)',
     expect(evaluateSuccess(tiktok, clip(30, 9 / 16, 2), W, H).reasons).toEqual([
       'Under the 21-second sweet spot'
     ])
+  })
+})
+
+describe('gifRunsLong (T-120): the warning reads the GIF\'s own length', () => {
+  const twenty = { startSec: 0, endSec: 20 }
+
+  it('a 20 s clip at 2x is a 10 s GIF: no warning', () => {
+    expect(gifRunsLong(twenty, 2)).toBe(false)
+    expect(gifRunsLong(twenty, 1)).toBe(true)
+  })
+
+  it('a 6 s clip at 0.5x is a 12 s GIF: warning', () => {
+    expect(gifRunsLong({ startSec: 0, endSec: 6 }, 0.5)).toBe(true)
+  })
+})
+
+describe('evaluateSuccess picture only (T-120, Compile)', () => {
+  const clip = { startSec: 0, endSec: 2, cropRect: null }
+
+  it('says nothing about length', () => {
+    expect(evaluateSuccess(PLATFORM_INFO.youtube, clip, 1920, 1080, false).level).toBe('green')
+    expect(evaluateSuccess(PLATFORM_INFO.youtube, clip, 1920, 1080).level).toBe('yellow')
+  })
+
+  it('still says what a tall crop loses, in the grid\'s words', () => {
+    const tall = { ...clip, cropRect: { x: 0, y: 0, w: 0.31640625, h: 1 } }
+    const verdict = evaluateSuccess(PLATFORM_INFO.youtube, tall, 1920, 1080, false)
+    const full = evaluateSuccess(PLATFORM_INFO.youtube, tall, 1920, 1080)
+    expect(verdict.level).toBe('red')
+    expect(full.reasons).toEqual(expect.arrayContaining(verdict.reasons))
+  })
+})
+
+
+describe('resolveEvenVolume (T-131)', () => {
+  const clip = (...selectedPresets: PlatformId[]): { selectedPresets: PlatformId[] } => ({
+    selectedPresets
+  })
+  const custom = (width: number, height: number): CustomPreset => ({
+    id: 'cp',
+    name: 'mine',
+    width,
+    height,
+    fps: 30,
+    videoBitrate: '3M',
+    audioBitrate: '96k',
+    basePlatformId: 'reels'
+  })
+
+  it('is on by default when every ticked platform is short-form', () => {
+    expect(resolveEvenVolume(undefined, [clip('tiktok', 'reels'), clip('youtube-shorts')])).toBe(true)
+  })
+
+  it('is off by default when any clip has a wide platform ticked, or nothing is', () => {
+    expect(resolveEvenVolume(undefined, [clip('tiktok'), clip('youtube')])).toBe(false)
+    expect(resolveEvenVolume(undefined, [clip()])).toBe(false)
+    expect(resolveEvenVolume(undefined, [])).toBe(false)
+  })
+
+  it('judges a custom preset by its shape', () => {
+    const clips = [{ selectedPresets: [], customPresetIds: ['cp'] }]
+    expect(resolveEvenVolume(undefined, clips, [custom(720, 1280)])).toBe(true)
+    expect(resolveEvenVolume(undefined, clips, [custom(1280, 720)])).toBe(false)
+  })
+
+  it("keeps the user's own choice over the default", () => {
+    expect(resolveEvenVolume(false, [clip('tiktok')])).toBe(false)
+    expect(resolveEvenVolume(true, [clip('youtube')])).toBe(true)
+  })
+})
+
+// T-138: the grid judged a centre strip that a stacked clip is never cut to.
+describe('evaluateSuccess — a stacked layout (T-138)', () => {
+  const stacked: JudgedClip = {
+    ...clip(25),
+    reframeLayout: {
+      stacked: true,
+      facecam: { x: 0, y: 0, w: 0.25, h: 0.25 },
+      gameplay: { x: 0.25, y: 0, w: 0.5, h: 1 }
+    }
+  }
+
+  it('is not judged by the strip a 9:16 platform would otherwise cut', () => {
+    expect(evaluateSuccess(tiktok, stacked, W, H)).toMatchObject({ level: 'green', label: 'Great' })
+    // Even with a manual crop, which the stack does not use.
+    const cropped = { ...stacked, cropRect: { x: 0, y: 0, w: 0.5, h: 0.5 } }
+    expect(evaluateSuccess(tiktok, cropped, W, H).level).toBe('green')
+  })
+
+  it('says it will look soft when the gameplay box is smaller than its slot', () => {
+    expect(evaluateSuccess(tiktok, stacked, 1280, 720).reasons).toEqual([
+      'The picture is smaller than this output — it will be scaled up and look soft'
+    ])
+  })
+
+  it('leaves a wide platform judged as before', () => {
+    expect(evaluateSuccess(youtube, stacked, W, H)).toEqual(
+      evaluateSuccess(youtube, clip(25), W, H)
+    )
   })
 })

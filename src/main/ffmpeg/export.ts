@@ -1,18 +1,53 @@
 import { spawn, type ChildProcess } from 'node:child_process'
+import { mkdirSync, unlinkSync, writeFileSync } from 'node:fs'
+import { readFile } from 'node:fs/promises'
 import path from 'node:path'
-import { ffmpegPath } from './paths'
-import { resolveExportPreset } from './presets'
-import { buildVideoFilter, buildAudioSpeedFilter } from './filters'
+import { tmpdir } from 'node:os'
+import { nanoid } from 'nanoid'
+import { ffmpegPath, uniqueOutputPath } from './paths'
+import { encodeRate, keepShapeVariant, resolveExportPreset } from './presets'
+import {
+  buildVideoFilter,
+  buildStackedFilter,
+  buildExportAudioFilter,
+  type TextFileFor
+} from './filters'
 import { probeVideo } from './probe'
 import { cancelledOr, killAsCancelled } from './cancelMark'
-import type { ExportJobSpec, ExportProgress, ExportResult } from '../../shared/clip'
+import { guardOutput } from './partialOutput'
+import { CancelledError } from '../../shared/cancel'
+import { reframeBoxes, usesStackedLayout } from '../../shared/reframeLayout'
+import {
+  CAPTIONS_MISSING_MESSAGE,
+  buildForceStyle,
+  rechunkSrt,
+  shiftSrtToRange
+} from '../../shared/captions'
+import { clipSpeed, type ExportJobSpec, type ExportProgress, type ExportResult } from '../../shared/clip'
 
 export type ProgressListener = (p: ExportProgress) => void
 
 const activeJobs = new Map<string, ChildProcess>()
 
-function safeFileBase(name: string): string {
+export function safeFileBase(name: string): string {
   return name.replace(/[\\/:*?"<>|]/g, '_').trim() || 'clip'
+}
+
+/**
+ * The job's transcript on the CLIP's clock (T-118): `-ss` before `-i` and
+ * `setpts` mean the subtitle stage counts from the clip's start at its speed,
+ * while the SRT is on the source's clock. '' = nobody speaks in the range.
+ */
+async function clipCaptions(job: ExportJobSpec, speed: number): Promise<string> {
+  if (!job.captions) return ''
+  let srt: string
+  try {
+    srt = await readFile(job.captions.srtPath, 'utf8')
+  } catch {
+    throw new Error(CAPTIONS_MISSING_MESSAGE)
+  }
+  // Rechunked here too: a project may carry a transcript from an older build.
+  return shiftSrtToRange(rechunkSrt(srt), job.clip.startSec, job.clip.endSec, speed)
 }
 
 function durationFromTimemark(timemark: string): number {
@@ -24,21 +59,53 @@ function durationFromTimemark(timemark: string): number {
 
 export async function runExportJob(
   job: ExportJobSpec,
-  onProgress: ProgressListener
+  onProgress: ProgressListener,
+  isCancelled: () => boolean = () => false
 ): Promise<ExportResult> {
   // T-50: a job that carries a custom preset encodes at ITS geometry and
   // bitrates. The resolved preset is a full PlatformPreset, so every filter
   // and flag below reads it exactly as it read the platform row.
-  const preset = resolveExportPreset(job.preset, job.customPreset)
+  const base = resolveExportPreset(job.preset, job.customPreset)
   const probe = await probeVideo(job.sourcePath)
   const source = { width: probe.width, height: probe.height }
-  const filterChain = buildVideoFilter(job.clip, preset, source, job.watermark)
-  const speedForDuration =
-    job.clip.speedMultiplier && job.clip.speedMultiplier > 0 ? job.clip.speedMultiplier : 1
+  const preset =
+    job.keepShape === true ? keepShapeVariant(base, source, job.clip.cropRect) : base
+  const rate = encodeRate(preset, probe.fps)
+  // T-107: drawtext reads its text from these files; written just before the
+  // spawn and removed when the child is gone.
+  const textDir = path.join(tmpdir(), 'imagii-export')
+  const textFiles = new Map<string, string>()
+  const speed = clipSpeed(job.clip)
+  const cues = await clipCaptions(job, speed)
+  let captions: { srtPath: string; forceStyle: string } | undefined
+  if (job.captions && cues) {
+    // Same folder as the text files: removed with them, swept after a crash.
+    const srtPath = path.join(textDir, `${nanoid()}.srt`)
+    textFiles.set(srtPath, cues)
+    captions = { srtPath, forceStyle: buildForceStyle(job.captions.style, preset) }
+  }
+  const captionsSkipped = job.captions !== undefined && !cues
+  const textFile: TextFileFor = (text) => {
+    const file = path.join(textDir, `${nanoid()}.txt`)
+    textFiles.set(file, text)
+    return file
+  }
+  // T-138: a 9:16 file of a stacked clip is the two boxes, not a centre strip.
+  const filterChain = usesStackedLayout(job.clip, preset.aspectRatio)
+    ? buildStackedFilter(
+        job.clip,
+        preset,
+        source,
+        reframeBoxes(job.clip, source.width, source.height),
+        job.watermark,
+        textFile,
+        captions
+      )
+    : buildVideoFilter(job.clip, preset, source, job.watermark, textFile, 'center', captions)
   // Progress is measured against OUTPUT time (ffmpeg's out_time), and a
   // 2x-speed clip produces half as much output — divide by the speed or
   // the bar stalls at 50% until the job completes (round 18).
-  const clipDuration = Math.max(0.1, (job.clip.endSec - job.clip.startSec) / speedForDuration)
+  const clipDuration = Math.max(0.1, (job.clip.endSec - job.clip.startSec) / speed)
 
   const sourceBase = path.parse(job.sourcePath).name
   // The fallback name has to distinguish two custom presets sharing a base
@@ -48,11 +115,10 @@ export async function runExportJob(
     job.outputFilename && job.outputFilename.trim()
       ? job.outputFilename
       : `${safeFileBase(sourceBase)}_${safeFileBase(job.clip.name)}_${presetTag}.mp4`
-  const outputPath = path.join(job.outDir, outputName)
+  // T-117: never over a file that is already there.
+  const outputPath = await uniqueOutputPath(job.outDir, outputName)
 
-  const speed =
-    job.clip.speedMultiplier && job.clip.speedMultiplier > 0 ? job.clip.speedMultiplier : 1
-  const audioSpeed = buildAudioSpeedFilter(speed)
+  const audioFilter = buildExportAudioFilter(speed, job.evenVolume)
 
   const args: string[] = [
     '-y',
@@ -65,7 +131,8 @@ export async function runExportJob(
     '-vf',
     filterChain
   ]
-  if (audioSpeed) args.push('-af', audioSpeed)
+  if (audioFilter) args.push('-af', audioFilter)
+  if (job.evenVolume) args.push('-ar', '48000')
   args.push(
     '-c:v',
     preset.videoCodec,
@@ -74,9 +141,9 @@ export async function runExportJob(
     '-pix_fmt',
     preset.pixFmt,
     '-b:v',
-    preset.videoBitrate,
+    rate.videoBitrate,
     '-r',
-    String(preset.fps),
+    String(rate.fps),
     '-c:a',
     preset.audioCodec,
     '-b:a',
@@ -89,7 +156,23 @@ export async function runExportJob(
     outputPath
   )
 
+  const discardPartial = await guardOutput(outputPath)
+  // T-98: the probe above has no child to kill, so a Cancel that landed
+  // during it is read here. Nothing awaits between this and the spawn.
+  if (isCancelled()) throw new CancelledError()
   const startedAt = Date.now()
+
+  if (textFiles.size > 0) mkdirSync(textDir, { recursive: true })
+  for (const [file, text] of textFiles) writeFileSync(file, text, 'utf8')
+  const removeTextFiles = (): void => {
+    for (const file of textFiles.keys()) {
+      try {
+        unlinkSync(file)
+      } catch {
+        /* already gone; the startup sweep covers a locked one */
+      }
+    }
+  }
 
   return new Promise<ExportResult>((resolve, reject) => {
     const child = spawn(ffmpegPath, args, { windowsHide: true })
@@ -130,22 +213,26 @@ export async function runExportJob(
 
     child.on('error', (err) => {
       activeJobs.delete(job.jobId)
-      reject(cancelledOr(child, err))
+      removeTextFiles()
+      void discardPartial().then(() => reject(cancelledOr(child, err)))
     })
 
     child.on('close', (code) => {
       activeJobs.delete(job.jobId)
+      removeTextFiles()
       if (code === 0) {
         onProgress({ jobId: job.jobId, percent: 100 })
         resolve({
           jobId: job.jobId,
           outputPath,
-          durationMs: Date.now() - startedAt
+          durationMs: Date.now() - startedAt,
+          ...(captionsSkipped && { captionsSkipped })
         })
       } else {
         // T-84: a child the cancel functions below killed rejects with the
         // sentinel; one that died by itself keeps its exit-code error.
-        reject(cancelledOr(child, new Error(`FFmpeg exit ${code}: ${stderrBuffer.trim().slice(-1000)}`)))
+        const failure = new Error(`FFmpeg exit ${code}: ${stderrBuffer.trim().slice(-1000)}`)
+        void discardPartial().then(() => reject(cancelledOr(child, failure)))
       }
     })
   })

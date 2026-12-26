@@ -1,43 +1,88 @@
 import { describe, it, expect } from 'vitest'
-import { __testing__, buildVideoFilter, cropToFrame, even } from './filters'
+import {
+  __testing__,
+  buildExportAudioFilter,
+  buildVideoFilter,
+  cropToFrame,
+  even
+} from './filters'
+import { escapeSubtitlesPath } from '../../shared/captions'
 import { PLATFORM_PRESETS } from './presets'
 import type { Clip, TextOverlay } from '../../shared/clip'
 
-const { escapeDrawtext, safeOverlaySize, safeOverlayColor } = __testing__
+const { safeOverlaySize, safeOverlayColor } = __testing__
 
 /**
- * Regression tests for the drawtext escape helper. Round 6 caught that
- * newlines weren't being escaped, which broke the entire export for any
- * text overlay or watermark with embedded line breaks. Pin the escape
- * behavior in tests so a future "simplification" of the function can't
- * regress.
+ * T-107 — overlay and watermark text never enters the filter graph. drawtext
+ * reads it from a file (`textfile=`) with `expansion=none`, so no character of
+ * it can end a quoted value, be expanded, or split an option. The builder is
+ * handed a callback that owns the file; these pin that the callback receives
+ * the exact text and the graph holds only its path.
  */
-describe('escapeDrawtext', () => {
-  it('escapes the four classic offenders', () => {
-    expect(escapeDrawtext("o'reilly")).toBe("o\\'reilly")
-    expect(escapeDrawtext('12:30')).toBe('12\\:30')
-    expect(escapeDrawtext('50%')).toBe('50\\%')
-    expect(escapeDrawtext('path\\file')).toBe('path\\\\file')
-  })
+describe('drawtext text goes through textfile= (T-107)', () => {
+  const preset = PLATFORM_PRESETS.youtube
+  const source = { width: 1920, height: 1080 }
+  const cases: Array<[string, string, string]> = [
+    ['apostrophe', "Don't miss", "Don't miss"],
+    ['percent', '50% off %{pts}', '50% off %{pts}'],
+    ['colon', '12:30 start', '12:30 start'],
+    ['backslash', 'C:\\new\\n', 'C:\\new\\n'],
+    ['newline', 'line1\nline2', 'line1\nline2'],
+    ['CRLF and CR', 'a\r\nb\rc', 'a\nb\nc']
+  ]
 
-  it('escapes newlines to ffmpeg-compatible \\n sequence', () => {
-    expect(escapeDrawtext('line1\nline2')).toBe('line1\\nline2')
-    expect(escapeDrawtext('a\r\nb')).toBe('a\\nb')
-    expect(escapeDrawtext('a\rb')).toBe('a\\nb')
-  })
+  function build(text: string, asWatermark: boolean): { chain: string; written: string[] } {
+    const written: string[] = []
+    const clip: Clip = {
+      id: 'c1',
+      name: 'clip',
+      startSec: 0,
+      endSec: 3,
+      cropRect: null,
+      textOverlays: asWatermark
+        ? []
+        : [{ id: 'o', text, font: 'Arial', sizePx: 48, colorHex: '#ffffff', x: 0, y: 0, startSec: 0, endSec: 3 }],
+      selectedPresets: ['youtube']
+    }
+    const watermark = asWatermark
+      ? { text, position: 'bottom-right' as const, opacity: 1, fontSizePct: 4 }
+      : null
+    const chain = buildVideoFilter(clip, preset, source, watermark, (t) => {
+      written.push(t)
+      return `/tmp/imagii-export/${written.length}.txt`
+    })
+    return { chain, written }
+  }
 
-  it('handles all offenders together without double-escaping', () => {
-    // Backslash must be escaped FIRST so we don't double-escape introduced \\
-    const out = escapeDrawtext("it's 50%:\nfoo\\bar")
-    expect(out).toBe("it\\'s 50\\%\\:\\nfoo\\\\bar")
-  })
+  for (const [name, input, expected] of cases) {
+    for (const asWatermark of [false, true]) {
+      it(`${asWatermark ? 'watermark' : 'overlay'}: ${name} reaches the file unaltered`, () => {
+        const { chain, written } = build(input, asWatermark)
+        expect(written).toEqual([expected])
+        expect(chain).toContain('textfile=/tmp/imagii-export/1.txt:expansion=none:')
+        expect(chain).not.toContain(':text=')
+        expect(chain).not.toContain(input)
+      })
+    }
+  }
 
-  it('returns empty string for empty input', () => {
-    expect(escapeDrawtext('')).toBe('')
-  })
-
-  it('passes through safe alphanumeric text', () => {
-    expect(escapeDrawtext('Hello World 123')).toBe('Hello World 123')
+  it('escapes the file PATH for a Windows drive and an apostrophe in the user name', () => {
+    const chain = buildVideoFilter(
+      {
+        id: 'c1',
+        name: 'clip',
+        startSec: 0,
+        endSec: 3,
+        cropRect: null,
+        textOverlays: [],
+        selectedPresets: ['youtube']
+      },
+      preset,
+      source,
+      { text: 'x', position: 'top-left', opacity: 1, fontSizePct: 4 },
+      () => "C:\\Users\\O'Brien\\t.txt"
+    )
+    expect(chain).toContain(`textfile=${escapeSubtitlesPath("C:/Users/O'Brien/t.txt")}:`)
   })
 })
 
@@ -138,6 +183,8 @@ describe('text-overlay enable window (T-74)', () => {
     }
   }
 
+  const textFile = (): string => '/tmp/t.txt'
+
   function windowsIn(chain: string): string[] {
     return [...chain.matchAll(/enable='between\(t,([-\d.]+),([-\d.]+)\)'/g)].map(
       (m) => `${m[1]},${m[2]}`
@@ -147,17 +194,17 @@ describe('text-overlay enable window (T-74)', () => {
   it("rebases the editor default (the clip's own range) onto the clip", () => {
     // What TextOverlayEditor creates for a clip that starts at 10: the
     // overlay covers 10 -> 13, and the graph must draw it for all 3 seconds.
-    const chain = buildVideoFilter(clipWith(10, 13, [overlay(10, 13)]), preset, source)
+    const chain = buildVideoFilter(clipWith(10, 13, [overlay(10, 13)]), preset, source, null, textFile)
     expect(windowsIn(chain)).toEqual(['0.000,3.000'])
   })
 
   it('rebases a sub-range the same way', () => {
-    const chain = buildVideoFilter(clipWith(10, 13, [overlay(11, 12)]), preset, source)
+    const chain = buildVideoFilter(clipWith(10, 13, [overlay(11, 12)]), preset, source, null, textFile)
     expect(windowsIn(chain)).toEqual(['1.000,2.000'])
   })
 
   it('leaves a clip that starts at 0 exactly as it was (the only case that ever worked)', () => {
-    const chain = buildVideoFilter(clipWith(0, 3, [overlay(0.4, 1.6)]), preset, source)
+    const chain = buildVideoFilter(clipWith(0, 3, [overlay(0.4, 1.6)]), preset, source, null, textFile)
     expect(windowsIn(chain)).toEqual(['0.400,1.600'])
   })
 
@@ -165,7 +212,7 @@ describe('text-overlay enable window (T-74)', () => {
     // 2x: the clip's 3 source seconds become 1.5 output seconds, so an
     // overlay covering source 11 -> 12 lands at 0.5 -> 1.0 in the graph.
     const clip = { ...clipWith(10, 13, [overlay(11, 12)]), speedMultiplier: 2 }
-    const chain = buildVideoFilter(clip, preset, source)
+    const chain = buildVideoFilter(clip, preset, source, null, textFile)
     expect(chain.startsWith('setpts=PTS/2.0000,')).toBe(true)
     expect(windowsIn(chain)).toEqual(['0.500,1.000'])
   })
@@ -174,7 +221,9 @@ describe('text-overlay enable window (T-74)', () => {
     const chain = buildVideoFilter(
       clipWith(10, 13, [overlay(10, 13), overlay(11.5, 12.5)]),
       preset,
-      source
+      source,
+      null,
+      textFile
     )
     expect(windowsIn(chain)).toEqual(['0.000,3.000', '1.500,2.500'])
   })
@@ -182,7 +231,7 @@ describe('text-overlay enable window (T-74)', () => {
   it('keeps the visible half of a window that opens before the clip', () => {
     // Unclamped on purpose: `between()` cannot match before t=0 anyway, so
     // a negative start is exactly "already on when the clip begins".
-    const chain = buildVideoFilter(clipWith(10, 13, [overlay(8, 11)]), preset, source)
+    const chain = buildVideoFilter(clipWith(10, 13, [overlay(8, 11)]), preset, source, null, textFile)
     expect(windowsIn(chain)).toEqual(['-2.000,1.000'])
   })
 })
@@ -399,4 +448,121 @@ describe('safeOverlayColor', () => {
     expect(safeOverlayColor('#fff')).toBe('white')
     expect(safeOverlayColor(42 as unknown)).toBe('white')
   })
+})
+
+describe('Auto Zoom keeps the clip\'s clock and centre (T-107)', () => {
+  const clip: Clip = {
+    id: 'c1',
+    name: 'clip',
+    startSec: 0,
+    endSec: 3,
+    cropRect: null,
+    textOverlays: [],
+    selectedPresets: ['youtube'],
+    autoZoom: true
+  }
+
+  it('resamples to the preset rate, tells zoompan that rate, and zooms on the centre', () => {
+    const chain = buildVideoFilter(clip, PLATFORM_PRESETS.youtube, { width: 1920, height: 1080 })
+    expect(chain).toContain('fps=30,zoompan=')
+    expect(chain).toMatch(/:s=1920x1080:fps=30$/)
+    expect(chain).toContain("x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)'")
+  })
+})
+
+describe('the overlay font reaches drawtext (T-113)', () => {
+  const chainFor = (font: string): string =>
+    buildVideoFilter(
+      {
+        id: 'c',
+        name: 'c',
+        startSec: 0,
+        endSec: 3,
+        cropRect: null,
+        selectedPresets: ['youtube'],
+        textOverlays: [
+          {
+            id: 'o',
+            text: 'hi',
+            font,
+            sizePx: 48,
+            colorHex: '#ffffff',
+            x: 0.1,
+            y: 0.1,
+            startSec: 0,
+            endSec: 3
+          }
+        ]
+      },
+      PLATFORM_PRESETS.youtube,
+      { width: 1920, height: 1080 },
+      null,
+      () => '/tmp/t.txt'
+    )
+
+  it.each([
+    ['Impact', 'impact.ttf'],
+    ['Comic Sans MS', 'comic.ttf'],
+    ['Arial Black', 'ariblk.ttf'],
+    ["nope':evil", 'arial.ttf']
+  ])('draws %s with %s', (font, file) => {
+    expect(chainFor(font)).toContain(`fontfile='C\\:/Windows/Fonts/${file}'`)
+  })
+})
+
+describe('the captions stage (T-118)', () => {
+  it('comes after crop, scale and watermark, with the path escaped', () => {
+    const clip: Clip = {
+      id: 'c1',
+      name: 'clip',
+      startSec: 0,
+      endSec: 3,
+      cropRect: null,
+      textOverlays: [],
+      selectedPresets: ['tiktok']
+    }
+    const chain = buildVideoFilter(
+      clip,
+      PLATFORM_PRESETS.tiktok,
+      { width: 1920, height: 1080 },
+      { text: 'x', position: 'bottom-right', opacity: 1, fontSizePct: 4 },
+      () => '/tmp/t.txt',
+      'center',
+      { srtPath: "/tmp/sam's.srt", forceStyle: 'FontSize=10' }
+    )
+    const stage = `,subtitles=${escapeSubtitlesPath("/tmp/sam's.srt")}:force_style='FontSize=10'`
+    expect(chain.endsWith(stage)).toBe(true)
+    expect(chain.indexOf('scale=')).toBeLessThan(chain.indexOf('subtitles='))
+    expect(chain.indexOf('drawtext=')).toBeLessThan(chain.indexOf('subtitles='))
+  })
+})
+
+describe('cropToFrame strip position (T-120, Reframe)', () => {
+  const source = { width: 1920, height: 1080 }
+  const at = (strip?: 'left' | 'center' | 'right'): string[] => cropToFrame(null, source, 9 / 16, strip)
+
+  it('cuts the 9:16 strip nearer the chosen side, centered by default', () => {
+    expect(at()).toEqual(at('center'))
+    expect(at('left')).toEqual(['crop=606:1080:196:0'])
+    expect(at('center')).toEqual(['crop=606:1080:656:0'])
+    expect(at('right')).toEqual(['crop=606:1080:1116:0'])
+  })
+
+  it('cuts the strip out of the manual crop, not the whole picture', () => {
+    const half = { x: 0.5, y: 0, w: 0.5, h: 1 }
+    expect(cropToFrame(half, source, 9 / 16, 'left')).toEqual([
+      'crop=960:1080:960:0',
+      'crop=606:1080:52:0'
+    ])
+  })
+})
+
+
+describe('buildExportAudioFilter (T-131)', () => {
+  const loudnorm = 'loudnorm=I=-14:TP=-1.5:LRA=11'
+  it('speed only', () => expect(buildExportAudioFilter(2, false)).toBe('atempo=2.0000'))
+  it('levelling only', () => expect(buildExportAudioFilter(1, true)).toBe(loudnorm))
+  it('both in one chain, speed first', () =>
+    expect(buildExportAudioFilter(2, true)).toBe(`atempo=2.0000,${loudnorm}`))
+  it('neither is no -af', () => expect(buildExportAudioFilter(1)).toBe(''))
 })

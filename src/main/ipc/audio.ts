@@ -10,7 +10,7 @@ import {
   deletePreset as deleteChainPreset
 } from '../audio/presets'
 import type { AudioExportSpec, AudioMuxSpec, ChainSpec } from '../../shared/audio'
-import { AUDIO_SAVE_FORMATS, audioFileExtension } from '../../shared/audio'
+import { AUDIO_SAVE_FORMATS, audioFileExtension, clampLufs } from '../../shared/audio'
 import {
   assertNonEmptyString,
   assertEnum,
@@ -24,7 +24,9 @@ const AUDIO_FORMATS = ['mp3', 'wav', 'flac', 'aac'] as const
 
 function validateChainSpec(chain: unknown): asserts chain is ChainSpec {
   assertPlainObject(chain, 'chain')
-  assertRange(chain.loudnormTargetLufs, -70, 0, 'chain.loudnormTargetLufs')
+  // T-111: clamped, not refused — ffmpeg only levels to -70..-5.
+  assert(Number.isFinite(chain.loudnormTargetLufs), 'chain.loudnormTargetLufs must be a number')
+  chain.loudnormTargetLufs = clampLufs(chain.loudnormTargetLufs as number)
   assertRange(chain.gainDb, -60, 60, 'chain.gainDb')
   // T-90: the mains choice is one of two numbers or absent (older projects).
   assert(

@@ -50,7 +50,7 @@ export function TemplatesDialog({ open, onClose }: TemplatesDialogProps): JSX.El
       className="w-full max-w-4xl max-h-[80vh] flex flex-col"
     >
       <div className="flex items-center justify-between p-4 border-b border-ink-dim/30">
-        <h2 className="text-lg font-semibold">Streamer templates</h2>
+        <div aria-hidden="true" className="text-lg font-semibold">Streamer templates</div>
         <button className="text-ink-dim hover:text-ink-base" onClick={onClose}>
           Close
         </button>

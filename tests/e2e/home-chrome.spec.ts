@@ -394,6 +394,48 @@ test.describe('T-21 Home, Welcome, and shared chrome', () => {
     }
   })
 
+  test('a change of page focuses its heading, and the first page does not (T-116)', async () => {
+    test.setTimeout(120_000)
+    const root = makeRoot('route-focus')
+    const userDataDir = path.join(root, 'userData')
+    seedUserData(userDataDir, {
+      welcomeSeen: true,
+      tutorialSeen: { video: true, audio: true, image: true, ai: true }
+    })
+    const app = await launchApp(userDataDir)
+    try {
+      const window = await app.firstWindow()
+      await waitForHome(window)
+      const focused = (): Promise<string> =>
+        window.evaluate(() => {
+          const el = document.activeElement
+          return `${el?.tagName}:${el?.tagName === 'H1' ? el.textContent : ''}`
+        })
+      expect(await focused()).toBe('BODY:')
+      for (const [link, heading] of [
+        ['Video Studio', 'Video Studio'],
+        ['Audio Studio', 'Audio Studio'],
+        ['Stream Graphics', 'Stream Graphics'],
+        ['Record', 'Record'],
+        ['References', 'References']
+      ] as const) {
+        await window.locator('a', { hasText: link }).first().click()
+        await expect.poll(focused).toBe(`H1:${heading}`)
+        await window.locator('a[href="#/home"]').first().click()
+        await expect.poll(focused).toBe('H1:imagii')
+      }
+
+      // Home sits in the middle of a 4K window, not in its corner.
+      await window.setViewportSize({ width: 3840, height: 2160 })
+      const box = await window.locator('main > div').boundingBox()
+      expect(box).not.toBeNull()
+      expect(Math.abs((box?.x ?? 0) - (3840 - (box?.x ?? 0) - (box?.width ?? 0)))).toBeLessThan(20)
+    } finally {
+      await app.close()
+      cleanup(root)
+    }
+  })
+
   test('HotkeyOverlay: ? opens the route table, the Esc button and Escape both close it', async () => {
     test.setTimeout(120_000)
     const root = makeRoot('hotkeys')
@@ -511,6 +553,80 @@ test.describe('T-21 Home, Welcome, and shared chrome', () => {
       await window.keyboard.press('Escape')
       await expect(window.getByRole('dialog')).toHaveCount(0)
       await expect(counter(1)).toHaveCount(0)
+    } finally {
+      await app.close()
+      cleanup(root)
+    }
+  })
+
+  /**
+   * T-77 — Chromium does not enforce aria-modal for a screen reader's browse
+   * cursor, so the app root is `inert` while any dialog is up. The AX tree is
+   * the thing a screen reader reads, so it is asked directly.
+   */
+  test('T-77 the app behind a dialog or coachmark is inert until the last one closes', async () => {
+    test.setTimeout(180_000)
+    const root = makeRoot('inert')
+    const userDataDir = path.join(root, 'userData')
+    seedUserData(userDataDir, { welcomeSeen: true, tutorialSeen: ALL_TUTORIALS_SEEN })
+
+    const app = await launchApp(userDataDir)
+    try {
+      const window = await app.firstWindow()
+      await waitForHome(window)
+      const appRoot = window.locator('#root')
+      const cdp = await window.context().newCDPSession(window)
+      const exposed = async (role: string, name: string): Promise<boolean> => {
+        const { nodes } = (await cdp.send('Accessibility.getFullAXTree')) as {
+          nodes: { ignored: boolean; role?: { value: string }; name?: { value: string } }[]
+        }
+        return nodes.some((n) => !n.ignored && n.role?.value === role && n.name?.value === name)
+      }
+
+      await window.locator('a', { hasText: 'Video Studio' }).first().click()
+      const opener = window.getByRole('button', { name: 'Show tutorial' })
+      await expect(opener).toBeVisible({ timeout: 20_000 })
+      await expect(appRoot).not.toHaveAttribute('inert')
+      expect(await exposed('button', 'Show tutorial')).toBe(true)
+
+      // ── the coachmark ──
+      await opener.click()
+      await expect(window.getByRole('dialog')).toHaveCount(1)
+      await expect(appRoot).toHaveAttribute('inert', '')
+      expect(await exposed('button', 'Show tutorial')).toBe(false)
+      expect(await exposed('button', 'Next')).toBe(true)
+      // Toasts stay outside the inert root: announced, and their buttons work.
+      expect(
+        await window.evaluate(() => {
+          const toaster = document.querySelector('[data-rht-toaster]')
+          return toaster ? toaster.closest('#root') === null : null
+        })
+      ).toBe(true)
+
+      // ── stacked: the shortcuts overlay closing must not un-hide the app ──
+      await window.keyboard.press('?')
+      await expect(window.getByRole('dialog')).toHaveCount(2)
+      await window.getByRole('dialog').getByRole('button', { name: 'Close' }).click()
+      await expect(window.getByRole('dialog')).toHaveCount(1)
+      await expect(appRoot).toHaveAttribute('inert', '')
+
+      // ── last claim drops: released, and focus is back on the opener ──
+      await window.getByRole('button', { name: 'Skip' }).click()
+      await expect(window.getByRole('dialog')).toHaveCount(0)
+      await expect(appRoot).not.toHaveAttribute('inert')
+      await expect(opener).toBeFocused()
+      expect(await exposed('button', 'Show tutorial')).toBe(true)
+
+      // ── a Modal on its own ──
+      await window.keyboard.press('?')
+      await expect(window.getByRole('dialog')).toBeVisible({ timeout: 10_000 })
+      await expect(appRoot).toHaveAttribute('inert', '')
+      expect(await exposed('button', 'Show tutorial')).toBe(false)
+      expect(await exposed('button', 'Close')).toBe(true)
+      await window.keyboard.press('Escape')
+      await expect(window.getByRole('dialog')).toHaveCount(0)
+      await expect(appRoot).not.toHaveAttribute('inert')
+      await expect(opener).toBeFocused()
     } finally {
       await app.close()
       cleanup(root)
@@ -955,7 +1071,8 @@ test.describe('T-21 Home, Welcome, and shared chrome', () => {
       await expect(window.getByText('last: References')).toBeVisible()
       await expect(redo).toBeEnabled()
       await window.locator('a', { hasText: 'Stream Graphics' }).first().click()
-      await expect(window.getByText('Pick a template to start')).toBeVisible({ timeout: 20_000 })
+      // T-114: the canvas and its tools stay; only the text is taken back.
+      await expect(window.getByText('Layers (0)')).toBeVisible({ timeout: 20_000 })
       await goHome()
       // …and left the video edit alone.
       await window.locator('a', { hasText: 'Video Studio' }).first().click()
@@ -1325,6 +1442,10 @@ test.describe('T-21 Home, Welcome, and shared chrome', () => {
       // Auto-start after the first import, at step 1 with the real step copy.
       await expect(counter(1)).toBeVisible({ timeout: 20_000 })
       await expect(window.getByText('Welcome to Video Studio')).toBeVisible()
+      // T-116: focus stays on Next, so the step's words are a live region.
+      await expect(window.locator('div[role="dialog"] [aria-live="polite"]')).toContainText(
+        'Welcome to Video Studio'
+      )
       await window.screenshot({ path: path.join(SCREENSHOTS, 'home-04-tutorial.png') })
 
       // Next button.
@@ -1575,7 +1696,7 @@ test.describe('T-21 Home, Welcome, and shared chrome', () => {
         alertColor: 'rgb(236, 228, 226)', // #ece4e2
         usesClasses: '',
         buttonBackground: 'rgb(255, 49, 49)', // #ff3131
-        messageColor: 'rgb(248, 113, 113)'
+        messageColor: 'rgb(253, 164, 175)'
       })
 
       // ── the Details disclosure expands: the thrown message, then the stack ──
@@ -1832,7 +1953,7 @@ test.describe('T-21 Home, Welcome, and shared chrome', () => {
       await opener.click()
       const dialog = window.getByRole('dialog')
       await expect(dialog).toBeVisible({ timeout: 10_000 })
-      await expect(dialog.getByText('Quick fix · 1 of 3')).toBeVisible()
+      await expect(dialog.getByText('Quick fix · 1 of 4')).toBeVisible()
       await expect(
         dialog.getByText('Is there background noise (HVAC, fan, traffic)?').first()
       ).toBeVisible()

@@ -7,7 +7,7 @@ import {
   type Page
 } from '@playwright/test'
 import { spawn } from 'node:child_process'
-import { mkdirSync, existsSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, existsSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 import os from 'node:os'
 import { fileURLToPath } from 'node:url'
@@ -17,6 +17,8 @@ import {
   type CanvasTemplate
 } from '../../src/renderer/src/modules/image-studio/templates'
 import { dragThrough, dragTo } from './drag'
+import { ACCENT, BG_BASE, INK_BASE } from '../../src/renderer/src/styles/tokens'
+import { BLANK_SIZES } from '../../src/shared/canvas'
 import { installToastLog, readToastLog } from './toastLog'
 
 // ESM-friendly __dirname (Playwright loads specs as ESM under our setup).
@@ -332,6 +334,22 @@ async function waitForDownloads(studio: Studio, n: number): Promise<Buffer[]> {
   await expect
     .poll(() => savedNames(studio).length, { timeout: 30_000, intervals: [200] })
     .toBe(n)
+  // A name shows up in the folder before its bytes are flushed; reading it
+  // then yields an empty buffer (seen once as a RangeError in pngSize).
+  // Wait until every file has stopped growing.
+  const sizes = (): number[] =>
+    savedNames(studio).map((name) => statSync(path.join(studio.downloadDir, name)).size)
+  await expect
+    .poll(
+      async () => {
+        const before = sizes()
+        await studio.window.waitForTimeout(100)
+        const after = sizes()
+        return before.every((b, i) => b > 0 && b === after[i])
+      },
+      { timeout: 30_000, intervals: [200] }
+    )
+    .toBe(true)
   return savedNames(studio).map((name) => readFileSync(path.join(studio.downloadDir, name)))
 }
 
@@ -709,7 +727,7 @@ function field(window: Page, label: string): Locator {
 
 /** LayerPanel row names, top row first (the panel renders doc order reversed). */
 function layerNames(window: Page): Promise<string[]> {
-  return window.locator(`${LAYERS} li span.truncate`).allInnerTexts()
+  return window.locator(`${LAYERS} li button[aria-pressed]`).allInnerTexts()
 }
 
 function layerRow(window: Page, name: string): Locator {
@@ -1310,6 +1328,111 @@ test.describe('Image Studio — selection', () => {
       await closeStudio(studio)
     }
   })
+  test('T-75: studio hotkeys are inert under an open tutorial coachmark, and work again after it closes', async () => {
+    test.setTimeout(120_000)
+    const studio = await openStudio('coachmark-hotkeys')
+    const { window } = studio
+    try {
+      await startBlank(window)
+      const toolbar = window.locator(TOOLBAR)
+      await toolbar.getByRole('button', { name: 'Rectangle' }).click()
+      await dragOnStage(window, { x: 200, y: 200 }, { x: 400, y: 350 })
+      await toolbar.getByRole('button', { name: 'Select' }).click()
+      await window.locator(LAYERS).getByText('Rectangle', { exact: true }).first().click()
+      await expect(propsCard(window)).toBeVisible()
+      const names = await layerNames(window)
+
+      await window.getByRole('button', { name: 'Show tutorial' }).click()
+      const coachmark = window.locator('[role="dialog"][aria-label*="tutorial"]')
+      await expect(coachmark).toBeVisible()
+
+      // The canvas behind the scrim must not hear any of these.
+      await window.keyboard.press('Delete')
+      await expectLayerCount(window, 2)
+      await window.keyboard.press('Backspace')
+      await expectLayerCount(window, 2)
+      for (const key of ['r', 'o', 'l', 'p']) {
+        await window.keyboard.press(key)
+        await expect(window.getByText('Tool: Select')).toBeVisible()
+      }
+      await window.keyboard.press('Control+z')
+      await expectLayerCount(window, 2)
+      expect(await layerNames(window)).toEqual(names)
+
+      // `?` stays live during a tour (T-72).
+      await window.keyboard.press('?')
+      await expect(window.getByText('Press Esc or ? to close.')).toBeVisible()
+      await window.keyboard.press('?')
+      await expect(window.getByText('Press Esc or ? to close.')).toHaveCount(0)
+      await expect(coachmark).toBeVisible()
+
+      // Tour closed: the same keys reach their real end states.
+      await window.keyboard.press('Escape')
+      await expect(coachmark).toHaveCount(0)
+      await window.keyboard.press('r')
+      await expect(window.getByText('Tool: Rectangle')).toBeVisible()
+      await window.keyboard.press('Delete')
+      await expectLayerCount(window, 1)
+      await window.keyboard.press('Control+z')
+      await expectLayerCount(window, 2)
+    } finally {
+      await closeStudio(studio)
+    }
+  })
+
+  test('T-127: Ctrl+V adds no layer under a tutorial coachmark or dialog, and pastes once it closes', async () => {
+    test.setTimeout(120_000)
+    const studio = await openStudio('coachmark-paste')
+    const { window } = studio
+    try {
+      await startBlank(window)
+      const png = readFileSync(studio.fixturePng).toString('base64')
+      await studio.app.evaluate(async ({ clipboard, nativeImage }, dataUrl) => {
+        clipboard.writeImage(nativeImage.createFromDataURL(dataUrl))
+      }, `data:image/png;base64,${png}`)
+      // Counts the image pastes that reach the window, so "no layer" below
+      // cannot pass just because Ctrl+V never fired under the scrim.
+      await window.evaluate(() => {
+        const w = globalThis as unknown as { imagePastes: number }
+        w.imagePastes = 0
+        globalThis.addEventListener('paste', (e) => {
+          const items = Array.from((e as ClipboardEvent).clipboardData?.items ?? [])
+          if (items.some((item) => item.type.startsWith('image/'))) w.imagePastes += 1
+        })
+      })
+      const imagePastes = (): Promise<number> =>
+        window.evaluate(() => (globalThis as unknown as { imagePastes: number }).imagePastes)
+      async function pasteIsIgnored(sent: number, layers: number): Promise<void> {
+        await window.keyboard.press('Control+v')
+        await expect.poll(imagePastes).toBe(sent)
+        // Import is async (read, decode, add); give a wrong one time to land.
+        await window.waitForTimeout(1_500)
+        await expectLayerCount(window, layers)
+      }
+
+      await window.getByRole('button', { name: 'Show tutorial' }).click()
+      const coachmark = window.locator('[role="dialog"][aria-label*="tutorial"]')
+      await expect(coachmark).toBeVisible()
+      await pasteIsIgnored(1, 1)
+
+      await window.keyboard.press('Escape')
+      await expect(coachmark).toHaveCount(0)
+      await window.keyboard.press('Control+v')
+      await expectLayerCount(window, 2)
+
+      // A Modal holds the same claim.
+      await window.locator(IMPORT).getByRole('button', { name: 'Blank canvas' }).click()
+      await expect(window.locator('[role="dialog"]')).toBeVisible()
+      await pasteIsIgnored(3, 2)
+
+      await window.keyboard.press('Escape')
+      await expect(window.locator('[role="dialog"]')).toHaveCount(0)
+      await window.keyboard.press('Control+v')
+      await expectLayerCount(window, 3)
+    } finally {
+      await closeStudio(studio)
+    }
+  })
 })
 
 test.describe('Image Studio — layer panel', () => {
@@ -1413,6 +1536,86 @@ test.describe('Image Studio — layer panel', () => {
 })
 
 test.describe('Image Studio — properties panel', () => {
+  test('one drag of the opacity slider is one undo step, and two drags are two (T-78)', async () => {
+    test.setTimeout(120_000)
+    const studio = await openStudio('opacity-undo')
+    const { window } = studio
+    try {
+      await startBlank(window)
+      await layerRow(window, 'Text').click()
+      const opacity = window.getByRole('slider', { name: 'Layer opacity' })
+      async function drag(from: number, to: number): Promise<void> {
+        await opacity.scrollIntoViewIfNeeded()
+        const box = await opacity.boundingBox()
+        if (!box) throw new Error('slider has no box')
+        const at = (f: number) => ({ x: box.x + box.width * f, y: box.y + box.height / 2 })
+        await dragThrough(window, at(from), [at((from + to) / 2), at(to)])
+      }
+
+      await expect(opacity).toHaveValue('1')
+      await drag(0.95, 0.5)
+      await expect(opacity).not.toHaveValue('1')
+      // Focus is still on the slider, which is where the user's Ctrl+Z lands.
+      await window.keyboard.press('Control+z')
+      await expect(opacity).toHaveValue('1')
+      await expectLayerCount(window, 1)
+
+      await drag(0.95, 0.5)
+      const first = await opacity.inputValue()
+      await drag(0.5, 0.1)
+      await expect(opacity).not.toHaveValue(first)
+      await window.getByRole('button', { name: 'Undo' }).click()
+      await expect(opacity).toHaveValue(first)
+      await window.getByRole('button', { name: 'Undo' }).click()
+      await expect(opacity).toHaveValue('1')
+      await expectLayerCount(window, 1)
+    } finally {
+      await closeStudio(studio)
+    }
+  })
+
+  test('a typed layer name is one undo step (T-126)', async () => {
+    test.setTimeout(120_000)
+    const studio = await openStudio('name-undo')
+    const { window } = studio
+    try {
+      await startBlank(window)
+      await layerRow(window, 'Text').click()
+      const name = field(window, 'Name')
+      const undo = window.getByRole('button', { name: 'Undo' })
+      const retype = async (text: string): Promise<void> => {
+        await name.selectText()
+        await name.pressSequentially(text)
+      }
+
+      // The app's own history: one press takes the whole word back.
+      await retype('Intro')
+      await window.keyboard.press('Tab')
+      await undo.click()
+      await expect(name).toHaveValue('Text')
+
+      // Enter ends an edit too.
+      await retype('Intro')
+      await name.press('Enter')
+      await name.pressSequentially(' card')
+      await window.keyboard.press('Tab')
+      await undo.click()
+      await expect(name).toHaveValue('Intro')
+      await undo.click()
+      await expect(name).toHaveValue('Text')
+
+      // Tab lands on the x box; Ctrl+Z there is the browser's own field undo,
+      // which must still bring the name back in one press.
+      await retype('Intro')
+      await window.keyboard.press('Tab')
+      await window.keyboard.press('Control+z')
+      await expect(name).toHaveValue('Text')
+      await expectLayerCount(window, 1)
+    } finally {
+      await closeStudio(studio)
+    }
+  })
+
   test('every shape field, all seven rotation presets, and the opacity readout', async () => {
     test.setTimeout(120_000)
     const studio = await openStudio('props-shape')
@@ -1464,7 +1667,7 @@ test.describe('Image Studio — properties panel', () => {
       expect(styled.stroke).toBe('#123456')
       expect(styled.strokeWidth).toBe(7)
 
-      // An ellipse gets the same three fields; a line layer gets none of them.
+      // An ellipse gets the same three fields; a line has a stroke and no fill.
       await window.locator(TOOLBAR).getByRole('button', { name: 'Ellipse' }).click()
       await dragOnStage(window, { x: 700, y: 250 }, { x: 900, y: 400 })
       await expect(field(window, 'Fill')).toHaveValue('rgba(245, 46, 46, 0.4)')
@@ -1473,7 +1676,7 @@ test.describe('Image Studio — properties panel', () => {
       await dragOnStage(window, { x: 200, y: 600 }, { x: 500, y: 700 })
       await expect(field(window, 'Name')).toHaveValue('Line')
       await expect(field(window, 'Fill')).toHaveCount(0)
-      await expect(field(window, 'Stroke px')).toHaveCount(0)
+      await expect(field(window, 'Stroke px')).toHaveValue('3')
       await window.screenshot({ path: path.join(SCREENSHOTS, 'image-06-properties.png') })
     } finally {
       await closeStudio(studio)
@@ -1581,15 +1784,15 @@ test.describe('Image Studio — import', () => {
       expect(pasted.height).toBe(FIXTURE_PNG_H)
       await window.screenshot({ path: path.join(SCREENSHOTS, 'image-07-imported.png') })
 
-      // ── emptying the canvas returns the templates-first empty state, whose
-      //    own primary CTA drives the same picker ──
+      // ── emptying the canvas keeps the canvas and its tools (T-114) ──
       for (let i = 5; i > 0; i -= 1) {
         await window.locator(`${LAYERS} li`).first().getByRole('button', { name: 'Remove layer' }).click()
       }
-      await expect(window.getByText('Pick a template to start')).toBeVisible()
-      await expect(window.locator(TOOLBAR)).toHaveCount(0)
+      await expectLayerCount(window, 0)
+      await expect(window.getByText('Pick a template to start')).toHaveCount(0)
+      await expect(window.locator(TOOLBAR)).toBeVisible()
       const emptyChooser = window.waitForEvent('filechooser', { timeout: 15_000 })
-      await window.getByRole('button', { name: 'Import image', exact: true }).click()
+      await window.locator(IMPORT).getByRole('button', { name: '+ Import image' }).click()
       await (await emptyChooser).setFiles(studio.fixturePng)
       await expectLayerCount(window, 1)
       expect(await layerNames(window)).toEqual(['e2e-red.png'])
@@ -1633,7 +1836,7 @@ test.describe('Image Studio — export', () => {
       await templateCard(window, t).click()
       await expectTemplateApplied(window, t)
       const exportPanel = window.locator(EXPORT)
-      const exportButton = exportPanel.getByRole('button', { name: 'Export', exact: true })
+      const exportButton = exportPanel.getByRole('button', { name: /^Export( anyway)?$/ })
       const geom = await stageGeom(window)
 
       const output = exportPanel.getByTestId('export-output-size')
@@ -1722,6 +1925,72 @@ test.describe('Image Studio — export', () => {
         .poll(() => readToastLog(window), { timeout: 15_000, intervals: [200] })
         .toContain('JPG saved')
       await window.screenshot({ path: path.join(SCREENSHOTS, 'image-08-export.png') })
+    } finally {
+      await closeStudio(studio)
+    }
+  })
+
+  test('T-134: the dialog says the file size, and offers JPG when a thumbnail PNG is over 2 MB', async () => {
+    test.setTimeout(150_000)
+    const studio = await openStudio('size')
+    const { window } = studio
+    try {
+      const t = templateById('yt-thumb-bold')
+      await templateCard(window, t).click()
+      await expectTemplateApplied(window, t)
+      const exportPanel = window.locator(EXPORT)
+      const sizeReadout = exportPanel.getByTestId('export-file-size')
+      const format = exportPanel.getByLabel('File format')
+      await exportPanel.getByLabel('Scale').selectOption('1')
+      await expect(sizeReadout).toHaveText(/^about \d+ KB$/)
+      await expect(exportPanel).not.toContainText("YouTube's limit")
+
+      // Noise does not compress, so a full-frame picture of it is a PNG over 2 MB.
+      const noise = await window.evaluate(() => {
+        const c = document.createElement('canvas')
+        c.width = 1280
+        c.height = 720
+        const ctx = c.getContext('2d') as CanvasRenderingContext2D
+        const img = ctx.createImageData(c.width, c.height)
+        for (let i = 0; i < img.data.length; i++) {
+          img.data[i] = i % 4 === 3 ? 255 : Math.floor(Math.random() * 256)
+        }
+        ctx.putImageData(img, 0, 0)
+        return c.toDataURL('image/png').split(',')[1] as string
+      })
+      await dropPng(window, noise, 'noise.png')
+      await expectLayerCount(window, t.doc.layers.length + 1)
+      // Import fits a picture inside 800 px; stretch it over the whole frame.
+      for (const [label, value] of [['x', '0'], ['y', '0'], ['W', '1280'], ['H', '720']] as const) {
+        await field(window, label).fill(value)
+        await field(window, label).blur()
+      }
+
+      await expect(sizeReadout).toHaveText(/^about [2-9]\.\d MB$/, { timeout: 15_000 })
+      await expect(exportPanel).toContainText(
+        /YouTube's limit is 2 MB\. JPG at 90% would be about \d\.\d MB\./
+      )
+      await window.screenshot({ path: path.join(SCREENSHOTS, 'image-size-nudge.png') })
+
+      await exportPanel.getByRole('button', { name: 'Use JPG' }).click()
+      await expect(format).toHaveValue('jpg')
+      await expect(format).toBeFocused()
+      await expect(exportPanel).toContainText('90%')
+      await expect(exportPanel).not.toContainText("YouTube's limit")
+      await expect(sizeReadout).toHaveText(/^about (\d+ KB|1\.\d MB)$/)
+
+      const said = (await sizeReadout.textContent()) as string
+      const [, number, unit] = /about ([\d.]+) (KB|MB)/.exec(said) as RegExpExecArray
+      const claimed = Number(number) * (unit === 'MB' ? 1_000_000 : 1_000)
+      await exportPanel.getByRole('button', { name: /^Export( anyway)?$/ }).click()
+      const [jpg] = await waitForDownloads(studio, 1)
+      expect(jpegSize(jpg as Buffer)).toEqual({ w: 1280, h: 720 })
+      expect(Math.abs((jpg as Buffer).length - claimed)).toBeLessThan(claimed * 0.1)
+
+      // Quality moves the readout too.
+      await window.getByRole('slider', { name: 'JPG export quality' }).fill('0.5')
+      await expect(sizeReadout).not.toHaveText(said)
+      await expect(sizeReadout).toHaveText(/^about/)
     } finally {
       await closeStudio(studio)
     }
@@ -1820,7 +2089,7 @@ test.describe('Image Studio — export', () => {
       await templateCard(window, t).click()
       await expectTemplateApplied(window, t)
       const exportPanel = window.locator(EXPORT)
-      const exportButton = exportPanel.getByRole('button', { name: 'Export', exact: true })
+      const exportButton = exportPanel.getByRole('button', { name: /^Export( anyway)?$/ })
       await exportPanel.getByLabel('Scale').selectOption('1')
 
       /** Resize, wait for the stage to re-fit, export, return bytes + zoom. */
@@ -1873,7 +2142,7 @@ test.describe('Image Studio — export', () => {
       await templateCard(window, t).click()
       await expectTemplateApplied(window, t)
       const exportPanel = window.locator(EXPORT)
-      const exportButton = exportPanel.getByRole('button', { name: 'Export', exact: true })
+      const exportButton = exportPanel.getByRole('button', { name: /^Export( anyway)?$/ })
       await exportPanel.getByLabel('Scale').selectOption('1')
       const gridToggle = window.locator(TOOLBAR).getByLabel('Grid', { exact: true })
       // The layer this test selects: a box well inside the document, so its
@@ -1957,7 +2226,7 @@ test.describe('Image Studio — export', () => {
       await templateCard(window, t).click()
       await expectTemplateApplied(window, t)
       const exportPanel = window.locator(EXPORT)
-      const exportButton = exportPanel.getByRole('button', { name: 'Export', exact: true })
+      const exportButton = exportPanel.getByRole('button', { name: /^Export( anyway)?$/ })
       const format = exportPanel.getByRole('combobox').first()
       await exportPanel.getByLabel('Scale').selectOption('1')
 
@@ -2203,7 +2472,7 @@ test.describe('Image Studio — a success toast follows a real save (T-91)', () 
       await templateCard(window, t).click()
       await expectTemplateApplied(window, t)
       const exportPanel = window.locator(EXPORT)
-      const exportButton = exportPanel.getByRole('button', { name: 'Export', exact: true })
+      const exportButton = exportPanel.getByRole('button', { name: /^Export( anyway)?$/ })
 
       // ── canceled: the dialog opened, the user said no ──
       // This is the state the old `<a download>` could not be put in from a
@@ -2239,7 +2508,7 @@ test.describe('Image Studio — a success toast follows a real save (T-91)', () 
     const { window } = studio
     try {
       await templateCard(window, templateById('yt-thumb-clean')).click()
-      const exportButton = window.locator(EXPORT).getByRole('button', { name: 'Export', exact: true })
+      const exportButton = window.locator(EXPORT).getByRole('button', { name: /^Export( anyway)?$/ })
       await answerDialogs(studio.app, 'unwritable')
       await exportButton.click()
       const FAILED =
@@ -2303,7 +2572,7 @@ test.describe('Image Studio — hint layers stay on the canvas and out of the fi
       await expect(layerRow(window, 'Title')).not.toContainText("won't export")
       await expect(layerRow(window, 'Accent bar')).not.toContainText("won't export")
 
-      await exportPanel.getByRole('button', { name: 'Export', exact: true }).click()
+      await exportPanel.getByRole('button', { name: /^Export( anyway)?$/ }).click()
       const [png] = await waitForDownloads(studio, 1)
       expect(pngSize(png as Buffer)).toEqual({ w: t.doc.width, h: t.doc.height })
       expect(
@@ -2408,6 +2677,124 @@ test.describe('Image Studio — hint layers stay on the canvas and out of the fi
   })
 })
 
+test.describe('Image Studio — sample text and Include in export (T-103)', () => {
+  test('a fresh template says which sample text is still there, and retyping clears it', async () => {
+    test.setTimeout(180_000)
+    const studio = await openStudio('sample-notice')
+    const { window } = studio
+    try {
+      const t = templateById('yt-thumb-bold')
+      await templateCard(window, t).click()
+      await expectTemplateApplied(window, t)
+      const exportPanel = window.locator(EXPORT)
+      const anyway = exportPanel.getByRole('button', { name: 'Export anyway', exact: true })
+      const plain = exportPanel.getByRole('button', { name: 'Export', exact: true })
+      const notice = exportPanel.getByText("Title still has the template's sample text.")
+
+      await expect(notice).toBeVisible()
+      await expect(anyway).toBeEnabled()
+      await expect(plain).toHaveCount(0)
+      // It is a heads-up, not a gate: the file is still written.
+      await anyway.click()
+      await waitForDownloads(studio, 1)
+
+      // The thumbnail variants are files too, so they say the same thing.
+      await exportPanel.getByRole('button', { name: 'Variants' }).click()
+      const dialog = window.getByRole('dialog')
+      await expect(dialog).toContainText("Title still has the template's sample text.")
+      await dialog.getByRole('button', { name: 'Close' }).click()
+
+      await layerRow(window, 'Title').click()
+      await field(window, 'Text').fill('BOSS FIGHT')
+      await expect(exportPanel).not.toContainText('sample text')
+      await expect(plain).toBeVisible()
+      await expect(anyway).toHaveCount(0)
+
+      // Three stand-ins are named together.
+      const clean = templateById('yt-thumb-clean')
+      await window.locator(IMPORT).getByRole('button', { name: 'Templates' }).click()
+      await templateCard(window, clean).click()
+      await expect(exportPanel).toContainText(
+        "Eyebrow, Title and Subtitle still have the template's sample text."
+      )
+    } finally {
+      await closeStudio(studio)
+    }
+  })
+
+  test('unchecking Include in export leaves an ordinary layer out of the file', async () => {
+    test.setTimeout(180_000)
+    const studio = await openStudio('include-off')
+    const { window } = studio
+    try {
+      const t = templateById('yt-thumb-bold')
+      await templateCard(window, t).click()
+      await expectTemplateApplied(window, t)
+      const exportPanel = window.locator(EXPORT)
+      await exportPanel.getByLabel('Scale').selectOption('1')
+      const bar = t.doc.layers.find((l) => l.name === 'Accent bar')
+      if (bar?.type !== 'rect') throw new Error('yt-thumb-bold lost its accent bar')
+
+      const row = layerRow(window, 'Accent bar')
+      await row.click()
+      const include = propsCard(window).getByRole('checkbox', { name: 'Include in export' })
+      await expect(include).toBeChecked()
+      await include.uncheck({ timeout: 10_000 })
+      // T-103: the person excluded it, so the tag is the fact alone, not "hint".
+      await expect(row).toContainText("won't export")
+      await expect(row).not.toContainText('hint')
+
+      await exportPanel.getByRole('button', { name: /^Export( anyway)?$/ }).click()
+      const [png] = await waitForDownloads(studio, 1)
+      expect(await samplePixel(studio, png as Buffer, 'png', bar.x + 600, bar.y + 90)).toEqual({
+        ...hexRgb(t.doc.background),
+        a: 255
+      })
+    } finally {
+      await closeStudio(studio)
+    }
+  })
+
+  test('checking Include in export keeps a hint layer in the file', async () => {
+    test.setTimeout(180_000)
+    const studio = await openStudio('include-on')
+    const { window } = studio
+    try {
+      const t = templateById('yt-thumb-bold')
+      await templateCard(window, t).click()
+      await expectTemplateApplied(window, t)
+      const exportPanel = window.locator(EXPORT)
+      await exportPanel.getByLabel('Scale').selectOption('1')
+      const guide = t.doc.layers.find((l) => l.name === 'Face placeholder')
+      if (guide?.type !== 'rect') throw new Error('yt-thumb-bold lost its face guide')
+
+      const row = layerRow(window, 'Face placeholder')
+      await row.click()
+      const include = propsCard(window).getByRole('checkbox', { name: 'Include in export' })
+      await expect(include).not.toBeChecked({ timeout: 10_000 })
+      await include.check()
+      await expect(row).not.toContainText("won't export")
+
+      await exportPanel.getByRole('button', { name: /^Export( anyway)?$/ }).click()
+      const [png] = await waitForDownloads(studio, 1)
+      // Same probe the T-91 test reads as plain background when the guide is out.
+      const got = await samplePixel(studio, png as Buffer, 'png', guide.x + 40, guide.y + 400)
+      expect(got.r, 'the translucent red guide is in the file').toBeGreaterThan(
+        hexRgb(t.doc.background).r + 20
+      )
+
+      // A hidden layer is out either way, and the panel says so.
+      await expect(propsCard(window)).not.toContainText('This layer is hidden')
+      await row.getByRole('button', { name: /hide/i }).click()
+      await expect(propsCard(window)).toContainText(
+        "This layer is hidden, so it won't export either way."
+      )
+    } finally {
+      await closeStudio(studio)
+    }
+  })
+})
+
 test.describe('Image Studio — history', () => {
   test('undo and redo cross a draw and a delete, by button and by hotkey', async () => {
     test.setTimeout(120_000)
@@ -2470,6 +2857,249 @@ test.describe('Image Studio — history', () => {
       expect(await layerNames(window)).toEqual(
         expect.arrayContaining(['Rectangle', 'Text'])
       )
+    } finally {
+      await closeStudio(studio)
+    }
+  })
+})
+
+// ── T-114: handles, readable text, a blank canvas, and a layout that fits ──
+
+function transformerInfo(window: Page): Promise<{ classes: string[]; border: string; anchor: string }> {
+  return window.evaluate(() => {
+    const stage = (window as unknown as { __imagiiStage?: unknown }).__imagiiStage as {
+      findOne(sel: string):
+        | { nodes(): Array<{ getClassName(): string }>; borderStroke(): string; anchorStroke(): string }
+        | undefined
+    }
+    const tr = stage.findOne('Transformer')
+    return {
+      classes: tr ? tr.nodes().map((n) => n.getClassName()) : [],
+      border: tr?.borderStroke() ?? '',
+      anchor: tr?.anchorStroke() ?? ''
+    }
+  })
+}
+
+async function lastShapeOfClass(window: Page, cls: string): Promise<ShapeInfo | undefined> {
+  return (await stageShapes(window)).filter((s) => s.cls === cls).pop()
+}
+
+test.describe('Image Studio — T-114', () => {
+  test('an imported image has handles the moment it lands, keeps them across tools, and resizes', async () => {
+    test.setTimeout(120_000)
+    const studio = await openStudio('t114-image')
+    const { window } = studio
+    try {
+      await startBlank(window)
+      // A shape is selected first: the handles must MOVE to the picture.
+      await window.locator(TOOLBAR).getByRole('button', { name: 'Rectangle' }).click()
+      await dragOnStage(window, { x: 500, y: 500 }, { x: 800, y: 700 })
+      await window.locator(TOOLBAR).getByRole('button', { name: 'Select' }).click()
+      // Drawn with another tool, back to Select: the handles are still there.
+      await expect
+        .poll(async () => (await transformerInfo(window)).classes, { timeout: 10_000 })
+        .toEqual(['Rect'])
+      await dropPng(window, readFileSync(studio.fixturePng).toString('base64'), 'grab-me.png')
+      await expect
+        .poll(async () => (await transformerInfo(window)).classes, { timeout: 10_000 })
+        .toEqual(['Image'])
+      const info = await transformerInfo(window)
+      expect(info.border).toBe(ACCENT)
+      expect(info.anchor).toBe(ACCENT)
+
+      await window.keyboard.press('r')
+      await window.keyboard.press('v')
+      await expect
+        .poll(async () => (await transformerInfo(window)).classes, { timeout: 10_000 })
+        .toEqual(['Image'])
+
+      const before = await lastShape(window)
+      const g = await stageGeom(window)
+      const anchor = await anchorPoint(window, 'bottom-right')
+      await dragTo(
+        window,
+        anchor,
+        { x: anchor.x + 128 * g.scale, y: anchor.y + 96 * g.scale },
+        {
+          extent: {
+            label: 'image resize',
+            read: async () => {
+              const s = await lastShape(window)
+              return (s.width ?? 0) * s.scaleX
+            },
+            settled: (w) => w > FIXTURE_PNG_W * 2
+          }
+        }
+      )
+      await expect
+        .poll(async () => (await lastShape(window)).width, { timeout: 10_000 })
+        .toBeGreaterThan(before.width! * 2)
+      const after = await lastShape(window)
+      // Corner drag keeps the picture's shape.
+      expect(after.width! / after.height!).toBeCloseTo(before.width! / before.height!, 1)
+      await expect(field(window, 'W')).toHaveValue(String(Math.round(after.width!)))
+
+      await field(window, 'W').fill('300')
+      await field(window, 'H').fill('150')
+      await expect.poll(async () => (await lastShape(window)).width, { timeout: 10_000 }).toBe(300)
+      expect((await lastShape(window)).height).toBe(150)
+    } finally {
+      await closeStudio(studio)
+    }
+  })
+
+  test('new text is readable on a dark template and on a white blank canvas', async () => {
+    test.setTimeout(120_000)
+    const studio = await openStudio('t114-ink')
+    const { window } = studio
+    try {
+      await templateCard(window, templateById('yt-thumb-clean')).click()
+      await window.locator(IMPORT).getByRole('button', { name: '+ Add text' }).click()
+      await expect.poll(async () => (await lastShape(window)).text, { timeout: 10_000 }).toBe('Text')
+      expect((await lastShape(window)).fill).toBe(INK_BASE)
+
+      await window.locator(IMPORT).getByRole('button', { name: 'Blank canvas' }).click()
+      await window.getByRole('dialog').getByRole('button', { name: /YouTube thumbnail/ }).click()
+      await window.locator(IMPORT).getByRole('button', { name: '+ Add text' }).click()
+      await expect.poll(async () => (await lastShape(window)).text, { timeout: 10_000 }).toBe('Text')
+      expect((await lastShape(window)).fill).toBe(BG_BASE)
+    } finally {
+      await closeStudio(studio)
+    }
+  })
+
+  test('blank canvas: preset and custom sizes; removing the last layer keeps the tools', async () => {
+    test.setTimeout(120_000)
+    const studio = await openStudio('t114-blank')
+    const { window } = studio
+    try {
+      const dialog = window.getByRole('dialog')
+      await window.getByRole('button', { name: 'Blank canvas' }).click()
+      for (const size of BLANK_SIZES) {
+        await expect(
+          dialog.getByRole('button', { name: `${size.label} ${size.width} × ${size.height}` })
+        ).toBeVisible()
+      }
+      await dialog.getByRole('button', { name: /^Emote/ }).click()
+      await expect(dialog).toHaveCount(0)
+      await expect(window.getByText('112 × 112')).toBeVisible()
+      await expect(window.locator(TOOLBAR)).toBeVisible()
+      await expectLayerCount(window, 0)
+
+      await window.locator(IMPORT).getByRole('button', { name: '+ Add text' }).click()
+      await layerRow(window, 'Text').getByRole('button', { name: 'Remove layer' }).click()
+      await expectLayerCount(window, 0)
+      await expect(window.locator(TOOLBAR)).toBeVisible()
+      await expect(window.getByText('112 × 112')).toBeVisible()
+      await expect(window.getByText('Pick a template to start')).toHaveCount(0)
+
+      await window.locator(IMPORT).getByRole('button', { name: 'Blank canvas' }).click()
+      await dialog.getByLabel('Width').fill('5')
+      await expect(dialog.getByRole('button', { name: 'Create' })).toBeDisabled()
+      await expect(dialog).toContainText('Width and height must be 16 to 8192 pixels.')
+      await dialog.getByLabel('Width').fill('640')
+      await dialog.getByLabel('Height').fill('200')
+      await dialog.getByLabel('See-through background').check()
+      await dialog.getByRole('button', { name: 'Create' }).click()
+      await expect(window.getByText('640 × 200')).toBeVisible()
+      // See-through: no background fill, so the export keeps its alpha.
+      expect(
+        await window.evaluate(() => {
+          const stage = (window as unknown as { __imagiiStage?: unknown }).__imagiiStage as {
+            findOne(s: string): { fill(): string }
+          }
+          return stage.findOne('.background').fill()
+        })
+      ).toBe('transparent')
+      await window.locator(IMPORT).getByRole('button', { name: 'Blank canvas' }).click()
+      await dialog.getByRole('button', { name: 'Close', exact: true }).click()
+      await expect(dialog).toHaveCount(0)
+      await expect(window.getByText('640 × 200')).toBeVisible()
+      await window.getByRole('button', { name: 'Undo' }).click()
+      await expect(window.getByText('112 × 112')).toBeVisible()
+    } finally {
+      await closeStudio(studio)
+    }
+  })
+
+  test('layer rows select by keyboard, and line and pencil strokes can be edited', async () => {
+    test.setTimeout(120_000)
+    const studio = await openStudio('t114-keys')
+    const { window } = studio
+    try {
+      await startBlank(window)
+      await window.locator(TOOLBAR).getByRole('button', { name: '+ More' }).click()
+      for (const [tool, from, to] of [
+        ['Line', { x: 200, y: 600 }, { x: 500, y: 700 }],
+        ['Pencil', { x: 600, y: 600 }, { x: 800, y: 700 }]
+      ] as const) {
+        await window.locator(TOOLBAR).getByRole('button', { name: tool }).click()
+        await dragOnStage(window, from, to, {
+          expectPreview: false,
+          via: [{ x: (from.x + to.x) / 2, y: from.y }]
+        })
+        await field(window, 'Stroke').fill('#123456')
+        await field(window, 'Stroke px').fill('9')
+        await expect.poll(async () => (await lastShape(window)).stroke, { timeout: 10_000 }).toBe('#123456')
+        expect((await lastShape(window)).strokeWidth).toBe(9)
+      }
+
+      const row = window.locator(LAYERS).getByRole('button', { name: 'Text', exact: true })
+      await expect(row).toHaveAttribute('aria-pressed', 'false')
+      await row.focus()
+      await window.keyboard.press('Enter')
+      await expect(row).toHaveAttribute('aria-pressed', 'true')
+      await expect(field(window, 'Name')).toHaveValue('Text')
+
+      // A text layer's W is its wrapping box; blank until one is set.
+      await expect(field(window, 'W')).toHaveValue('')
+      await field(window, 'W').fill('250')
+      await expect.poll(async () => (await lastShapeOfClass(window, 'Text'))?.width, { timeout: 10_000 }).toBe(250)
+    } finally {
+      await closeStudio(studio)
+    }
+  })
+
+  // 1024 is exactly `lg` (two columns, short); 1008 is what a 1024px Windows
+  // window leaves inside its frame, which is below it (one column).
+  for (const width of [1024, 1008]) test(`a ${width}x640 window: nothing paints over the panels and Export can be scrolled to`, async () => {
+    test.setTimeout(120_000)
+    const studio = await openStudio(`t114-small-${width}`)
+    const { app, window } = studio
+    try {
+      await templateCard(window, templateById('yt-thumb-bold')).click()
+      // The app's minimum is 1024 of OUTER size; lift it to stand in for the frame.
+      await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]!.setMinimumSize(0, 0))
+      await setWindowSize(app, width, 640)
+      await expect.poll(() => window.evaluate(() => innerWidth), { timeout: 10_000 }).toBeLessThanOrEqual(width)
+      const canvas = window.locator('canvas').first()
+      const exportButton = window.locator(EXPORT).getByRole('button', { name: /^Export( anyway)?$/ })
+      await expect
+        .poll(async () => {
+          const c = (await canvas.boundingBox())!
+          const l = (await window.locator(LAYERS).boundingBox())!
+          const e = (await window.locator(EXPORT).boundingBox())!
+          const hit = (a: typeof c, b: typeof c): boolean =>
+            a.x < b.x + b.width && b.x < a.x + a.width && a.y < b.y + b.height && b.y < a.y + a.height
+          return hit(c, l) || hit(c, e)
+        }, { timeout: 10_000 })
+        .toBe(false)
+      expect((await canvas.boundingBox())!.height).toBeGreaterThan(100)
+      // The wheel, as a user would: programmatic scrolling would reach into
+      // an overflow-hidden root and pass against the very defect.
+      await window.mouse.move(8, 300)
+      await expect
+        .poll(async () => {
+          await window.mouse.wheel(0, 600)
+          const box = (await exportButton.boundingBox())!
+          return box.y + box.height <= (await window.evaluate(() => innerHeight))
+        }, { timeout: 10_000 })
+        .toBe(true)
+      await window.screenshot({ path: path.join(SCREENSHOTS, `image-12-small-${width}.png`) })
+
+      await setWindowSize(app, 1280, 800)
+      await window.screenshot({ path: path.join(SCREENSHOTS, 'image-13-1280.png') })
     } finally {
       await closeStudio(studio)
     }

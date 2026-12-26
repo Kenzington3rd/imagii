@@ -7,7 +7,12 @@ import {
   clearAutosave,
   getAutosaveInfo
 } from '../autosave'
-import { validateProject, validateProjectJsonString } from '../../shared/projectValidation'
+import {
+  projectSizeRefusal,
+  validateProject,
+  validateProjectJsonString
+} from '../../shared/projectValidation'
+import { recordProject } from '../workingFiles'
 import { assert, assertDefined } from '../../shared/assert'
 
 export interface ProjectLoadResult {
@@ -19,6 +24,15 @@ export interface ProjectLoadResult {
 export interface ProjectLoadError {
   ok: false
   reason: string
+}
+
+/** Note the project so its working copies are kept. Never fails the save. */
+async function remember(filePath: string, project: ImagiiProject): Promise<void> {
+  try {
+    await recordProject(app.getPath('userData'), filePath, project)
+  } catch (err) {
+    console.warn('[project] could not record the project', err)
+  }
 }
 
 export function registerProjectIpc(): void {
@@ -35,6 +49,13 @@ export function registerProjectIpc(): void {
       const valid = validateProject(enriched)
       assert(valid.ok, valid.ok ? 'unreachable' : `project:save invalid project — ${valid.reason}`)
 
+      // T-115: refuse BEFORE the dialog what could not be opened again. The
+      // indented form is for people; drop the indentation before refusing.
+      let out = JSON.stringify(enriched, null, 2)
+      if (projectSizeRefusal(out)) out = JSON.stringify(enriched)
+      const tooBig = projectSizeRefusal(out)
+      if (tooBig) throw new Error(tooBig)
+
       const win = BrowserWindow.getFocusedWindow() ?? BrowserWindow.getAllWindows()[0]
       if (!win) return null
       const result = await dialog.showSaveDialog(win, {
@@ -43,7 +64,8 @@ export function registerProjectIpc(): void {
         filters: [{ name: 'imagii project', extensions: ['imagii.json', 'json'] }]
       })
       if (result.canceled || !result.filePath) return null
-      await writeFile(result.filePath, JSON.stringify(enriched, null, 2), 'utf8')
+      await writeFile(result.filePath, out, 'utf8')
+      await remember(result.filePath, enriched)
       return result.filePath
     }
   )
@@ -70,6 +92,7 @@ export function registerProjectIpc(): void {
       if (!validation.ok) {
         return { ok: false, reason: validation.reason }
       }
+      await remember(filePath, validation.project)
       return { ok: true, project: validation.project, filePath }
     }
   )

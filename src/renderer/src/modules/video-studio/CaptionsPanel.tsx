@@ -1,27 +1,26 @@
+import { ProgressBar } from '../../components/ProgressBar'
 import { useEffect, useState } from 'react'
 import toast from 'react-hot-toast'
 import { nanoid } from 'nanoid'
 import path from 'path-browserify'
 import type {
-  CaptionSegment,
   CaptionsInstallStatus,
-  CaptionsProgress,
-  CaptionStyle,
-  CaptionPosition,
-  ModelInstallProgress
+  CaptionPosition
 } from '@shared/captions'
 import {
-  DEFAULT_CAPTION_STYLE,
+  CAPTION_PX_MAX,
+  CAPTION_PX_MIN,
   CAPTION_STYLE_PRESETS,
   burnInDoneMessage,
   captionPhaseLabel,
   captionSizeReadout,
   captionsReadyMessage
 } from '@shared/captions'
-import { useVideoStore } from './store/videoStore'
+import { ensureVideoJobListeners, useVideoJobs, useVideoStore } from './store/videoStore'
 import { Icon } from '../../components/Icon'
 import { PanelHeader } from '../../components/PanelHeader'
 import { reportFailure } from '../../lib/reportFailure'
+import { CancelledError } from '@shared/cancel'
 
 function formatTime(seconds: number): string {
   const m = Math.floor(seconds / 60)
@@ -37,39 +36,26 @@ export function CaptionsPanel(): JSX.Element | null {
   // across sessions via project save/load and (b) is available to other
   // panels (like Clip Kit) that want to bundle the SRT.
   const srtPath = useVideoStore((s) => s.srtPath)
-  const setSrtPath = useVideoStore((s) => s.setSrtPath)
   const [status, setStatus] = useState<CaptionsInstallStatus | null>(null)
-  const [running, setRunning] = useState(false)
-  const [progress, setProgress] = useState<CaptionsProgress | null>(null)
-  const [segments, setSegments] = useState<CaptionSegment[] | null>(null)
+  // T-112: the job, its progress and its transcript outlive this panel; the
+  // store drops a finished transcript when a different video is loaded.
+  const job = useVideoJobs((s) => s.captions)
+  const { running, progress, segments } = job
+  const patch = useVideoJobs((s) => s.patch)
   const [showSetup, setShowSetup] = useState(false)
-  const [style, setStyle] = useState<CaptionStyle>(DEFAULT_CAPTION_STYLE)
+  // T-118: in the store, so Export and Clip Kit burn what is chosen here.
+  const style = useVideoStore((s) => s.captionStyle)
+  const updateStyle = useVideoStore((s) => s.setCaptionStyle)
   const [trimToClip, setTrimToClip] = useState(false)
   // Phase 4E: Whisper model auto-install state
-  const [installing, setInstalling] = useState(false)
-  const [installProgress, setInstallProgress] = useState<ModelInstallProgress | null>(null)
+  const { running: installing, progress: installProgress } = useVideoJobs((s) => s.model)
 
   useEffect(() => {
     void window.api.captions.status().then(setStatus)
   }, [])
 
-  // Bug fix: clear local segment + progress state when the source video
-  // changes. Without this, after loading a new video, the captions panel
-  // showed segments transcribed from the *previous* video. The store's
-  // srtPath already clears on loadSource — segments needs to follow.
   useEffect(() => {
-    setSegments(null)
-    setProgress(null)
-  }, [source?.filePath])
-
-  useEffect(() => {
-    const off = window.api.captions.onProgress((p) => setProgress(p))
-    return off
-  }, [])
-
-  useEffect(() => {
-    const off = window.api.captions.onModelProgress((p) => setInstallProgress(p))
-    return off
+    ensureVideoJobListeners()
   }, [])
 
   if (!source) return null
@@ -85,21 +71,49 @@ export function CaptionsPanel(): JSX.Element | null {
       setShowSetup(true)
       return
     }
-    setRunning(true)
-    setProgress(null)
+    if (useVideoJobs.getState().captions.running) return
+    const startedForPath = source.filePath
+    const jobId = nanoid(10)
+    ensureVideoJobListeners()
+    patch('captions', {
+      running: true,
+      kind: 'transcribe',
+      jobId,
+      cancelRequested: false,
+      forPath: startedForPath,
+      progress: null,
+      stopped: null
+    })
     try {
-      const result = await window.api.captions.transcribe({
-        jobId: nanoid(10),
-        sourcePath: source.filePath
-      })
-      setSegments(result.segments)
-      setSrtPath(result.srtPath)
+      const result = await window.api.captions.transcribe({ jobId, sourcePath: startedForPath })
+      // A Cancel that lost the race with the last step still means "no".
+      if (useVideoJobs.getState().captions.cancelRequested) throw new CancelledError()
+      if (!useVideoJobs.getState().applyTranscript(startedForPath, result)) {
+        patch('captions', { progress: null })
+        toast('Captions were made for the previous video and were not applied', {
+          duration: 6000
+        })
+        return
+      }
       toast.success(captionsReadyMessage(result.segments.length))
     } catch (err) {
-      reportFailure(err, { failed: 'Transcription failed.', canceled: 'Transcription canceled.' })
+      const { cancelled } = reportFailure(err, {
+        failed: 'Transcription failed.',
+        canceled: 'Transcription canceled.'
+      })
+      patch('captions', {
+        progress: null,
+        stopped: cancelled ? 'Transcription canceled' : 'Transcription failed'
+      })
     } finally {
-      setRunning(false)
+      patch('captions', { running: false, jobId: null })
     }
+  }
+
+  function cancelTranscribe(): void {
+    if (!job.jobId) return
+    patch('captions', { cancelRequested: true })
+    void window.api.captions.cancelTranscribe(job.jobId)
   }
 
   async function saveSrt(): Promise<void> {
@@ -126,14 +140,24 @@ export function CaptionsPanel(): JSX.Element | null {
       toast.error('Pick a clip first to use trim-to-clip burn-in.')
       return
     }
-    setRunning(true)
+    if (useVideoJobs.getState().captions.running) return
+    const jobId = nanoid(10)
+    ensureVideoJobListeners()
+    patch('captions', {
+      running: true,
+      kind: 'burn',
+      jobId,
+      forPath: source.filePath,
+      progress: null,
+      stopped: null
+    })
     try {
       const result = await window.api.captions.burnIn({
-        jobId: nanoid(10),
+        jobId,
         videoPath: source.filePath,
         srtPath,
         outputPath,
-        // Legacy field — main process picks pixel size from style.fontSize
+        // Legacy field — main process takes the pixel size from style.fontSize
         // when it's set, falling back to fontSizePct * 10 otherwise.
         fontSizePct: style.fontSize / 10,
         style,
@@ -150,19 +174,21 @@ export function CaptionsPanel(): JSX.Element | null {
         toast(burnInDoneMessage(false), { icon: <Icon name="warning" size={18} />, duration: 6000 })
       }
     } catch (err) {
-      reportFailure(err, { failed: 'Burn-in failed.', canceled: 'Burn-in canceled.' })
+      const { cancelled } = reportFailure(err, {
+        failed: 'Burn-in failed.',
+        canceled: 'Burn-in canceled.'
+      })
+      // T-100: the bar does not stay frozen at "Burning in… N%".
+      patch('captions', { progress: null, stopped: cancelled ? 'Burn-in canceled' : 'Burn-in failed' })
     } finally {
-      setRunning(false)
+      patch('captions', { running: false, jobId: null })
     }
   }
 
-  function updateStyle(patch: Partial<CaptionStyle>): void {
-    setStyle((prev) => ({ ...prev, ...patch }))
-  }
-
   async function installModel(): Promise<void> {
-    setInstalling(true)
-    setInstallProgress({ phase: 'starting', percent: 0 })
+    if (useVideoJobs.getState().model.running) return
+    ensureVideoJobListeners()
+    patch('model', { running: true, progress: { phase: 'starting', percent: 0 } })
     try {
       const result = await window.api.captions.installModel()
       if (result.ok) {
@@ -182,11 +208,10 @@ export function CaptionsPanel(): JSX.Element | null {
         canceled: 'Download canceled.'
       })
     } finally {
-      setInstalling(false)
       // Tech-debt fix: clear stale progress so a re-attempted install
       // doesn't briefly show the prior run's state before the first
       // event of the new run lands.
-      setInstallProgress(null)
+      patch('model', { running: false, progress: null })
     }
   }
 
@@ -201,11 +226,15 @@ export function CaptionsPanel(): JSX.Element | null {
         icon="microphone"
         actions={
           <button
-            className="btn-primary px-3 py-1.5 text-xs disabled:opacity-50"
+            className="btn-ghost px-3 py-1.5 text-xs disabled:opacity-50"
             onClick={transcribe}
             disabled={running}
           >
-            {running ? 'Transcribing…' : segments ? 'Re-transcribe' : 'Transcribe'}
+            {running && job.kind === 'transcribe'
+              ? 'Transcribing…'
+              : segments
+                ? 'Re-transcribe'
+                : 'Transcribe'}
           </button>
         }
       >
@@ -278,7 +307,7 @@ export function CaptionsPanel(): JSX.Element | null {
               {!status?.modelInstalled ? (
                 <div className="flex flex-col gap-1.5 mt-1">
                   <button
-                    className="btn-primary px-3 py-1.5 text-xs disabled:opacity-50 self-start inline-flex items-center gap-1.5"
+                    className="btn-ghost px-3 py-1.5 text-xs disabled:opacity-50 self-start inline-flex items-center gap-1.5"
                     onClick={installModel}
                     disabled={installing}
                   >
@@ -293,17 +322,15 @@ export function CaptionsPanel(): JSX.Element | null {
                   </button>
                   {installing && installProgress ? (
                     <div className="flex items-center gap-2 text-xs">
-                      <div className="flex-1 h-1.5 bg-bg-hover rounded-full overflow-hidden">
-                        <div
-                          className="h-full bg-accent"
-                          style={{
-                            width: `${Math.round(installProgress.percent ?? 0)}%`
-                          }}
-                        />
-                      </div>
-                      <span className="font-mono w-10 text-right">
-                        {Math.round(installProgress.percent ?? 0)}%
-                      </span>
+                      <ProgressBar
+                        label="Caption model download"
+                        percent={installProgress.percent ?? null}
+                      />
+                      {installProgress.percent === undefined ? null : (
+                        <span className="font-mono w-10 text-right">
+                          {Math.round(installProgress.percent)}%
+                        </span>
+                      )}
                       <button
                         className="text-ink-dim hover:text-danger px-1"
                         onClick={() => void window.api.captions.cancelInstall()}
@@ -327,29 +354,40 @@ export function CaptionsPanel(): JSX.Element | null {
         </div>
       ) : null}
 
+      {running && job.forPath !== source.filePath ? (
+        <p className="text-xs text-ink-muted">
+          Still working on {path.basename((job.forPath ?? '').replace(/\\/g, '/'))}.
+        </p>
+      ) : null}
+      {job.stopped ? (
+        <p className="text-xs text-ink-muted" role="status">
+          {job.stopped}
+        </p>
+      ) : null}
+
+      {/* T-112: a transcription can be stopped from its first second, before
+          main has reported any progress at all. */}
+      {running && job.kind === 'transcribe' ? (
+        <button
+          className="btn-ghost px-2 py-1.5 text-xs self-start text-danger hover:text-danger-soft"
+          onClick={cancelTranscribe}
+          title="Cancel transcription"
+        >
+          Cancel
+        </button>
+      ) : null}
+
       {progress ? (
         <div className="flex items-center gap-2 text-xs text-ink-muted">
           <span>{captionPhaseLabel(progress.phase)}</span>
-          <div
-            className="flex-1 h-1.5 bg-bg-hover rounded-full overflow-hidden"
-            role="progressbar"
-            aria-label={captionPhaseLabel(progress.phase)}
-            aria-valuemin={0}
-            aria-valuemax={100}
-            aria-valuenow={determinate ? Math.round(percent) : undefined}
-          >
-            {determinate ? (
-              <div className="h-full bg-accent" style={{ width: `${Math.round(percent)}%` }} />
-            ) : (
-              <div className="h-full bg-accent progress-indeterminate" />
-            )}
-          </div>
+          <ProgressBar
+            label={captionPhaseLabel(progress.phase)}
+            percent={determinate ? percent : null}
+          />
           {determinate ? (
             <span className="font-mono w-10 text-right">{Math.round(percent)}%</span>
           ) : null}
-          {/* Round 17 B6: burn-in is the only phase the user can usefully
-              abort (transcribe is short). Show Cancel while the burn-in
-              phase is in flight. */}
+          {/* Round 17 B6: the burn-in's Cancel sits on its own bar. */}
           {progress.phase === 'burning-in' ? (
             <button
               className="btn-ghost px-2 py-1.5 text-xs text-danger hover:text-danger-soft"
@@ -386,7 +424,7 @@ export function CaptionsPanel(): JSX.Element | null {
               <button
                 key={preset.id}
                 title={preset.hint}
-                onClick={() => setStyle(preset.style)}
+                onClick={() => updateStyle(preset.style)}
                 className="px-2 py-0.5 rounded border border-ink-dim/30 hover:border-accent hover:bg-bg-hover text-xs transition-colors"
               >
                 {preset.label}
@@ -394,24 +432,21 @@ export function CaptionsPanel(): JSX.Element | null {
             ))}
           </div>
           <div className="grid grid-cols-2 gap-2">
-            {/* T-89: this was "Font px", and it is not pixels — libass scales
-                the number against a 288-line script, so the default 32 paints
-                ~120 px tall on 1080p. The stored value is unchanged; the label
-                says what it is and the line under it says what it comes to. */}
+            {/* T-118: the number is pixels of text height on the exported file. */}
             <div className="col-span-2 flex flex-col gap-0.5">
               <label className="flex items-center gap-1.5">
                 <span className="text-ink-muted w-14">Size</span>
                 <input
                   type="range"
-                  min={16}
-                  max={96}
+                  min={CAPTION_PX_MIN}
+                  max={CAPTION_PX_MAX}
                   step={1}
                   value={style.fontSize}
                   onChange={(e) => updateStyle({ fontSize: Number(e.target.value) })}
                   className="flex-1"
                   // M11 fix (round 15)
                   aria-label="Caption size"
-                  aria-valuetext={`${style.fontSize}, ${captionSizeReadout(style.fontSize)}`}
+                  aria-valuetext={captionSizeReadout(style.fontSize)}
                 />
                 <span className="font-mono w-8">{style.fontSize}</span>
               </label>
@@ -420,7 +455,7 @@ export function CaptionsPanel(): JSX.Element | null {
             <label className="col-span-2 flex items-center gap-1.5">
               <span className="text-ink-muted w-14">Position</span>
               <select
-                className="bg-bg-base rounded px-2 py-0.5 flex-1"
+                className="input px-2 py-0.5 flex-1"
                 value={style.position}
                 onChange={(e) => updateStyle({ position: e.target.value as CaptionPosition })}
               >
@@ -469,7 +504,7 @@ export function CaptionsPanel(): JSX.Element | null {
               <Icon name="save" size={14} /> Save .srt
             </button>
             <button
-              className="btn-primary px-3 py-1 disabled:opacity-50"
+              className="btn-ghost px-3 py-1 disabled:opacity-50"
               onClick={burnIn}
               disabled={running || !srtPath}
             >
@@ -484,13 +519,11 @@ export function CaptionsPanel(): JSX.Element | null {
           Transcribe the source video, then save the text as .srt or burn it into a new MP4.
         </p>
       ) : null}
-      {/* T-89: two things the panel never said. The language is fixed (the
-          model is English-only), and a burn-in reads the ORIGINAL file — the
-          platform exports (Export, Clip Kit) are made separately and carry no
-          captions. */}
+      {/* T-89 / T-118: the language is fixed (the model is English-only), and
+          there are two places captions can go. */}
       <p className="text-xs text-ink-dim">
-        Captions are English only. Captions burn into the original video, not the platform
-        exports.
+        Captions are English only. Burn into video captions a copy of the original. For your
+        platform files, check Burn captions into exports in the Export panel.
       </p>
     </div>
   )

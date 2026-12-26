@@ -1,27 +1,35 @@
 import { describe, it, expect, beforeAll, afterAll, vi } from 'vitest'
 import { spawn } from 'node:child_process'
 import { copyFile, mkdir, mkdtemp, rm, readFile, readdir, writeFile } from 'node:fs/promises'
-import { existsSync } from 'node:fs'
+import { existsSync, statSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 
 import { ffmpegPath, ffprobePath } from '../../src/main/ffmpeg/paths'
-import { runExportJob } from '../../src/main/ffmpeg/export'
+import { runExportJob, cancelExportJob } from '../../src/main/ffmpeg/export'
 import { runGifExport } from '../../src/main/ffmpeg/gif'
-import { runAudioExport, runAudioMux, runAudioReattach } from '../../src/main/audio/process'
+import {
+  runAudioExport,
+  runAudioMux,
+  runAudioReattach,
+  cancelAudioJob
+} from '../../src/main/audio/process'
 import { probeVideo } from '../../src/main/ffmpeg/probe'
+import { extractFrame } from '../../src/main/ffmpeg/frame'
 import { probeAudio } from '../../src/main/audio/probe'
 import {
   convertForImport,
   convertToMp4,
   cancelConverts,
+  cancelImport,
   ConvertCancelledError
 } from '../../src/main/ffmpeg/convert'
 import { extractAudioFromVideo } from '../../src/main/audio/extract'
+import { remuxWebm } from '../../src/main/ffmpeg/remux'
 import { runReframe } from '../../src/main/ffmpeg/reframe'
 import { runConcat, runPipComposite } from '../../src/main/ffmpeg/concat'
 import { analyzeClipHook, findHighlights } from '../../src/main/ffmpeg/highlights'
-import { runBurnIn } from '../../src/main/sidecars/whisperManager'
+import { runBurnIn, cancelBurnIn } from '../../src/main/sidecars/whisperManager'
 import type {
   Clip,
   ExportJobSpec,
@@ -623,6 +631,55 @@ describe('video export presets (real ffmpeg)', () => {
     await assertFaststart(res.outputPath)
   })
 
+  // T-119: every preset forced `-r 30`, so a 60 fps gameplay capture lost
+  // every other frame on the way out.
+  it('a 60 fps source exports at 60 fps, and a 24 fps one stays at 24', async () => {
+    for (const rate of [60, 24]) {
+      const src = path.join(workDir, `rate-${rate}.mp4`)
+      await ff([
+        '-y',
+        '-f', 'lavfi', '-i', `testsrc2=size=640x360:rate=${rate}:duration=2`,
+        '-c:v', 'libx264', '-preset', 'ultrafast', '-pix_fmt', 'yuv420p', src
+      ])
+      const clip = makeClip({ startSec: 0, endSec: 2 })
+      const res = await runExportJob(makeJob(src, 'youtube', clip, `job-rate-${rate}`), () => {})
+      const info = await ffprobeJson(res.outputPath)
+      const v = info.streams.find((s) => s.codec_type === 'video') as { r_frame_rate?: string }
+      expect(v.r_frame_rate, `${rate} fps in`).toBe(`${rate}/1`)
+    }
+  }, 120_000)
+
+  // T-119: the kit's thumbnails ignored the clip's crop and came out at the
+  // source's own size.
+  it('a kit thumbnail is 1280x720 and shows the cropped picture', async () => {
+    const src = path.join(workDir, 'thumb-src.mp4')
+    // Left half red, right half white; a crop of the left half must have no white.
+    await ff([
+      '-y',
+      '-f', 'lavfi', '-i', 'color=c=red:size=640x360:rate=30:duration=2',
+      '-vf', 'drawbox=x=320:y=0:w=320:h=360:color=white:t=fill',
+      '-c:v', 'libx264', '-preset', 'ultrafast', '-pix_fmt', 'yuv420p', src
+    ])
+    const out = path.join(workDir, 'thumb.jpg')
+    await extractFrame(src, 1, out, {
+      cropRect: { x: 0, y: 0, w: 0.5, h: 1 },
+      width: 1280,
+      height: 720
+    })
+    const v = (await ffprobeJson(out)).streams.find((s) => s.codec_type === 'video')
+    expect([v?.width, v?.height]).toEqual([1280, 720])
+    // The 320x360 crop fits as 640x720, pillarboxed: centre is red, sides black.
+    // Read the whole frame: `-ss` on a still image yields no picture at all.
+    const raw = path.join(workDir, 'thumb.raw')
+    await ff(['-y', '-i', out, '-pix_fmt', 'rgb24', '-f', 'rawvideo', raw])
+    const pixels = await readFile(raw)
+    const at = (x: number, y: number): number[] => [...pixels.subarray((y * 1280 + x) * 3).subarray(0, 3)]
+    const [r, g] = at(640, 360)
+    expect(r).toBeGreaterThan(200)
+    expect(g).toBeLessThan(60)
+    expect(at(100, 360)[0]).toBeLessThan(30)
+  }, 120_000)
+
   it('survives an odd-dimension source (1919x1079)', async () => {
     const clip = makeClip()
     const res = await runExportJob(makeJob(oddSrc, 'youtube', clip, 'job-odd'), () => {})
@@ -1049,12 +1106,10 @@ describe('a cropped clip compiled or GIF\'d keeps its crop (real ffmpeg, T-96)',
         jobId: `t96-gif-${crop[2]}x${crop[3]}`,
         sourcePath: src,
         outDir: workDir,
-        startSec: 0,
-        endSec: 2,
+        clip: makeClip({ startSec: 0, endSec: 2, cropRect: cropOf(...crop) }),
         width: 320,
         fps: 10,
-        speed: 1,
-        cropRect: cropOf(...crop)
+        speed: 1
       })
       // The headline first: the red block the crop excludes is not in the GIF.
       const croppedRed = await redPixels(cropped.outputPath, 0.3)
@@ -1077,8 +1132,7 @@ describe('a cropped clip compiled or GIF\'d keeps its crop (real ffmpeg, T-96)',
         jobId: `t96-gif-whole-${crop[2]}x${crop[3]}`,
         sourcePath: src,
         outDir: workDir,
-        startSec: 0,
-        endSec: 2,
+        clip: makeClip({ startSec: 0, endSec: 2 }),
         width: 320,
         fps: 10,
         speed: 1
@@ -1512,6 +1566,72 @@ describe('watermark + text-overlay pixels (drawtext, T-51)', () => {
   )
 
   /**
+   * T-139 — the default corner sat under TikTok's caption and buttons. The
+   * painted pixels of a bottom-right watermark stay in the area the apps
+   * leave clear, on a platform export and on Reframe's vertical file.
+   */
+  async function expectClearOf(file: string, rightInset: number, bottomInset: number): Promise<void> {
+    const w = 1080
+    const h = 1920
+    const right = Math.round(w * rightInset)
+    const bottom = Math.round(h * bottomInset)
+    for (const [name, crop] of [
+      ['bottom band', `crop=${w}:${bottom}:0:${h - bottom}`],
+      ['right band', `crop=${right}:${h}:${w - right}:0`]
+    ] as const) {
+      const band = await regionLuma(file, SAMPLE_T, crop)
+      expect(band.max - band.min, `${name} untouched (luma ${band.min}..${band.max})`).toBeLessThanOrEqual(4)
+    }
+    // ...and it is still in that corner: just inside both bands.
+    const corner = await regionLuma(file, SAMPLE_T, `crop=${w / 2}:200:${w / 2 - right}:${h - bottom - 200}`)
+    expect(corner.max - corner.min, 'the watermark is inside the clear corner').toBeGreaterThan(60)
+  }
+
+  const cornerMark = (): WatermarkSpec => ({
+    text: WATERMARK_TEXT,
+    position: 'bottom-right',
+    opacity: WATERMARK_OPACITY,
+    fontSizePct: WATERMARK_FONT_SIZE_PCT
+  })
+
+  it.skipIf(process.platform !== 'win32')(
+    'a TikTok export keeps a bottom-right watermark clear of the caption and buttons (T-139)',
+    async () => {
+      const res = await runExportJob(
+        {
+          ...makeJob(flatGraySrc, 'tiktok', watermarkClip(), 'job-wm-clear'),
+          watermark: cornerMark(),
+          outputFilename: 'watermark-clear.mp4'
+        },
+        () => {}
+      )
+      await expectClearOf(res.outputPath, 0.12, 0.2)
+    },
+    120_000
+  )
+
+  it.skipIf(process.platform !== 'win32')(
+    "Reframe's vertical file keeps the watermark clear of all three apps (T-139)",
+    async () => {
+      const res = await runReframe(
+        {
+          jobId: 'reframe-wm-clear',
+          sourcePath: flatGraySrc,
+          outDir: workDir,
+          position: 'center',
+          clip: { ...watermarkClip(), name: 'wmclear' },
+          watermark: cornerMark(),
+          outputWidth: 1080,
+          outputHeight: 1920
+        },
+        () => {}
+      )
+      await expectClearOf(res.outputPath, 0.16, 0.3)
+    },
+    120_000
+  )
+
+  /**
    * T-85 — Clip Kit and the saved watermark.
    *
    * The kit queued `watermark: null` on all five jobs, so a user who had saved
@@ -1775,8 +1895,7 @@ describe('gif export (real ffmpeg)', () => {
       jobId: 'gif1',
       sourcePath: landscapeSrc,
       outDir: workDir,
-      startSec: 0,
-      endSec: 2,
+      clip: makeClip({ startSec: 0, endSec: 2 }),
       width: 320,
       fps: 12,
       speed: 1
@@ -1794,8 +1913,7 @@ describe('gif export (real ffmpeg)', () => {
       jobId: 'gif2',
       sourcePath: landscapeSrc,
       outDir: workDir,
-      startSec: 0,
-      endSec: 2,
+      clip: makeClip({ startSec: 0, endSec: 2 }),
       width: 160,
       fps: 10,
       speed: 2
@@ -2357,11 +2475,9 @@ describe('audio cuts re-attached to video (real ffmpeg, T-82)', () => {
   }, 120_000)
 
   it('a music bed longer than the picture is trimmed to it, not shifted', async () => {
-    // amix runs to its LONGEST input, so the mix is max(voice, music) minus
-    // the cuts: a 26 s bed under a 20 s source cut by 3 s mixes to 23 s
-    // against a 17 s picture. The mux's -shortest bounds the tail; it must
-    // trim the END of the audio, not move anything, so the burst that lands
-    // at its shifted time in the equal-length case above lands there again.
+    // The mix is as long as the voice (T-111), so the 26 s bed ends with the
+    // 20 s source; it must not move anything, so the burst that lands at its
+    // shifted time in the equal-length case above lands there again.
     await expectSecondaryTrackCut('cut-secondary-long', SOURCE_LEN + 6)
   }, 120_000)
 
@@ -2406,6 +2522,219 @@ describe('audio cuts re-attached to video (real ffmpeg, T-82)', () => {
     } finally {
       await extracted.cleanup()
     }
+  }, 120_000)
+})
+
+describe('audio mix bus, levels and re-attach (real ffmpeg, T-111)', () => {
+  let dir = ''
+  let tone4 = '' // 4 s mono tone, the "voice"
+  let tone12 = ''
+  let loudTone = '' // 4 s tone at -3 dBFS
+  let silent4 = ''
+  let silentBed12 = ''
+  let music12 = ''
+  let music4 = ''
+
+  const wav = async (name: string, lavfi: string, extra: string[] = []): Promise<string> => {
+    const file = path.join(dir, name)
+    await ff(['-y', '-f', 'lavfi', '-i', lavfi, ...extra, file])
+    return file
+  }
+
+  beforeAll(async () => {
+    dir = path.join(workDir, 't111')
+    await mkdir(dir, { recursive: true })
+    tone4 = await wav('tone4.wav', 'sine=frequency=300:sample_rate=48000:duration=4')
+    tone12 = await wav('tone12.wav', 'sine=frequency=300:sample_rate=48000:duration=12')
+    loudTone = await wav('loud.wav', 'aevalsrc=0.7*sin(2*PI*300*t):s=48000:d=4')
+    silent4 = await wav('silent4.wav', 'anullsrc=r=48000:cl=mono', ['-t', '4'])
+    silentBed12 = await wav('silentbed.wav', 'anullsrc=r=48000:cl=stereo', ['-t', '12'])
+    music12 = await wav('music12.wav', 'sine=frequency=3000:sample_rate=48000:duration=12', ['-ac', '2'])
+    music4 = await wav('music4.wav', 'sine=frequency=3000:sample_rate=48000:duration=4', ['-ac', '2'])
+  })
+
+  const bed = (filePath: string, duck: boolean): ChainSpec['secondaryTrack'] => ({
+    filePath,
+    fileName: path.basename(filePath),
+    role: 'music',
+    gainDb: 0,
+    duckUnderPrimary: duck
+  })
+
+  let seq = 0
+  async function render(
+    sourcePath: string,
+    chain: Partial<ChainSpec>
+  ): Promise<{ outputPath: string; loudnessSkipped?: boolean }> {
+    const n = seq++
+    return runAudioExport(
+      {
+        jobId: `t111-${n}`,
+        sourcePath,
+        outputPath: path.join(dir, `out-${n}.wav`),
+        chain: { ...DEFAULT_CHAIN_SPEC, ...chain },
+        format: 'wav'
+      },
+      () => {}
+    )
+  }
+
+  async function volume(file: string, stat: 'mean_volume' | 'max_volume'): Promise<number> {
+    const { stderr } = await ff(['-hide_banner', '-i', file, '-af', 'volumedetect', '-f', 'null', '-'])
+    const m = stderr.match(new RegExp(`${stat}:\\s*(-?[\\d.]+)\\s*dB`))
+    if (!m) throw new Error('no volumedetect output')
+    return Number(m[1])
+  }
+
+  const seconds = async (file: string): Promise<number> => (await probeAudio(file)).duration
+
+  it.each([false, true])(
+    'a silent second track leaves the voice at its own level (duck: %s)',
+    async (duck) => {
+      const alone = await render(tone4, {})
+      const mixed = await render(tone4, { secondaryTrack: bed(silentBed12, duck) })
+      const a = await volume(alone.outputPath, 'mean_volume')
+      const m = await volume(mixed.outputPath, 'mean_volume')
+      expect(Math.abs(a - m), `voice alone ${a} dB, with a silent bed ${m} dB`).toBeLessThan(0.5)
+    }
+  )
+
+  it.each([false, true])('a 4 s voice over a 12 s bed exports 4 s (duck: %s)', async (duck) => {
+    const res = await render(tone4, { secondaryTrack: bed(music12, duck) })
+    const d = await seconds(res.outputPath)
+    expect(Math.abs(d - 4), `duration ${d}`).toBeLessThan(0.1)
+  })
+
+  it.each([false, true])(
+    'a 12 s voice over a 4 s bed keeps all 12 s of voice (duck: %s)',
+    async (duck) => {
+      const res = await render(tone12, { secondaryTrack: bed(music4, duck) })
+      const d = await seconds(res.outputPath)
+      expect(Math.abs(d - 12), `duration ${d}`).toBeLessThan(0.1)
+      const early = await bandMeanVolume(res.outputPath, 1, 2, 300)
+      const late = await bandMeanVolume(res.outputPath, 8, 2, 300)
+      expect(Math.abs(early - late), `voice ${early} dB then ${late} dB`).toBeLessThan(0.5)
+    }
+  )
+
+  it('a mix that would clip is held at the -1.5 dB ceiling', async () => {
+    const res = await render(loudTone, { secondaryTrack: bed(loudTone, false) })
+    expect(await volume(res.outputPath, 'max_volume')).toBeLessThanOrEqual(-1.3)
+  })
+
+  it('gain on a loud source is limited, not clipped', async () => {
+    const res = await render(loudTone, { gainDb: 12, compressor: 'voice' })
+    expect(await volume(res.outputPath, 'max_volume')).toBeLessThanOrEqual(-1.3)
+  })
+
+  it('a silent take with Even volume on still exports, and says levelling was skipped', async () => {
+    const res = await render(silent4, { loudnorm: true })
+    expect(res.loudnessSkipped).toBe(true)
+    expect(Math.abs((await seconds(res.outputPath)) - 4)).toBeLessThan(0.1)
+  })
+
+  it('a silent voice over music with Even volume on levels the music instead', async () => {
+    const res = await render(silent4, { loudnorm: true, secondaryTrack: bed(music12, false) })
+    expect(res.loudnessSkipped).toBeFalsy()
+    const lufs = await measureLufs(res.outputPath)
+    expect(Math.abs(lufs - -16), `LUFS ${lufs}`).toBeLessThan(2)
+  })
+
+  it.each([
+    ['voice alone', false],
+    ['with a second track', true]
+  ])('the Gain slider is audible with Even volume on (%s)', async (_name, withBed) => {
+    const chain = { loudnorm: true, secondaryTrack: withBed ? bed(silentBed12, false) : null }
+    const flat = await measureLufs((await render(tone4, chain)).outputPath)
+    const down = await measureLufs((await render(tone4, { ...chain, gainDb: -6 })).outputPath)
+    expect(flat - down, `gain 0 → ${flat} LUFS, gain -6 → ${down} LUFS`).toBeGreaterThan(5)
+    expect(flat - down).toBeLessThan(7)
+  })
+
+  it('a stronger noise setting removes more noise', async () => {
+    // Steady hiss with a tone over its second half: the first half is noise only.
+    const noisy = path.join(dir, 'noisy.wav')
+    await ff([
+      '-y',
+      '-f', 'lavfi', '-i', 'anoisesrc=color=white:sample_rate=48000:amplitude=0.02:duration=8:seed=7',
+      '-f', 'lavfi', '-i', 'sine=frequency=300:sample_rate=48000:duration=8,volume=0:enable=lt(t\\,4)',
+      '-filter_complex', 'amix=inputs=2:normalize=0', noisy
+    ])
+    const floor: number[] = []
+    for (const denoise of ['off', 'light', 'medium', 'aggressive'] as const) {
+      const res = await render(noisy, { denoise })
+      floor.push(await bandMeanVolume(res.outputPath, 1, 2.5, 3000))
+    }
+    const [off, light, medium, aggressive] = floor as [number, number, number, number]
+    const label = `off ${off}, light ${light}, medium ${medium}, aggressive ${aggressive}`
+    expect(off - light, label).toBeGreaterThan(3)
+    expect(light - medium, label).toBeGreaterThan(2)
+    expect(medium - aggressive, label).toBeGreaterThan(2)
+  })
+
+  async function reattachCut(video: string, name: string): Promise<string> {
+    const extracted = await extractAudioFromVideo(video)
+    try {
+      const outputPath = path.join(dir, `${name}.mp4`)
+      await runAudioReattach(
+        {
+          jobId: `t111-${name}`,
+          videoPath: video,
+          sourcePath: extracted.wavPath,
+          outputPath,
+          chain: { ...DEFAULT_CHAIN_SPEC, cutRegions: [{ startSec: 2, endSec: 3 }] }
+        },
+        () => {}
+      )
+      return outputPath
+    } finally {
+      await extracted.cleanup()
+    }
+  }
+
+  it('re-attach with a cut keeps a variable-frame-rate recording at source minus cut', async () => {
+    // 30 fps for 5 s, then 10 fps for 5 s: what a screen recorder writes.
+    const vfr = path.join(dir, 'vfr.mp4')
+    await ff([
+      '-y',
+      '-f', 'lavfi', '-i', 'testsrc2=size=640x360:rate=30:duration=10',
+      '-f', 'lavfi', '-i', 'sine=frequency=440:sample_rate=48000:duration=10',
+      '-vf', "select='lt(t\\,5)+not(mod(n\\,3))'",
+      '-fps_mode', 'vfr',
+      '-c:v', 'libx264', '-preset', 'ultrafast', '-pix_fmt', 'yuv420p',
+      '-c:a', 'aac', vfr
+    ])
+    const info = await probeVideo(vfr)
+    expect(Math.abs(info.fps - 20), `fixture must be VFR, avg ${info.fps}`).toBeLessThan(1)
+
+    // The picture's own length: its last frame ends a little short of 10 s.
+    const stream = (j: Awaited<ReturnType<typeof ffprobeJson>>, type: string): number =>
+      Number(j.streams.find((s) => s.codec_type === type)?.duration)
+    const source = stream(await ffprobeJson(vfr), 'video')
+    expect(source).toBeGreaterThan(9.8)
+
+    const out = await ffprobeJson(await reattachCut(vfr, 'vfr-cut'))
+    const v = stream(out, 'video')
+    const a = stream(out, 'audio')
+    expect(Math.abs(v - (source - 1)), `video ${v} s from a ${source} s source`).toBeLessThanOrEqual(0.1)
+    expect(Math.abs(a - (source - 1)), `audio ${a} s`).toBeLessThanOrEqual(0.1)
+  }, 120_000)
+
+  it('re-attach with a cut accepts an odd-sized recording', async () => {
+    const odd = path.join(dir, 'odd.mp4')
+    await ff([
+      '-y',
+      '-f', 'lavfi', '-i', 'testsrc2=size=642x360:rate=30:duration=5',
+      '-f', 'lavfi', '-i', 'sine=frequency=440:sample_rate=48000:duration=5',
+      // testsrc2 rounds an odd size down on its own, so crop to it instead.
+      '-vf', 'format=yuv444p,crop=641:359',
+      '-c:v', 'libx264', '-preset', 'ultrafast', '-pix_fmt', 'yuv444p',
+      '-c:a', 'aac', '-shortest', odd
+    ])
+    expect((await probeVideo(odd)).width, 'fixture must be odd').toBe(641)
+    const out = await ffprobeJson(await reattachCut(odd, 'odd-cut'))
+    const v = out.streams.find((s) => s.codec_type === 'video')
+    expect([v?.width, v?.height]).toEqual([640, 358])
   }, 120_000)
 })
 
@@ -2686,6 +3015,166 @@ describe('job-scoped convert cancellation (real ffmpeg, T-60)', () => {
   )
 })
 
+describe('cancelled work leaves nothing half-written (real ffmpeg, T-100/T-112)', () => {
+  /** 120 s of 720p: long enough to still be encoding when the Cancel lands. */
+  async function longSource(name: string): Promise<string> {
+    const seed = path.join(workDir, `${name}-seed.mp4`)
+    await ff([
+      '-y',
+      '-f', 'lavfi', '-i', 'testsrc2=duration=10:size=1280x720:rate=30',
+      '-f', 'lavfi', '-i', 'sine=frequency=440:duration=10',
+      '-shortest', '-c:v', 'libx264', '-preset', 'ultrafast', '-c:a', 'aac',
+      seed
+    ])
+    const long = path.join(workDir, `${name}.flv`)
+    await ff(['-y', '-stream_loop', '11', '-i', seed, '-c', 'copy', long])
+    return long
+  }
+
+  it(
+    'an import reports a percentage of the real length, and its Cancel removes the working copy',
+    async () => {
+      const src = await longSource('t112-import')
+      const importDir = path.join(os.tmpdir(), 'imagii-import')
+      const mine = async (): Promise<string[]> =>
+        (await readdir(importDir).catch(() => [])).filter((f) => f.startsWith('t112-import-'))
+      const seen: number[] = []
+      const run = convertForImport(
+        src,
+        ({ percent }) => {
+          if (percent === undefined) return
+          seen.push(percent)
+          if (percent > 5) cancelImport('t112')
+        },
+        't112'
+      )
+      await expect(run).rejects.toBeInstanceOf(ConvertCancelledError)
+      // Measured against 120 s: the first reading past 5% is nowhere near the
+      // old "two percent per second encoded" guess, which hit 99 at 50 s in.
+      expect(seen.length).toBeGreaterThan(0)
+      expect(Math.max(...seen)).toBeLessThan(90)
+      expect(await mine()).toEqual([])
+    },
+    120_000
+  )
+
+  it(
+    'a cancelled export removes its own file and keeps the finished one beside it',
+    async () => {
+      const src = await longSource('t100-export')
+      const outDir = await mkdtemp(path.join(workDir, 't100-'))
+      const finished = path.join(outDir, 'finished.mp4')
+      await writeFile(finished, 'an earlier job of the same batch')
+      const clip: Clip = {
+        id: 'c',
+        name: 'c',
+        startSec: 0,
+        endSec: 120,
+        cropRect: null,
+        textOverlays: [],
+        selectedPresets: ['youtube']
+      }
+      const out = path.join(outDir, 'cut.mp4')
+      let existedMidway = false
+      const run = runExportJob(
+        { jobId: 't100', sourcePath: src, outDir, clip, preset: 'youtube', outputFilename: 'cut.mp4' },
+        ({ percent }) => {
+          if (percent > 1 && percent < 100) {
+            existedMidway = existsSync(out)
+            cancelExportJob('t100')
+          }
+        }
+      )
+      await expect(run).rejects.toThrow('imagii:cancelled')
+      expect(existedMidway).toBe(true)
+      expect(await readdir(outDir)).toEqual(['finished.mp4'])
+    },
+    120_000
+  )
+
+  /** Run `cancel` once ffmpeg has started writing `file`. */
+  async function cancelOnceWriting(file: string, cancel: () => void): Promise<() => boolean> {
+    let seen = false
+    const timer = setInterval(() => {
+      if (seen || !existsSync(file) || statSync(file).size === 0) return
+      seen = true
+      clearInterval(timer)
+      cancel()
+    }, 5)
+    timer.unref()
+    return () => seen
+  }
+
+  it(
+    'a cancelled audio export removes its own file',
+    async () => {
+      const outDir = await mkdtemp(path.join(workDir, 't100-audio-'))
+      const src = path.join(workDir, 't100-long.wav')
+      await ff(['-y', '-f', 'lavfi', '-i', 'sine=frequency=440:duration=1800', src])
+      const out = path.join(outDir, 'clean.mp3')
+      const wasWriting = await cancelOnceWriting(out, () => cancelAudioJob('t100a'))
+      const run = runAudioExport(
+        {
+          jobId: 't100a',
+          sourcePath: src,
+          outputPath: out,
+          chain: { ...DEFAULT_CHAIN_SPEC, loudnorm: false },
+          format: 'mp3'
+        },
+        () => {}
+      )
+      await expect(run).rejects.toThrow('imagii:cancelled')
+      expect(wasWriting()).toBe(true)
+      expect(await readdir(outDir)).toEqual([])
+    },
+    120_000
+  )
+
+  it(
+    'a re-attach cancelled while the picture re-encodes leaves neither the video nor the WAV',
+    async () => {
+      const video = await longSource('t100-reattach')
+      const outDir = await mkdtemp(path.join(workDir, 't100-mux-'))
+      const out = path.join(outDir, 'cleaned.mp4')
+      const wasWriting = await cancelOnceWriting(out, () => cancelAudioJob('t100m'))
+      const run = runAudioReattach(
+        {
+          jobId: 't100m',
+          videoPath: video,
+          sourcePath: video,
+          outputPath: out,
+          chain: { ...DEFAULT_CHAIN_SPEC, loudnorm: false, cutRegions: [{ startSec: 1, endSec: 2 }] }
+        },
+        () => {}
+      )
+      await expect(run).rejects.toThrow('imagii:cancelled')
+      expect(wasWriting()).toBe(true)
+      expect(await readdir(outDir)).toEqual([])
+    },
+    120_000
+  )
+
+  it(
+    'a cancelled caption burn-in removes its own file',
+    async () => {
+      const video = await longSource('t100-burn')
+      const outDir = await mkdtemp(path.join(workDir, 't100-burn-'))
+      const srtPath = path.join(workDir, 't100.srt')
+      await writeFile(srtPath, '1\n00:00:00,000 --> 00:00:03,000\nhello\n', 'utf8')
+      const out = path.join(outDir, 'captioned.mp4')
+      const wasWriting = await cancelOnceWriting(out, () => cancelBurnIn())
+      const run = runBurnIn(
+        { jobId: 't100b', videoPath: video, srtPath, outputPath: out, fontSizePct: 3.2 },
+        () => {}
+      )
+      await expect(run).rejects.toThrow('imagii:cancelled')
+      expect(wasWriting()).toBe(true)
+      expect(await readdir(outDir)).toEqual([])
+    },
+    120_000
+  )
+})
+
 describe('audio extraction for non-WebAudio formats (real ffmpeg)', () => {
   // aiff/wma import routes through the same extract-to-wav path video
   // files already use. Prove ffmpeg actually reads each format.
@@ -2717,22 +3206,20 @@ describe('vertical reframe (real ffmpeg)', () => {
   // accepts or rejects. These drive runReframe exactly as ipc/video.ts does.
 
   it('crops a landscape source to a 1080x1920 vertical clip', async () => {
-    const outputPath = path.join(workDir, 'reframe-center.mp4')
     const res = await runReframe(
       {
         jobId: 'reframe-center',
         sourcePath: landscapeSrc,
-        outputPath,
+        outDir: workDir,
         position: 'center',
-        startSec: 1,
-        endSec: 3,
+        clip: makeClip({ name: 'vertical', startSec: 1, endSec: 3 }),
         outputWidth: 1080,
         outputHeight: 1920
       },
       () => {}
     )
-    expect(res.outputPath).toBe(outputPath)
-    const info = await ffprobeJson(outputPath)
+    expect(res.outputPath).toBe(path.join(workDir, 'land_vertical_vertical_center.mp4'))
+    const info = await ffprobeJson(res.outputPath)
     const v = info.streams.find((s) => s.codec_type === 'video')
     const a = info.streams.find((s) => s.codec_type === 'audio')
     expect(v?.codec_name).toBe('h264')
@@ -2750,22 +3237,20 @@ describe('vertical reframe (real ffmpeg)', () => {
     const dur = Number(info.format.duration)
     expect(dur).toBeGreaterThan(1.7)
     expect(dur).toBeLessThan(2.3)
-    await assertFaststart(outputPath)
+    await assertFaststart(res.outputPath)
   })
 
   it('snaps an odd requested output size down to even (1081x1921 -> 1080x1920)', async () => {
     // Round 18 forced the scale target even. The UI only ever sends
     // 1080x1920 today, so a regression here is invisible until some future
     // caller passes an odd size and libx264 refuses the whole encode.
-    const outputPath = path.join(workDir, 'reframe-odd.mp4')
-    await runReframe(
+    const { outputPath } = await runReframe(
       {
         jobId: 'reframe-odd',
         sourcePath: landscapeSrc,
-        outputPath,
+        outDir: workDir,
         position: 'center',
-        startSec: 1,
-        endSec: 2,
+        clip: makeClip({ name: 'odd', startSec: 1, endSec: 2 }),
         outputWidth: 1081,
         outputHeight: 1921
       },
@@ -2786,26 +3271,23 @@ describe('vertical reframe (real ffmpeg)', () => {
     // always returns 0 — both produce a 1080x1920 file. Compare the pixels:
     // on a 1920-wide source the two crops are ~920 px apart, so the same
     // output coordinate must land on visibly different source content.
-    const leftPath = path.join(workDir, 'reframe-left.mp4')
-    const rightPath = path.join(workDir, 'reframe-right.mp4')
-    for (const [position, outputPath] of [
-      ['left', leftPath],
-      ['right', rightPath]
-    ] as const) {
-      await runReframe(
+    const made: string[] = []
+    for (const position of ['left', 'right'] as const) {
+      const res = await runReframe(
         {
           jobId: `reframe-${position}`,
           sourcePath: landscapeSrc,
-          outputPath,
+          outDir: workDir,
           position,
-          startSec: 1,
-          endSec: 1.6,
+          clip: makeClip({ name: 'sides', startSec: 1, endSec: 1.6 }),
           outputWidth: 1080,
           outputHeight: 1920
         },
         () => {}
       )
+      made.push(res.outputPath)
     }
+    const [leftPath, rightPath] = made as [string, string]
     const left = await meanRgb(leftPath, 0.2, 540, 960)
     const right = await meanRgb(rightPath, 0.2, 540, 960)
     expect(
@@ -2820,17 +3302,16 @@ describe('vertical reframe (real ffmpeg)', () => {
         {
           jobId: 'reframe-ghost',
           sourcePath: path.join(workDir, 'does-not-exist.mp4'),
-          outputPath: path.join(workDir, 'reframe-ghost.mp4'),
+          outDir: workDir,
           position: 'center',
-          startSec: 0,
-          endSec: 1,
+          clip: makeClip({ name: 'ghost', startSec: 0, endSec: 1 }),
           outputWidth: 1080,
           outputHeight: 1920
         },
         () => {}
       )
     ).rejects.toThrow(/^ffprobe exit 1: .*No such file or directory/s)
-    expect(existsSync(path.join(workDir, 'reframe-ghost.mp4'))).toBe(false)
+    expect(existsSync(path.join(workDir, 'does-not-exist_ghost_vertical_center.mp4'))).toBe(false)
   })
 })
 
@@ -2982,7 +3463,8 @@ describe('multi-clip concat (real ffmpeg)', () => {
     expect(v?.codec_name).toBe('h264')
     expect(v?.width).toBe(1280)
     expect(v?.height).toBe(720)
-    expect(v?.avg_frame_rate).toBe('30/1')
+    // T-120: the source's rate, as a platform export keeps it (T-119).
+    expect(v?.avg_frame_rate).toBe('24/1')
     expect(a?.codec_name).toBe('aac')
 
     // Duration is the sum of the two ranges (2s + 2s), within half a second.
@@ -3357,8 +3839,7 @@ describe('caption burn-in (real ffmpeg)', () => {
     // low number means "text is painted here" and a high one means
     // "untouched".
     //
-    // Geometry, measured rather than assumed: libass scales force_style's
-    // FontSize by PlayResY (288 by default), so a nominal 24 renders ~90 px
+    // Geometry: the size is pixels on the output (T-118), so 90 is ~90 px
     // tall on this 1080p source and the caption occupies ~70 rows. Each
     // position therefore lands wholly inside a 360-row third — top at rows
     // 160-230, middle at 505-575, bottom at 849-920 — which is what makes
@@ -3384,7 +3865,7 @@ describe('caption burn-in (real ffmpeg)', () => {
           srtPath: captionedSrt,
           outputPath,
           fontSizePct: 4,
-          style: { fontSize: 24, position, primaryColor: '#ffffff', outlineColor: '#000000' },
+          style: { fontSize: 90, position, primaryColor: '#ffffff', outlineColor: '#000000' },
           startSec: 0,
           endSec: 3
         },
@@ -3630,4 +4111,997 @@ describe('caption burn-in (real ffmpeg)', () => {
     ).rejects.toThrow(/^ENOENT: no such file or directory, open .*no-such-file\.srt/)
     expect(existsSync(outputPath)).toBe(false)
   })
+})
+
+// ---------------------------------------------------------------------------
+// T-118 — captions sized in output pixels, and burned into platform exports
+// ---------------------------------------------------------------------------
+
+describe('captions on exports (real ffmpeg, T-118)', () => {
+  const TOP_FIFTH = 'crop=1080:384:0:0'
+  const LOWER_FIFTH = 'crop=1080:384:0:1536'
+  const STYLE = {
+    fontSize: 64,
+    position: 'bottom' as const,
+    primaryColor: '#ffffff',
+    outlineColor: '#000000'
+  }
+  let barsSrc = ''
+  let blackSrc = ''
+  let srtPath = ''
+
+  beforeAll(async () => {
+    barsSrc = path.join(workDir, 't118-bars.mp4')
+    await ff(['-y', '-f', 'lavfi', '-i', 'smptebars=s=1920x1080:r=30:d=4', '-pix_fmt', 'yuv420p', barsSrc])
+    blackSrc = path.join(workDir, 't118-black.mp4')
+    await ff(['-y', '-f', 'lavfi', '-i', 'color=black:s=1080x1920:r=30:d=2', '-pix_fmt', 'yuv420p', blackSrc])
+    // An apostrophe in the name: the path reaches the filter graph.
+    srtPath = path.join(workDir, "t118 sam's.srt")
+    await writeFile(
+      srtPath,
+      '1\n00:00:00,200 --> 00:00:01,800\nFIRST CAPTION\n\n' +
+        '2\n00:00:02,000 --> 00:00:03,500\nSECOND CAPTION\n',
+      'utf8'
+    )
+  }, 120_000)
+
+  const clip = (over: Partial<Clip> = {}): Clip =>
+    makeClip({ startSec: 0, endSec: 3, selectedPresets: ['tiktok'], ...over })
+
+  function job(src: string, c: Clip, jobId: string, captions: boolean): ExportJobSpec {
+    return {
+      ...makeJob(src, 'tiktok', c, jobId),
+      outputFilename: `${jobId}.mp4`,
+      ...(captions && { captions: { srtPath, style: STYLE } })
+    }
+  }
+
+  it('burns into a 1080x1920 export: the lower fifth changes, the top fifth does not', async () => {
+    const control = await runExportJob(job(barsSrc, clip(), 't118-control', false), () => {})
+    const out = await runExportJob(job(barsSrc, clip(), 't118-captioned', true), () => {})
+    expect(out.captionsSkipped).toBeUndefined()
+    const lower = await regionPsnr(out.outputPath, control.outputPath, LOWER_FIFTH)
+    expect(lower, `lower fifth PSNR ${lower} dB`).toBeLessThan(30)
+    const top = await regionPsnr(out.outputPath, control.outputPath, TOP_FIFTH)
+    expect(top, `top fifth PSNR ${top} dB`).toBeGreaterThan(40)
+  }, 120_000)
+
+  it('draws 64 px text about 64 px tall on 1080x1920, clear of the bottom 10%', async () => {
+    const out = await runExportJob(
+      job(blackSrc, clip({ endSec: 1.5 }), 't118-size', true),
+      () => {}
+    )
+    const box = await brightBox(out.outputPath, 1, 1080, 1920)
+    // Capitals are about 70% of the line height. The old raw number drew
+    // these letters well over 150 px tall.
+    expect(box.h).toBeGreaterThan(30)
+    expect(box.h).toBeLessThan(70)
+    const bottomEdge = box.cy + box.h / 2
+    expect(bottomEdge).toBeLessThan(1920 * 0.9)
+    expect(bottomEdge).toBeGreaterThan(1920 * 0.8)
+  }, 120_000)
+
+  it('keeps the same pixel size in a burn into a vertical original', async () => {
+    const outputPath = path.join(workDir, 't118-burnin-size.mp4')
+    await runBurnIn(
+      { jobId: 't118-burn', videoPath: blackSrc, srtPath, outputPath, fontSizePct: 6.4, style: STYLE },
+      () => {}
+    )
+    const box = await brightBox(outputPath, 1, 1080, 1920)
+    expect(box.h).toBeGreaterThan(30)
+    expect(box.h).toBeLessThan(70)
+  }, 120_000)
+
+  it('times cues on the clip clock, at the clip speed', async () => {
+    // Source 1.5 -> 3.5 at 2x: cue 2 (source 2.0 -> 3.5) is output 0.25 -> 1.0,
+    // and cue 1 (source up to 1.8) is output 0 -> 0.15.
+    const c = clip({ startSec: 1.5, endSec: 3.5, speedMultiplier: 2 })
+    const control = await runExportJob(job(barsSrc, c, 't118-fast-control', false), () => {})
+    const out = await runExportJob(job(barsSrc, c, 't118-fast', true), () => {})
+    const painted = async (t: number): Promise<number> => {
+      const a = await samplePixels(out.outputPath, t, LOWER_FIFTH, 'gray')
+      const b = await samplePixels(control.outputPath, t, LOWER_FIFTH, 'gray')
+      let n = 0
+      for (let i = 0; i < a.length; i++) if (Math.abs((a[i] ?? 0) - (b[i] ?? 0)) > 60) n++
+      return n
+    }
+    expect(await painted(0.6), 'cue 2 is on screen at output 0.6 s').toBeGreaterThan(1000)
+    expect(await painted(0.2), 'between the two cues').toBeLessThan(100)
+  }, 180_000)
+
+  it('says so when nobody speaks in the range, and still writes the file', async () => {
+    const out = await runExportJob(
+      job(barsSrc, clip({ startSec: 3.6, endSec: 4 }), 't118-silent', true),
+      () => {}
+    )
+    expect(out.captionsSkipped).toBe(true)
+    expect(existsSync(out.outputPath)).toBe(true)
+  }, 120_000)
+
+  it('fails a job whose captions file is gone, in plain words, writing nothing', async () => {
+    const spec = job(barsSrc, clip(), 't118-gone', true)
+    spec.captions = { srtPath: path.join(workDir, 't118-gone.srt'), style: STYLE }
+    await expect(runExportJob(spec, () => {})).rejects.toThrow(
+      'The captions file has been moved or deleted. Transcribe again, then export again.'
+    )
+    expect(existsSync(path.join(workDir, 't118-gone.mp4'))).toBe(false)
+  })
+})
+
+describe('kept-WebM save (T-108)', () => {
+  /**
+   * MediaRecorder streams its WebM: nobody seeks back to write the duration.
+   * ffmpeg muxing webm into a pipe is in the same position, so its stdout is
+   * the same kind of file.
+   */
+  async function writeHeaderlessWebm(file: string): Promise<void> {
+    const chunks: Buffer[] = []
+    await new Promise<void>((resolve, reject) => {
+      const child = spawn(ffmpegPath, [
+        '-f',
+        'lavfi',
+        '-i',
+        'testsrc=size=320x240:rate=30:duration=2',
+        '-f',
+        'lavfi',
+        '-i',
+        'sine=frequency=440:duration=2',
+        '-c:v',
+        'libvpx',
+        '-c:a',
+        'libopus',
+        '-f',
+        'webm',
+        'pipe:1'
+      ])
+      child.stdout.on('data', (b: Buffer) => chunks.push(b))
+      child.stderr.resume()
+      child.on('error', reject)
+      child.on('close', (code) =>
+        code === 0 ? resolve() : reject(new Error(`fixture ffmpeg exit ${code}`))
+      )
+    })
+    await writeFile(file, Buffer.concat(chunks))
+  }
+
+  it('the remux gives a headerless recording a duration Video Studio accepts', async () => {
+    const raw = path.join(workDir, 'headerless.webm')
+    const saved = path.join(workDir, 'headerless-saved.webm')
+    await writeHeaderlessWebm(raw)
+    // The fixture really is the broken shape.
+    await expect(probeVideo(raw)).rejects.toThrow(/duration/i)
+
+    await remuxWebm(raw, saved)
+
+    const probed = await probeVideo(saved)
+    expect(probed.duration).toBeGreaterThan(1.8)
+    expect(probed.duration).toBeLessThan(2.3)
+    // Copied, not re-encoded.
+    expect(probed.videoCodec).toBe('vp8')
+    expect(probed.audioCodec).toBe('opus')
+  })
+})
+
+// ---------------------------------------------------------------------------
+// T-107 — filter graphs that change the clip's length, drop its text, or
+// refuse its frame
+// ---------------------------------------------------------------------------
+
+describe('T-107: length, text, frame size, rotation, audio codec (real ffmpeg)', () => {
+  let odd641Src = '' // 641x361 VP8 + Opus webm, 3 s: an odd window capture
+  let sixtyFpsSrc = '' // 640x360 @ 60fps, black with a centred white square
+  let thirtyFpsSrc = '' // the same at 30fps
+
+  beforeAll(async () => {
+    odd641Src = path.join(workDir, 't107-odd.webm')
+    await ff([
+      '-y',
+      '-f', 'lavfi', '-i', 'testsrc2=size=642x362:rate=30:duration=3',
+      '-f', 'lavfi', '-i', 'sine=frequency=440:sample_rate=48000:duration=3',
+      // Cropped in 4:4:4 so the odd size survives; a 4:2:0 source rounds it.
+      '-vf', 'format=yuv444p,crop=641:361:exact=1,format=yuv420p',
+      '-c:v', 'libvpx', '-c:a', 'libopus', '-shortest', odd641Src
+    ])
+    const marker = async (rate: number): Promise<string> => {
+      const out = path.join(workDir, `t107-marker-${rate}.mp4`)
+      await ff([
+        '-y',
+        '-f', 'lavfi', '-i', `color=c=black:size=1920x1080:rate=${rate}:duration=5`,
+        '-f', 'lavfi', '-i', 'sine=frequency=440:sample_rate=48000:duration=5',
+        '-vf', 'drawbox=x=910:y=490:w=100:h=100:color=white:t=fill',
+        '-c:v', 'libx264', '-preset', 'ultrafast', '-pix_fmt', 'yuv420p',
+        '-c:a', 'aac', '-shortest', out
+      ])
+      return out
+    }
+    thirtyFpsSrc = await marker(30)
+    sixtyFpsSrc = await marker(60)
+    const fixture = (await ffprobeJson(odd641Src)).streams.find((s) => s.codec_type === 'video')
+    expect([fixture?.width, fixture?.height], 'the fixture really is odd').toEqual([641, 361])
+  }, 120_000)
+
+  async function videoSeconds(file: string): Promise<number> {
+    const info = await ffprobeJson(file)
+    return Number(info.streams.find((s) => s.codec_type === 'video')?.duration)
+  }
+
+  it.each([30, 60])(
+    'Auto Zoom on a %i fps source keeps the clip length and zooms on the centre',
+    async (rate) => {
+      const src = rate === 30 ? thirtyFpsSrc : sixtyFpsSrc
+      const clip = makeClip({ startSec: 0, endSec: 3, autoZoom: true })
+      const res = await runExportJob(makeJob(src, 'youtube', clip, `t107-zoom-${rate}`), () => {})
+      const seconds = await videoSeconds(res.outputPath)
+      expect(Math.abs(seconds - 3), `video stream is ${seconds} s for a 3 s clip`).toBeLessThan(0.1)
+      // 1.05x toward the top-left would push a centred square ~48px off centre.
+      const box = await brightBox(res.outputPath, 2.6, 1920, 1080)
+      expect(Math.abs(box.cx - 959.5), `marker centre x ${box.cx}`).toBeLessThan(6)
+      expect(Math.abs(box.cy - 539.5), `marker centre y ${box.cy}`).toBeLessThan(6)
+    }
+  )
+
+  /**
+   * The bundled linux build has no drawtext, so `textfile=<path>` is handed to
+   * `subtitles=filename=<path>`, byte for byte as production escaped it. The
+   * overlay text is itself a one-cue SRT holding an apostrophe, `%`, `:` and a
+   * backslash: ffmpeg must parse the graph, open the file main wrote, and paint
+   * it. The temp folder has a space and an apostrophe in its name.
+   */
+  it('T-113: an overlay in a non-default font builds its font file and the graph still runs', async () => {
+    const clip: Clip = {
+      id: 'c-font',
+      name: 'font',
+      startSec: 0,
+      endSec: 2,
+      cropRect: null,
+      selectedPresets: ['youtube'],
+      textOverlays: [
+        {
+          id: 'o1',
+          text: 'GG',
+          font: 'Impact',
+          sizePx: 96,
+          colorHex: '#ffffff',
+          x: 0.1,
+          y: 0.1,
+          startSec: 0,
+          endSec: 2
+        }
+      ]
+    }
+    const { buildVideoFilter } = await import('../../src/main/ffmpeg/filters')
+    const chain = buildVideoFilter(
+      clip,
+      PLATFORM_PRESETS.youtube,
+      { width: 1920, height: 1080 },
+      null,
+      () => 't.txt'
+    )
+    expect(chain).toContain("fontfile='C\\:/Windows/Fonts/impact.ttf'")
+    const out = await exportWithDrawboxStandIn(makeJob(thirtyFpsSrc, 'youtube', clip, 'job-font'))
+    expect(await videoSeconds(out)).toBeCloseTo(2, 0)
+  }, 120_000)
+
+  it('text with an apostrophe parses the graph, is read from its file, and the file is removed', async () => {
+    const tmp = path.join(workDir, "O'Brien temp")
+    await mkdir(tmp, { recursive: true })
+    const before = { TMPDIR: process.env.TMPDIR, TEMP: process.env.TEMP, TMP: process.env.TMP }
+    Object.assign(process.env, { TMPDIR: tmp, TEMP: tmp, TMP: tmp })
+    const text = "1\n00:00:00,000 --> 00:00:03,000\nDon't miss: 50% \\ off\n"
+    let chain = ''
+    vi.resetModules()
+    vi.doMock('../../src/main/ffmpeg/filters', async () => {
+      const real = await vi.importActual<typeof import('../../src/main/ffmpeg/filters')>(
+        '../../src/main/ffmpeg/filters'
+      )
+      return {
+        ...real,
+        buildVideoFilter: (...args: Parameters<typeof real.buildVideoFilter>): string => {
+          chain = real.buildVideoFilter(...args)
+          return chain.replace(/drawtext=.*?:textfile=(.*?):expansion=none:.*$/, 'subtitles=filename=$1')
+        }
+      }
+    })
+    try {
+      const { runExportJob: run } = await import('../../src/main/ffmpeg/export')
+      const overlay: TextOverlay = {
+        id: 'o', text, font: 'Arial', sizePx: 48, colorHex: '#ffffff', x: 0, y: 0, startSec: 0, endSec: 3
+      }
+      const clip = makeClip({ startSec: 0, endSec: 3, textOverlays: [overlay] })
+      const res = await run(
+        { ...makeJob(flatGraySrc, 'youtube', clip, 't107-apostrophe'), outputFilename: 't107-text.mp4' },
+        () => {}
+      )
+      expect(chain).toContain('drawtext=')
+      expect(chain).not.toContain('miss')
+      const painted = await regionLuma(res.outputPath, 1, 'crop=1920:200:0:860')
+      expect(painted.max - painted.min, 'the file was read and rendered').toBeGreaterThan(100)
+      expect(await readdir(path.join(tmp, 'imagii-export'))).toEqual([])
+    } finally {
+      vi.doUnmock('../../src/main/ffmpeg/filters')
+      vi.resetModules()
+      for (const [k, v] of Object.entries(before)) {
+        if (v === undefined) delete process.env[k]
+        else process.env[k] = v
+      }
+    }
+  })
+
+  it.skipIf(process.platform !== 'win32')(
+    'drawtext accepts an overlay and watermark holding quotes, %, colon, backslash and a newline',
+    async () => {
+      const text = "Don't miss: 50% \\ off\nnow"
+      const overlay: TextOverlay = {
+        id: 'o', text, font: 'Arial', sizePx: 48, colorHex: '#ffffff', x: 0.1, y: 0.1, startSec: 0, endSec: 3
+      }
+      const clip = makeClip({ startSec: 0, endSec: 3, textOverlays: [overlay] })
+      const res = await runExportJob(
+        {
+          ...makeJob(flatGraySrc, 'youtube', clip, 't107-drawtext'),
+          watermark: { text, position: 'bottom-right', opacity: 0.85, fontSizePct: 3.5 },
+          outputFilename: 't107-drawtext.mp4'
+        },
+        () => {}
+      )
+      const painted = await regionLuma(res.outputPath, 1, 'crop=960:540:0:0')
+      expect(painted.max - painted.min).toBeGreaterThan(100)
+    }
+  )
+
+  it('converts a 641x361 source', async () => {
+    const out = path.join(workDir, 't107-converted.mp4')
+    await convertToMp4('import', odd641Src, out, () => {})
+    const v = (await ffprobeJson(out)).streams.find((s) => s.codec_type === 'video')
+    expect([v?.width, v?.height]).toEqual([640, 360])
+  })
+
+  it('burns captions into an odd-sized WebM/Opus source and writes AAC', async () => {
+    const srt = path.join(workDir, 't107.srt')
+    await writeFile(srt, '1\n00:00:00,200 --> 00:00:02,000\nhello\n', 'utf8')
+    const out = path.join(workDir, 't107-burned.mp4')
+    await runBurnIn(
+      { jobId: 't107-burn', videoPath: odd641Src, srtPath: srt, outputPath: out, fontSizePct: 4 },
+      () => {}
+    )
+    const streams = (await ffprobeJson(out)).streams
+    expect(streams.find((s) => s.codec_type === 'audio')?.codec_name).toBe('aac')
+    const v = streams.find((s) => s.codec_type === 'video')
+    expect([v?.width, v?.height]).toEqual([640, 360])
+  })
+
+  it('picture-in-picture onto an odd-sized base', async () => {
+    const out = path.join(workDir, 't107-pip-odd.mp4')
+    await runPipComposite('t107-pip-odd', odd641Src, pipOverlaySrc, out, {
+      overlayWidth: 201,
+      position: 'top-left',
+      margin: 10
+    })
+    const v = (await ffprobeJson(out)).streams.find((s) => s.codec_type === 'video')
+    expect([v?.width, v?.height]).toEqual([640, 360])
+  })
+
+  it.each([
+    ['longer', 7],
+    ['shorter', 1]
+  ])('picture-in-picture with a %s overlay is as long as the silent base', async (name, seconds) => {
+    const base = path.join(workDir, `t107-base-${name}.mp4`)
+    await ff([
+      '-y', '-f', 'lavfi', '-i', 'testsrc2=size=640x360:rate=30:duration=3',
+      '-c:v', 'libx264', '-preset', 'ultrafast', '-pix_fmt', 'yuv420p', base
+    ])
+    const overlay = path.join(workDir, `t107-overlay-${name}.mp4`)
+    await ff([
+      '-y', '-f', 'lavfi', '-i', `testsrc2=size=320x180:rate=30:duration=${seconds}`,
+      '-c:v', 'libx264', '-preset', 'ultrafast', '-pix_fmt', 'yuv420p', overlay
+    ])
+    const out = path.join(workDir, `t107-pip-${name}.mp4`)
+    await runPipComposite(`t107-pip-${name}`, base, overlay, out, {
+      overlayWidth: 160,
+      position: 'top-left',
+      margin: 10
+    })
+    const length = await videoSeconds(out)
+    expect(Math.abs(length - 3), `output is ${length} s for a 3 s base`).toBeLessThan(0.1)
+  })
+
+  it('probeVideo reports a rotated phone video as portrait', async () => {
+    const rotated = path.join(workDir, 't107-rotated.mp4')
+    await ff(['-y', '-display_rotation', '90', '-i', landscapeSrc, '-c', 'copy', rotated])
+    const p = await probeVideo(rotated)
+    expect([p.width, p.height]).toEqual([1080, 1920])
+  })
+})
+
+// T-117: every output name was fixed by the job's settings, so running a job
+// twice (or two clips that shared a name) replaced the first file.
+describe('a second job never overwrites the first (real ffmpeg, T-117)', () => {
+  const freshDir = (): Promise<string> => mkdtemp(path.join(workDir, 't117-'))
+  const videoCodec = async (file: string): Promise<string | undefined> =>
+    (await ffprobeJson(file)).streams.find((s) => s.codec_type === 'video')?.codec_name
+
+  /** Run the job twice: two files, the second ending " (2)", both playable,
+   *  and the first still the bytes it was. */
+  async function twice(run: (n: number) => Promise<string>, codec: string): Promise<void> {
+    const first = await run(1)
+    const before = await readFile(first)
+    const second = await run(2)
+    const ext = path.extname(first)
+    expect(second).toBe(`${first.slice(0, -ext.length)} (2)${ext}`)
+    expect((await readFile(first)).equals(before)).toBe(true)
+    expect(await videoCodec(first)).toBe(codec)
+    expect(await videoCodec(second)).toBe(codec)
+    expect((await readdir(path.dirname(first))).length).toBe(2)
+  }
+
+  it('export: the same clip twice into one folder', async () => {
+    const outDir = await freshDir()
+    const clip = makeClip({ startSec: 0, endSec: 1 })
+    await twice(async (n) => {
+      const job = { ...makeJob(landscapeSrc, 'youtube', clip, `t117-x${n}`), outDir }
+      return (await runExportJob(job, () => {})).outputPath
+    }, 'h264')
+  })
+
+  it('GIF: the same settings twice', async () => {
+    const outDir = await freshDir()
+    await twice(async (n) => {
+      const spec = { jobId: `t117-g${n}`, sourcePath: landscapeSrc, outDir }
+      return (
+        await runGifExport({
+          ...spec,
+          clip: makeClip({ startSec: 0, endSec: 1 }),
+          width: 160,
+          fps: 8,
+          speed: 1
+        })
+      ).outputPath
+    }, 'gif')
+  })
+
+  it('compilation: the same source twice', async () => {
+    const outDir = await freshDir()
+    await twice(async (n) => {
+      const res = await runConcat({
+        jobId: `t117-c${n}`,
+        sourcePath: landscapeSrc,
+        outDir,
+        segments: [{ startSec: 0, endSec: 1, name: 'a' }],
+        fadeMs: 0,
+        width: 640,
+        height: 360
+      })
+      return res.outputPath
+    }, 'h264')
+  })
+
+  it('reframe: the same settings twice', async () => {
+    const outDir = await freshDir()
+    await twice(async (n) => {
+      const res = await runReframe(
+        {
+          jobId: `t117-r${n}`,
+          sourcePath: landscapeSrc,
+          outDir,
+          position: 'center',
+          clip: makeClip({ name: 'twice', startSec: 0, endSec: 1 }),
+          outputWidth: 360,
+          outputHeight: 640
+        },
+        () => {}
+      )
+      return res.outputPath
+    }, 'h264')
+  })
+
+  it('picture-in-picture: the same base twice', async () => {
+    const outDir = await freshDir()
+    await twice(async (n) => {
+      const res = await runPipComposite(
+        `t117-p${n}`,
+        rampSrc,
+        pipOverlaySrc,
+        path.join(outDir, 'base_pip.mp4'),
+        { overlayWidth: 160, position: 'top-left', margin: 10 }
+      )
+      return res.outputPath
+    }, 'h264')
+  })
+})
+
+// T-120 (with T-105): Compile and Reframe built their own graphs, so a clip's
+// speed, grade, crop, text and watermark reached a platform export and nothing
+// else, and two reframes of one source shared a name.
+describe('Compile and Reframe run the clip the user built (real ffmpeg, T-120)', () => {
+  const freshDir = (): Promise<string> => mkdtemp(path.join(workDir, 't120-'))
+  const streamDurations = async (file: string): Promise<[number, number]> => {
+    const info = await ffprobeJson(file)
+    const of = (type: string): number =>
+      Number(info.streams.find((s) => s.codec_type === type)?.duration)
+    return [of('video'), of('audio')]
+  }
+  const compile = (sourcePath: string, outDir: string, clip: Clip) =>
+    runConcat({
+      jobId: `t120-compile-${clip.id}`,
+      sourcePath,
+      outDir,
+      segments: [clip],
+      fadeMs: 0,
+      width: 640,
+      height: 360
+    })
+  const reframe = (sourcePath: string, outDir: string, clip: Clip, jobId: string) => {
+    const spec = {
+      jobId,
+      sourcePath,
+      outDir,
+      clip,
+      position: 'center' as const,
+      outputWidth: 360,
+      outputHeight: 640
+    }
+    return runReframe(spec, () => {})
+  }
+
+  it('compile: a 2x clip of 4 s is a 2 s file, picture and sound', async () => {
+    const clip = makeClip({ id: 'fast', startSec: 0, endSec: 4, speedMultiplier: 2 })
+    const { outputPath } = await compile(landscapeSrc, await freshDir(), clip)
+    const [video, audio] = await streamDurations(outputPath)
+    expect(Math.abs(video - 2), `video ran ${video} s`).toBeLessThan(0.3)
+    expect(Math.abs(audio - 2), `audio ran ${audio} s`).toBeLessThan(0.3)
+  })
+
+  it('reframe: a 2x clip of 4 s is a 2 s file, picture and sound', async () => {
+    const clip = makeClip({ id: 'fast', startSec: 0, endSec: 4, speedMultiplier: 2 })
+    const { outputPath } = await reframe(landscapeSrc, await freshDir(), clip, 't120-rf')
+    const [video, audio] = await streamDurations(outputPath)
+    expect(Math.abs(video - 2), `video ran ${video} s`).toBeLessThan(0.3)
+    expect(Math.abs(audio - 2), `audio ran ${audio} s`).toBeLessThan(0.3)
+  })
+
+  it('compile: a clip graded to no saturation comes out grey; the control stays green', async () => {
+    const spread = async (file: string): Promise<number> => {
+      const rgb = await meanRgb(file, 0.5, 320, 180)
+      return Math.max(...rgb) - Math.min(...rgb)
+    }
+    const plain = makeClip({ id: 'plain', startSec: 0, endSec: 1 })
+    const grey = makeClip({
+      id: 'grey',
+      startSec: 0,
+      endSec: 1,
+      colorGrade: { brightness: 0, contrast: 1, saturation: 0, temperature: 0 }
+    })
+    const control = await compile(pipOverlaySrc, await freshDir(), plain)
+    const graded = await compile(pipOverlaySrc, await freshDir(), grey)
+    expect(await spread(control.outputPath)).toBeGreaterThan(100)
+    expect(await spread(graded.outputPath)).toBeLessThan(12)
+  })
+
+  it('compile: a sped-up, zoomed, shaken, cross-faded segment joins a plain one at the right length', async () => {
+    const busy = makeClip({
+      id: 'busy',
+      startSec: 0,
+      endSec: 4,
+      speedMultiplier: 2,
+      autoZoom: true,
+      hypeShake: true
+    })
+    const plain = makeClip({ id: 'calm', startSec: 4, endSec: 6 })
+    const { outputPath } = await runConcat({
+      jobId: 't120-mixed',
+      sourcePath: landscapeSrc,
+      outDir: await freshDir(),
+      segments: [busy, plain],
+      fadeMs: 300,
+      width: 640,
+      height: 360
+    })
+    const [video, audio] = await streamDurations(outputPath)
+    expect(Math.abs(video - 4), `video ran ${video} s`).toBeLessThan(0.3)
+    expect(Math.abs(audio - 4), `audio ran ${audio} s`).toBeLessThan(0.3)
+    // The fade-out sits at the end of the 2 s the fast segment really lasts.
+    expect(await meanLuma(outputPath, 1.97)).toBeLessThan((await meanLuma(outputPath, 1)) / 2)
+  })
+
+  it('reframe: two clips into one folder are two files named after their clips', async () => {
+    const outDir = await freshDir()
+    const one = makeClip({ id: 'a', name: 'Clip 1', startSec: 0, endSec: 1 })
+    const two = makeClip({ id: 'b', name: 'Clip 2', startSec: 1, endSec: 2 })
+    const first = await reframe(landscapeSrc, outDir, one, 't120-n1')
+    const second = await reframe(landscapeSrc, outDir, two, 't120-n2')
+    expect((await readdir(outDir)).sort()).toEqual([
+      'land_Clip 1_vertical_center.mp4',
+      'land_Clip 2_vertical_center.mp4'
+    ])
+    expect(path.basename(first.outputPath)).toBe('land_Clip 1_vertical_center.mp4')
+    expect(path.basename(second.outputPath)).toBe('land_Clip 2_vertical_center.mp4')
+  })
+
+  it('reframe: the strip is cut from the crop the user drew, not the whole picture', async () => {
+    // Left half red, right half blue; the crop keeps only the blue half.
+    const src = path.join(await freshDir(), 'halves.mp4')
+    await ff([
+      '-y',
+      '-f', 'lavfi',
+      '-i', 'color=c=blue:s=1280x720:r=30:d=1,drawbox=x=0:y=0:w=640:h=720:color=red:t=fill',
+      '-c:v', 'libx264', '-preset', 'ultrafast', '-pix_fmt', 'yuv420p', src
+    ])
+    const clip = makeClip({
+      id: 'crop',
+      startSec: 0,
+      endSec: 1,
+      cropRect: { x: 0.5, y: 0, w: 0.5, h: 1 }
+    })
+    const { outputPath } = await reframe(src, await freshDir(), clip, 't120-crop')
+    for (const x of [10, 180, 348]) {
+      const [r, , b] = await meanRgb(outputPath, 0.5, x, 320)
+      expect(b, `blue at x=${x}`).toBeGreaterThan(200)
+      expect(r, `no red at x=${x}`).toBeLessThan(60)
+    }
+  })
+})
+
+// T-129: every 9:16 strip cuts a corner webcam in half or loses it.
+describe('Reframe stacks the facecam over the gameplay (real ffmpeg, T-129)', () => {
+  // Blue game picture with a red "webcam" in the top-left corner.
+  const stack = async (jobId: string, extra: Partial<Clip> = {}) => {
+    const dir = await mkdtemp(path.join(workDir, 't129-'))
+    const src = path.join(dir, 'cam.mp4')
+    await ff([
+      '-y',
+      '-f', 'lavfi',
+      '-i', 'color=c=blue:s=1280x720:r=30:d=1,drawbox=x=0:y=0:w=320:h=200:color=red:t=fill',
+      '-c:v', 'libx264', '-preset', 'ultrafast', '-pix_fmt', 'yuv420p', src
+    ])
+    const spec = {
+      jobId,
+      sourcePath: src,
+      outDir: dir,
+      clip: makeClip({ id: jobId, name: 'Clip 1', startSec: 0, endSec: 1, ...extra }),
+      position: 'center' as const,
+      layout: 'stacked' as const,
+      facecam: { x: 0, y: 0, w: 0.25, h: 200 / 720 },
+      gameplay: { x: 0.2625, y: 0, w: 0.475, h: 1 },
+      outputWidth: 1080,
+      outputHeight: 1920
+    }
+    return (await runReframe(spec, () => {})).outputPath
+  }
+
+  it('the webcam box fills the top third and the game box the rest, square pixels', async () => {
+    const out = await stack('t129-stack')
+    const v = (await ffprobeJson(out)).streams.find((s) => s.codec_type === 'video')!
+    expect([v.width, v.height, v.sample_aspect_ratio]).toEqual([1080, 1920, '1:1'])
+    // Corners of each slot, a few pixels in: no letterbox, no bleed between them.
+    for (const [x, y] of [[8, 8], [540, 320], [1070, 630]]) {
+      const [r, , b] = await meanRgb(out, 0.5, x!, y!)
+      expect(r, `red at ${x},${y}`).toBeGreaterThan(200)
+      expect(b, `no blue at ${x},${y}`).toBeLessThan(60)
+    }
+    for (const [x, y] of [[8, 650], [540, 1280], [1070, 1910]]) {
+      const [r, , b] = await meanRgb(out, 0.5, x!, y!)
+      expect(b, `blue at ${x},${y}`).toBeGreaterThan(200)
+      expect(r, `no red at ${x},${y}`).toBeLessThan(60)
+    }
+    expect(path.basename(out)).toBe('cam_Clip 1_vertical_stacked.mp4')
+  })
+
+  it('keeps the clip recipe: a 2x, no-saturation clip is half as long and grey in both halves', async () => {
+    const out = await stack('t129-recipe', {
+      speedMultiplier: 2,
+      autoZoom: true,
+      hypeShake: true,
+      colorGrade: { brightness: 0, contrast: 1, saturation: 0, temperature: 0 }
+    })
+    const v = (await ffprobeJson(out)).streams.find((s) => s.codec_type === 'video')!
+    expect(Math.abs(Number(v.duration) - 0.5)).toBeLessThan(0.2)
+    for (const y of [320, 1280]) {
+      const rgb = await meanRgb(out, 0.2, 540, y)
+      expect(Math.max(...rgb) - Math.min(...rgb), `grey at y=${y}`).toBeLessThan(12)
+    }
+  })
+})
+
+// T-138: the layout held only in Reframe; the TikTok button cut a strip.
+describe('Platform exports keep the stacked layout (real ffmpeg, T-138)', () => {
+  // The T-129 source: blue game, red "webcam" in the top-left corner.
+  const stackedJob = async (
+    name: string,
+    preset: PlatformId
+  ): Promise<ExportJobSpec> => {
+    const dir = await mkdtemp(path.join(workDir, 't138-'))
+    const src = path.join(dir, 'cam.mp4')
+    await ff([
+      '-y',
+      '-f', 'lavfi',
+      '-i', 'color=c=blue:s=1280x720:r=30:d=1,drawbox=x=0:y=0:w=320:h=200:color=red:t=fill',
+      '-c:v', 'libx264', '-preset', 'ultrafast', '-pix_fmt', 'yuv420p', src
+    ])
+    const clip = makeClip({
+      id: name,
+      startSec: 0,
+      endSec: 1,
+      reframeLayout: {
+        stacked: true,
+        facecam: { x: 0, y: 0, w: 0.25, h: 200 / 720 },
+        gameplay: { x: 0.2625, y: 0, w: 0.475, h: 1 }
+      }
+    })
+    return { ...makeJob(src, preset, clip, name), outDir: dir }
+  }
+
+  it('a TikTok export has the webcam on top and the game below', async () => {
+    const { outputPath } = await runExportJob(await stackedJob('t138-tiktok', 'tiktok'), () => {})
+    const v = (await ffprobeJson(outputPath)).streams.find((s) => s.codec_type === 'video')!
+    expect([v.width, v.height, v.sample_aspect_ratio]).toEqual([1080, 1920, '1:1'])
+    for (const [x, y] of [[8, 8], [1070, 630]]) {
+      const [r, , b] = await meanRgb(outputPath, 0.5, x!, y!)
+      expect(r, `red at ${x},${y}`).toBeGreaterThan(200)
+      expect(b, `no blue at ${x},${y}`).toBeLessThan(60)
+    }
+    for (const [x, y] of [[8, 650], [1070, 1910]]) {
+      const [r, , b] = await meanRgb(outputPath, 0.5, x!, y!)
+      expect(b, `blue at ${x},${y}`).toBeGreaterThan(200)
+      expect(r, `no red at ${x},${y}`).toBeLessThan(60)
+    }
+  }, 120_000)
+
+  it('the Clip Kit stacks its three vertical files and leaves the three wide ones', async () => {
+    const base = await stackedJob('t138-kit', 'tiktok')
+    let n = 0
+    const jobs = buildKitQueue({
+      source: { filePath: base.sourcePath, width: 1280, height: 720 },
+      clip: base.clip,
+      kitDir: base.outDir,
+      safeName: 'Kit',
+      watermark: null,
+      newJobId: () => `job-t138-kit-${n++}`
+    })
+    const seen: Record<string, string> = {}
+    for (const job of jobs) {
+      const { outputPath } = await runExportJob(job, () => {})
+      const v = (await ffprobeJson(outputPath)).streams.find((s) => s.codec_type === 'video')!
+      // The top edge right of centre: game in the whole picture, webcam in the stack.
+      const [r] = await meanRgb(outputPath, 0.5, v.width! - 20, 8)
+      seen[job.preset] = r > 200 ? 'stacked' : 'whole'
+    }
+    expect(seen).toEqual({
+      youtube: 'whole',
+      'youtube-shorts': 'stacked',
+      reels: 'stacked',
+      tiktok: 'stacked',
+      twitter: 'whole',
+      facebook: 'whole'
+    })
+  }, 300_000)
+
+  it('a YouTube export of the same clip is the whole picture, not the stack', async () => {
+    const { outputPath } = await runExportJob(await stackedJob('t138-youtube', 'youtube'), () => {})
+    const [r] = await meanRgb(outputPath, 0.5, 8, 8)
+    const [, , b] = await meanRgb(outputPath, 0.5, 1900, 8)
+    expect(r, 'webcam still in its corner').toBeGreaterThan(200)
+    expect(b, 'game to the right of it').toBeGreaterThan(200)
+  }, 120_000)
+})
+
+// T-124: the GIF built its own chain (crop, speed, scale), so a graded or
+// captioned clip came out as a plain GIF.
+describe('a GIF runs the clip the user built (real ffmpeg, T-124)', () => {
+  const gif = (jobId: string, clip: Clip, speed = 1) =>
+    runGifExport({
+      jobId,
+      sourcePath: pipOverlaySrc,
+      outDir: workDir,
+      clip,
+      width: 320,
+      fps: 10,
+      speed
+    })
+  const spread = async (file: string): Promise<number> => {
+    const rgb = await meanRgb(file, 0.3, 160, 90)
+    return Math.max(...rgb) - Math.min(...rgb)
+  }
+
+  it('a clip graded to no saturation makes a grey GIF; the control stays green', async () => {
+    const plain = makeClip({ id: 'plain', startSec: 0, endSec: 1 })
+    const grey = makeClip({
+      id: 'grey',
+      startSec: 0,
+      endSec: 1,
+      colorGrade: { brightness: 0, contrast: 1, saturation: 0, temperature: 0 }
+    })
+    const control = await gif('t124-plain', plain)
+    const graded = await gif('t124-grey', grey)
+    expect(await spread(control.outputPath)).toBeGreaterThan(100)
+    expect(await spread(graded.outputPath), 'the graded GIF is still coloured').toBeLessThan(12)
+  })
+
+  it('zoom, shake, grade and the panel\'s speed together are a graph ffmpeg accepts, at the chosen size', async () => {
+    const clip = makeClip({
+      id: 'busy',
+      startSec: 0,
+      endSec: 4,
+      // The panel's speed wins over the clip's own.
+      speedMultiplier: 3,
+      autoZoom: true,
+      hypeShake: true,
+      colorGrade: { brightness: 0.1, contrast: 1.2, saturation: 0.5, temperature: 0.5 }
+    })
+    const { outputPath } = await gif('t124-busy', clip, 2)
+    const v = (await ffprobeJson(outputPath)).streams.find((s) => s.codec_type === 'video')
+    expect([v?.width, v?.height]).toEqual([320, 180])
+    expect(v?.avg_frame_rate).toBe('10/1')
+    // 4 s at 2x is 2 s: there is a frame at 1.8 s and none at 2.3 s.
+    expect((await samplePixels(outputPath, 1.8, 'crop=2:2:0:0', 'gray')).length).toBe(4)
+    expect((await samplePixels(outputPath, 2.3, 'crop=2:2:0:0', 'gray')).length).toBe(0)
+  })
+
+  it.skipIf(process.platform !== 'win32')(
+    'the clip\'s text and the watermark are painted on the GIF',
+    async () => {
+      const clip = makeClip({
+        id: 'words',
+        startSec: 0,
+        endSec: 1,
+        textOverlays: [
+          {
+            id: 't',
+            text: 'WWWW',
+            x: 0.1,
+            y: 0.1,
+            sizePx: 200,
+            colorHex: '#ffffff',
+            startSec: 0,
+            endSec: 1
+          }
+        ]
+      })
+      const { outputPath } = await runGifExport({
+        jobId: 't124-words',
+        sourcePath: flatGraySrc,
+        outDir: workDir,
+        clip,
+        watermark: buildWatermark('@imagii', 'bottom-right'),
+        width: 480,
+        fps: 10,
+        speed: 1
+      })
+      for (const [name, region] of [
+        ['text', 'crop=200:60:48:27'],
+        ['watermark', 'crop=200:40:280:230']
+      ] as const) {
+        const { min, max } = await regionLuma(outputPath, 0.3, region)
+        expect(max - min, `nothing painted where the ${name} goes`).toBeGreaterThan(40)
+      }
+    }
+  )
+})
+
+describe('Even volume on video export (real ffmpeg, T-131)', () => {
+  // A 440 Hz tone at -30 LUFS under flat colour: a quiet stream take.
+  let quietSrc = ''
+  beforeAll(async () => {
+    quietSrc = path.join(workDir, 'quiet-tone.mp4')
+    await ff([
+      '-y',
+      '-f', 'lavfi', '-i', 'color=c=blue:size=640x360:rate=30:duration=8',
+      '-f', 'lavfi', '-i', 'sine=frequency=440:sample_rate=48000:duration=8',
+      '-af', 'volume=-8.95dB',
+      '-ac', '2',
+      '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-shortest',
+      quietSrc
+    ])
+  }, 120_000)
+
+  const clip = (): Clip => makeClip({ startSec: 0, endSec: 6 })
+
+  async function sampleRate(file: string): Promise<string | undefined> {
+    return (await ffprobeJson(file)).streams.find((s) => s.codec_type === 'audio')?.sample_rate
+  }
+
+  it('the fixture is a -30 LUFS tone', async () => {
+    const lufs = await measureLufs(quietSrc)
+    expect(lufs).toBeGreaterThan(-31)
+    expect(lufs).toBeLessThan(-29)
+  }, 60_000)
+
+  it('an export with Even volume lands within 2 LU of -14, at 48 kHz', async () => {
+    const res = await runExportJob(
+      { ...makeJob(quietSrc, 'tiktok', clip(), 'job-even-on'), evenVolume: true },
+      () => {}
+    )
+    const lufs = await measureLufs(res.outputPath)
+    expect(lufs, `integrated loudness ${lufs}`).toBeGreaterThan(-16)
+    expect(lufs, `integrated loudness ${lufs}`).toBeLessThan(-12)
+    // loudnorm works at 192 kHz; the file must not come out that way.
+    expect(await sampleRate(res.outputPath)).toBe('48000')
+  }, 120_000)
+
+  it('an export without it keeps the source level', async () => {
+    const res = await runExportJob(makeJob(quietSrc, 'tiktok', clip(), 'job-even-off'), () => {})
+    expect(await measureLufs(res.outputPath)).toBeLessThan(-25)
+  }, 120_000)
+
+  it('a 2x clip takes the speed change and the levelling in one chain', async () => {
+    const fast = { ...clip(), speedMultiplier: 2 }
+    const res = await runExportJob(
+      { ...makeJob(quietSrc, 'tiktok', fast, 'job-even-2x'), evenVolume: true },
+      () => {}
+    )
+    const lufs = await measureLufs(res.outputPath)
+    expect(lufs, `integrated loudness ${lufs}`).toBeGreaterThan(-16)
+    expect(lufs, `integrated loudness ${lufs}`).toBeLessThan(-12)
+    const dur = Number((await ffprobeJson(res.outputPath)).format.duration)
+    expect(dur).toBeLessThan(3.5)
+  }, 120_000)
+
+  it('a Clip Kit job carries the flag through to the file', async () => {
+    const jobs = buildKitQueue({
+      source: { filePath: quietSrc, width: 640, height: 360 },
+      clip: clip(),
+      kitDir: workDir,
+      safeName: 'EvenKit',
+      watermark: null,
+      evenVolume: true,
+      newJobId: () => `job-even-kit-${Math.random().toString(36).slice(2, 8)}`
+    })
+    expect(jobs.every((j) => j.evenVolume === true)).toBe(true)
+    const job = jobs.find((j) => j.preset === 'reels')
+    if (!job) throw new Error('the kit queued no Reels slot')
+    const res = await runExportJob(job, () => {})
+    const lufs = await measureLufs(res.outputPath)
+    expect(lufs, `integrated loudness ${lufs}`).toBeGreaterThan(-16)
+    expect(lufs, `integrated loudness ${lufs}`).toBeLessThan(-12)
+  }, 180_000)
+
+  it('Reframe with Even volume lands within 2 LU of -14, at 48 kHz, and keeps the level without it', async () => {
+    const reframe = async (jobId: string, evenVolume: boolean): Promise<string> => {
+      const { outputPath } = await runReframe(
+        {
+          jobId,
+          sourcePath: quietSrc,
+          outDir: workDir,
+          position: 'center',
+          clip: { ...clip(), name: jobId },
+          outputWidth: 1080,
+          outputHeight: 1920,
+          evenVolume
+        },
+        () => {}
+      )
+      return outputPath
+    }
+    const on = await reframe('even-reframe-on', true)
+    const lufs = await measureLufs(on)
+    expect(lufs, `integrated loudness ${lufs}`).toBeGreaterThan(-16)
+    expect(lufs, `integrated loudness ${lufs}`).toBeLessThan(-12)
+    expect(await sampleRate(on)).toBe('48000')
+    expect(await measureLufs(await reframe('even-reframe-off', false))).toBeLessThan(-25)
+  }, 180_000)
+
+  it('Compile levels every segment with the flag on, and leaves them with it off', async () => {
+    const compile = async (jobId: string, evenVolume: boolean): Promise<string> => {
+      const outDir = path.join(workDir, jobId)
+      await mkdir(outDir, { recursive: true })
+      const { outputPath } = await runConcat({
+        jobId,
+        sourcePath: quietSrc,
+        outDir,
+        segments: [
+          { name: 'a', startSec: 0, endSec: 4 },
+          { name: 'b', startSec: 4, endSec: 8 }
+        ],
+        fadeMs: 300,
+        width: 640,
+        height: 360,
+        evenVolume
+      })
+      return outputPath
+    }
+    const on = await compile('even-concat-on', true)
+    const lufs = await measureLufs(on)
+    expect(lufs, `integrated loudness ${lufs}`).toBeGreaterThan(-16)
+    expect(lufs, `integrated loudness ${lufs}`).toBeLessThan(-12)
+    expect(await sampleRate(on)).toBe('48000')
+    expect(await measureLufs(await compile('even-concat-off', false))).toBeLessThan(-25)
+  }, 180_000)
 })

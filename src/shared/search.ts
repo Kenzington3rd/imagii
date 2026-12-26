@@ -46,6 +46,15 @@ export interface MoodBoardCollection {
   createdAt: number
 }
 
+/** T-110 — the only kind of address a thumbnail is ever fetched from. */
+export function isHttpsUrl(value: string): boolean {
+  try {
+    return new URL(value).protocol === 'https:'
+  } catch {
+    return false
+  }
+}
+
 // Round 17 B-moodboard: validate a renderer-supplied SearchResult before it
 // reaches the moodboard JSON store. The store concatenates `fullUrl` into a
 // cache write and serializes the whole object; an unchecked input could
@@ -65,6 +74,9 @@ export function validateSearchResult(value: unknown): asserts value is SearchRes
   }
   if (typeof v.thumbnail !== 'string' || v.thumbnail.length === 0) {
     throw new Error('searchResult.thumbnail must be a non-empty string')
+  }
+  if (!isHttpsUrl(v.thumbnail)) {
+    throw new Error('searchResult.thumbnail must be an https address')
   }
   if (typeof v.source !== 'string' || v.source.length === 0) {
     throw new Error('searchResult.source must be a non-empty string')

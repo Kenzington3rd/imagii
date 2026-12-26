@@ -234,7 +234,7 @@ describe('T-59 — a success toast reports what happened, not what was attempted
   it('HighlightPanel gates its "Clip added" on the store not refusing (T-94: addScannedClip)', () => {
     const panel = read('modules/video-studio/HighlightPanel.tsx')
     expect(panel).toMatch(
-      /const added = addScannedClip\(`Highlight \$\{index \+ 1\}`, h\.startSec, h\.endSec\)/
+      /const added = addScannedClip\(`Highlight \$\{index \+ 1\}`, h\.startSec, h\.endSec, peakSec\)/
     )
     expect(panel).toMatch(/if \(added === 'refused'\) \{/)
     // The refusal says so rather than passing for a success.
@@ -252,7 +252,8 @@ describe('T-59 — a success toast reports what happened, not what was attempted
   it('RecordStudio unwraps the IPC envelope instead of toasting err.message', () => {
     const studio = read('modules/record-studio/RecordStudio.tsx')
     expect(studio).toMatch(/import \{ ipcErrorMessage \} from '@shared\/ipcError'/)
-    expect(studio).toMatch(/toast\.error\(ipcErrorMessage\(err, 'Save failed'\)\)/)
+    expect(studio).toMatch(/const error = ipcErrorMessage\(err, 'Save failed'\)/)
+    expect(studio).toMatch(/toast\.error\(error, /)
     // The old line: Electron's "Error invoking remote method
     // 'recording:finalize': …" reached the toast in full.
     expect(studio).not.toMatch(/toast\.error\(err instanceof Error \? err\.message : 'Save failed'\)/)
@@ -263,8 +264,8 @@ describe('T-94 — only the highlight scanners retire the whole-video clip', () 
   // The store's unit tests prove WHAT addScannedClip does; this pins WHO calls
   // it. The distinction is the whole feature: a manual "+ Add clip" is the
   // user making a clip on purpose and must never delete one, and a scanner's
-  // "+ Clip" that quietly went back to addClipFromRange would put the
-  // three-hour VOD back into every export. E2E: video-pipelines.spec.ts.
+  // "+ Clip" that went through the manual `addClip` would put the three-hour
+  // VOD back into every export. E2E: video-pipelines.spec.ts.
   const scanners = [
     'modules/video-studio/HighlightPanel.tsx',
     'modules/video-studio/ChatHighlightPanel.tsx'
@@ -273,7 +274,6 @@ describe('T-94 — only the highlight scanners retire the whole-video clip', () 
   it.each(scanners)('%s adds through addScannedClip, and says so when it retired a clip', (file) => {
     const panel = read(file)
     expect(panel).toMatch(/useVideoStore\(\(s\) => s\.addScannedClip\)/)
-    expect(panel).not.toMatch(/addClipFromRange/)
     expect(panel).toMatch(/added === 'added-dropped-whole-video'/)
     expect(panel).toMatch(/toast\(WHOLE_VIDEO_DROPPED_MESSAGE/)
   })
@@ -310,7 +310,7 @@ describe('T-57 — clearing an autosave has an error path', () => {
     expect(discard).toMatch(/toast\.error\(/)
     // Truthful state: the banner is only dismissed on the branch where the
     // file is actually gone.
-    const dismissIndex = discard.indexOf('setDismissed(true)')
+    const dismissIndex = discard.indexOf('answered()')
     const catchIndex = discard.indexOf('} catch (err) {')
     expect(dismissIndex).toBeGreaterThan(-1)
     expect(dismissIndex).toBeLessThan(catchIndex)
@@ -420,11 +420,16 @@ describe('T-49 — the export panel carries no copy a user can never reach', () 
   })
 
   it('remembers the watermark corner with the handle, not instead of it', () => {
-    // Both keys are written in the same block, so a future edit cannot drop
-    // one and leave the export remembering half of one preference.
-    const persist = panel.slice(panel.indexOf('if (watermark) {'), panel.indexOf('const sourceBase'))
-    expect(persist).toMatch(/settings\.set\('streamerHandle', watermark\.text\)/)
-    expect(persist).toMatch(/settings\.set\('watermarkPosition', watermark\.position\)/)
+    // Each control writes its own half as it changes, so an export can never
+    // leave one remembered and the other forgotten.
+    expect(panel).toMatch(/settings\.set\('streamerHandle', e\.target\.value\.trim\(\)\)/)
+    expect(panel).toMatch(/settings\.set\('watermarkPosition', position\)/)
+  })
+
+  it('T-113: a cleared handle is saved as blank, not skipped', () => {
+    // The old write sat behind `if (watermark)`, which a blank field never
+    // reached, so Clip Kit went on stamping the old handle.
+    expect(panel).not.toMatch(/settings\.set\('streamerHandle', watermark/)
   })
 })
 
@@ -630,7 +635,7 @@ describe('T-88 — Record: Refresh sources re-checks what its hints send people 
 
 describe('T-90 — the Fix Wizard shows what it applies, and Start over starts over', () => {
   // E2E: audio.spec.ts "Fix Wizard reconfigures Cleanup and Levels…". Unit:
-  // fixWizard.test.ts runs all 18 answer combinations through the pure halves.
+  // fixWizard.test.ts runs all 54 answer combinations through the pure halves.
   const wizard = read('modules/audio-studio/FixWizard.tsx')
 
   it('builds the patch ONCE and renders the list from it', () => {
@@ -722,5 +727,18 @@ describe('T-91 — Stream Graphics saves through main and toasts after the save'
   it('the Layers panel tags what will not export, from the shared rule', () => {
     const panel = read('modules/image-studio/LayerPanel.tsx')
     expect(panel).toMatch(/hintTag\(layer\)/)
+  })
+})
+
+describe('T-115 — a load over work asks first', () => {
+  // E2E: tests/e2e/continuity.spec.ts drives the question from Open project and
+  // Clean audio. Restore and the recording hand-off are pinned here.
+  it.each([
+    ['routes/Home.tsx', "confirmReplaceWork(['video', 'audio', 'image'])"],
+    ['components/AutosaveRestore.tsx', "confirmReplaceWork(['video', 'audio', 'image'])"],
+    ['modules/record-studio/RecordStudio.tsx', "confirmReplaceWork(['video'])"],
+    ['modules/video-studio/VideoStudio.tsx', "confirmReplaceWork(['audio'])"]
+  ])('%s asks before loading', (file, call) => {
+    expect(read(file)).toContain(`if (!(await ${call})) return`)
   })
 })

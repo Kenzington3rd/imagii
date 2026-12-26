@@ -104,16 +104,39 @@ and webcam if you want them. Game and desktop sound are not captured.
 2. Under **Audio**, check **Record microphone** if you want your voice.
 3. Under **Webcam**, check **Include webcam in recording (picture-in-picture)**,
    then pick the corner it sits in.
-4. Under **Output**, leave **Convert to MP4 after recording** checked (slower,
-   better compatibility), or uncheck it for an instant WebM, which some apps do
-   not accept.
-5. Click **Start recording**. Click **Stop** when you are done, then pick where
-   to save. **Cancel** in the save dialog discards the take — the dialog's title
-   says so. With **Convert to MP4** on, **Discard recording** stops the
-   conversion; with it off, saving a WebM is a plain copy and there is nothing
-   to stop.
+4. **Output** shows the folder recordings are saved in (`Videos/imagii` until
+   you pick another with **Change…**). Leave **Convert to MP4 after recording**
+   checked (slower, better compatibility), or uncheck it for an instant WebM,
+   which some apps do not accept.
+5. Click **Start recording**. Click **Stop** when you are done (closing the
+   window you are recording stops it too). The take is saved into that folder
+   without asking, named `recording_<date>_<time>`; a name already taken gets
+   ` (2)`.
 
-Your webcam corner and your MP4 choice are remembered for next time. If no
+**Without leaving your game**, two keys work while a recording runs:
+**Ctrl+Shift+F9** stops it, and **Ctrl+Shift+F8** drops a marker when something
+good happens. If another app already uses one of them, the recording screen
+says which one is off. Open the recording in Video Studio and, above the clip
+list, click **Make clips from 3 markers** (the number is yours): each clip runs
+from 15 seconds before its marker to 5 seconds after, and markers close together
+share one clip. Ctrl+Z takes them all back. The marker times are kept in a small
+`.markers.json` file beside the recording. **Rename…** and **Save as…** in
+imagii bring it along; if you move or rename the video yourself, move or rename
+that file to match.
+
+The **Recording saved** card then offers **Open in Video Studio**, **Show in
+folder**, **Rename…** (which never replaces another file) and **Save as…**
+(moves the file wherever you want it). Start the next take whenever you like.
+On a later visit the card reads **Last recording** and shows the newest MP4 or
+WebM in the folder; it goes away when there is none.
+
+If a save fails, the take is kept and the page offers **Retry**, **Save as…**,
+**Show in folder** and **Discard recording**. Only **Discard recording** (which
+asks first) or choosing to quit throws a take away. With **Convert to MP4** on,
+**Discard recording** also stops a running conversion.
+
+Your recordings folder, webcam corner and MP4 choice are remembered for next
+time. If no
 screens or windows turn up, the panel says so — grant screen recording
 permission for imagii, then click **Refresh sources**. **Refresh sources** also
 re-checks your microphone and camera, each on its own, so a missing webcam never
@@ -137,35 +160,46 @@ Drop a video in (or click **Choose file…**), then:
   platform's own shape, so nothing is ever stretched. A tall crop on a wide
   platform (or the reverse) loses its edges, and the export tells you so before
   it starts. **Crop guides**, beside the player, draws the 9:16, 1:1 and 4:5
-  shapes over the picture so you can see what each one keeps. **Export as GIF**
+  shapes over the picture so you can see what each one keeps. When TikTok, Reels
+  or Shorts is checked it also shades, roughly, what that app covers along the
+  top, bottom and right, and the export warns you about text left there. On a
+  **Facecam over gameplay** clip the guides are drawn on your two boxes instead:
+  each shows what the app covers of its part of the vertical picture. **Export as GIF**
   and **Compile clips** use the same crop: a GIF keeps the shape you drew, and a
   compilation takes the same centered cut of it to reach 16:9.
-- **Export** — check the platforms you post to: **YouTube**, **Reels**,
-  **TikTok**, **X / Twitter**, and **Facebook**. Each shows a green, yellow, or
+- **Export** — check the platforms you post to: **YouTube**, **YouTube
+  Shorts**, **Reels**, **TikTok**, **X / Twitter**, and **Facebook**. Each shows a green, yellow, or
   red mark predicting how well your clip fits there. A red one says why —
   **Wrong shape** or **Too long** — and the reason is printed on the card. The
   card judges the picture and the file you will really get: a crop smaller than a
   platform's size is marked as one that will be scaled up and look soft, and a
   clip's length counts at its speed, so a 6-minute clip at 2x is a 3-minute
-  video. The button says how many files it will write (**Export 3 files**). Every export
-  is encoded at 30 fps (a custom preset uses its own frame rate), and each
-  platform's card shows its size and rate (**1920×1080 · 30 fps**).
+  video. The button says how many files it will write (**Export 3 files**). Exports keep
+  your video's frame rate up to 60 fps, so 60 fps gameplay stays 60 fps (a custom
+  preset uses its own frame rate), and each platform's card shows the size and
+  rate you will get (**1920×1080 · 60 fps**).
   Add a **watermark** by typing your handle in the **Watermark** field and
   choosing a corner. Your handle and corner are saved when you export, and they
   fill in again next time. GIF, reframe, compilation and picture-in-picture
   don't take one.
-- **Clip Kit** — one click exports a clip for all five platforms plus three
-  thumbnails into a single folder. It stamps the watermark you last exported
+- **Clip Kit** — one click exports a clip for every platform, including a
+  YouTube Short, plus three thumbnails into a single folder. The thumbnails are
+  1280×720 and show your crop. If your clip is vertical, the kit skips YouTube
+  1080p, keeps X and Facebook vertical, and tells you. It stamps the watermark you last exported
   with, and it asks once before it starts only if the clip is longer than a
   platform's typical limit. It never asks about cropping: each platform takes a
-  centered cut of your picture.
+  centered cut of your picture (a vertical clip is kept whole on X and
+  Facebook).
 - **Smart highlight finder** — **Scan VOD** scans the audio for loud, exciting
   moments and suggests clips. The first highlight you add replaces the
   untouched whole-video **Clip 1**, so Export doesn't re-encode your whole VOD
   beside your excerpts. **Ctrl+Z** brings it back.
 - **Reframe to 9:16 (center crop)** — cuts a vertical 9:16 strip (1080×1920)
   for TikTok, Reels, and Shorts. Pick **Left**, **Center**, or **Right**. It
-  doesn't track faces or action.
+  doesn't track faces or action. Got a webcam in a corner? Pick **Facecam over
+  gameplay**, then drag the two boxes on the player onto your webcam and your
+  game: the webcam goes in the top third, the game below. This changes the
+  Reframe file only, not the platform exports.
 - **Captions** — transcribes the speech, then saves an `.srt` or burns styled
   captions into a new MP4. Captions are English only. They burn into the
   original video, not the platform exports. **Size** is a scale, not pixels:
@@ -321,7 +355,7 @@ Gather inspiration and grab ready-made stream assets. References has three tabs.
   caption model download. Hover a result and click **Save** to add it to the
   mood board you have selected. If you have no board yet, imagii asks you to
   name one first.
-- **Mood Boards** — your saved collections. Hover an item and click **→ Canvas**
+- **Mood Boards** — your saved collections. Hover an item and click **Add to canvas**
   to add it to the Stream Graphics canvas as a 40%-opacity reference layer. A
   reference is a guide only: it is tagged **reference — won't export** and is
   left out of exports.
@@ -350,8 +384,11 @@ Gather inspiration and grab ready-made stream assets. References has three tabs.
   re-centers itself if the display it was on is no longer connected. That
   happens whatever you choose in the restore banner.
 - **Exports are normal files on your disk.** Video, GIF, compilation, reframe,
-  and Clip Kit files go into the output folder you choose. Audio exports, caption
-  files, burned-in videos, recordings, and projects ask where to save them.
+  and Clip Kit files go into the output folder you choose, and never replace a
+  file that is already there: a repeat gets ` (2)`, ` (3)` and so on (a second
+  Clip Kit of the same clip on the same day gets its own folder). Audio exports, caption
+  files, burned-in videos, and projects ask where to save them. Recordings save
+  themselves into your recordings folder.
   Stream Graphics images are the exception: they download without asking.
 
 ---

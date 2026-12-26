@@ -20,6 +20,17 @@ import type { ChatMessage } from './chatLog'
  * pass): speech-energy peaks (astats), scene-change frequency (scdet).
  */
 
+/** Lead-in the scanner (main's `findHighlights`) puts before a loud moment. */
+export const SCAN_PRE_ROLL_SEC = 5
+
+/**
+ * Where the loud moment sits in a scanned range that starts at `startSec`
+ * (T-119). A range clamped to the video's start has no known lead-in.
+ */
+export function scannedPeakSec(startSec: number): number | undefined {
+  return startSec > 0 ? startSec + SCAN_PRE_ROLL_SEC : undefined
+}
+
 export interface AudioCandidate {
   startSec: number
   endSec: number

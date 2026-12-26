@@ -1,10 +1,15 @@
-import { useEffect, useRef, useState } from 'react'
+import { ProgressBar } from '../../components/ProgressBar'
+import { useEffect, useState } from 'react'
 import { nanoid } from 'nanoid'
-import { useVideoStore } from './store/videoStore'
+import { ensureVideoJobListeners, useVideoJobs, useVideoStore } from './store/videoStore'
 import { OutputDirLabel } from '../../components/OutputDirLabel'
 import { PanelHeader } from '../../components/PanelHeader'
 import { reportFailure } from '../../lib/reportFailure'
 import { toastSaved } from '../../lib/savedToast'
+import { buildWatermark } from '@shared/watermark'
+import { readEvenVolume, useEvenVolumeBox } from './readEvenVolume'
+import { cropFrameSize } from '@shared/safeZone'
+import { isStacked, reframeBoxes } from '@shared/reframeLayout'
 
 type ReframePosition = 'left' | 'center' | 'right'
 
@@ -21,24 +26,37 @@ const POSITIONS: Array<{ id: ReframePosition; label: string; hint: string }> = [
   { id: 'right', label: 'Right', hint: 'A 9:16 strip nearer the right edge' }
 ]
 
+function choiceClass(chosen: boolean): string {
+  return `px-2 py-1.5 text-xs rounded border ${
+    chosen
+      ? 'bg-accent text-bg-base border-accent'
+      : 'bg-bg-hover border-ink-dim/30 hover:border-accent'
+  }`
+}
+
+/** Plain words for the phase a reframe is in (never the raw id, T-100). */
+export function reframePhaseLabel(phase: string): string {
+  if (phase === 'rendering') return 'Rendering…'
+  if (phase === 'analyzing') return 'Checking the video…'
+  if (phase === 'done') return 'Done'
+  return 'Starting…'
+}
+
 export function ReframePanel(): JSX.Element | null {
   const source = useVideoStore((s) => s.source)
   const clips = useVideoStore((s) => s.clips)
   const selectedClipId = useVideoStore((s) => s.selectedClipId)
+  const setLayout = useVideoStore((s) => s.setClipReframeLayout)
+  const endGesture = useVideoStore((s) => s.endGesture)
   const [position, setPosition] = useState<ReframePosition>('center')
-  const [running, setRunning] = useState(false)
-  const [progress, setProgress] = useState(0)
-  const [phase, setPhase] = useState<string>('')
   const [outDir, setOutDir] = useState<string | null>(null)
-  // Round 17 B1: hold the in-flight jobId so the Cancel button can target it.
-  const jobIdRef = useRef<string | null>(null)
+  // T-141: this file is only ever short-form, so only a saved off keeps the level.
+  const levelled = useEvenVolumeBox((s) => s.saved !== false)
+  // T-112: the running job (and the id its Cancel targets) outlives the panel.
+  const { running, percent: progress, phase, jobId: runningId } = useVideoJobs((s) => s.reframe)
 
   useEffect(() => {
-    const off = window.api.video.onReframeProgress((p) => {
-      setProgress(p.percent)
-      setPhase(p.phase)
-    })
-    return off
+    ensureVideoJobListeners()
   }, [])
 
   if (!source) return null
@@ -47,6 +65,36 @@ export function ReframePanel(): JSX.Element | null {
 
   const isHorizontal = source.probe.width > source.probe.height
   if (!isHorizontal) return null
+
+  // T-120: the strip is cut from the clip's crop. A crop already 9:16 or
+  // narrower leaves the three positions nothing to choose between.
+  const frame = clip.cropRect
+    ? cropFrameSize(source.probe.width, source.probe.height, clip.cropRect)
+    : null
+  // T-129: the layout lives on the clip, with the boxes placed for it.
+  const stacked = isStacked(clip)
+  const boxes = reframeBoxes(clip, source.probe.width, source.probe.height)
+
+  /** A strip keeps the boxes, so choosing the layout again brings them back. */
+  function chooseStacked(on: boolean): void {
+    if (!clip || on === stacked) return
+    setLayout(clip.id, { ...boxes, stacked: on })
+    endGesture()
+  }
+
+  const cropNote = !frame
+    ? null
+    : stacked
+      ? 'The two boxes decide what is kept. The crop you drew for this clip is not used for vertical files.'
+      : frame.w / frame.h - 9 / 16 >= 0.01
+      ? 'The strip is cut from the crop you drew for this clip.'
+      : 'Your crop is already 9:16 or narrower, so Left, Center and Right give the same result.'
+
+  /** The same saved choice as Export's box, so that unticks and ticks with it. */
+  function saveEvenVolume(on: boolean): void {
+    useEvenVolumeBox.setState({ saved: on })
+    void window.api.settings.set('export.evenVolume', on)
+  }
 
   async function pickDir(): Promise<void> {
     const picked = await window.api.video.pickOutputDir()
@@ -67,19 +115,25 @@ export function ReframePanel(): JSX.Element | null {
       setOutDir(picked)
       resolvedOutDir = picked
     }
-    setRunning(true)
-    setProgress(0)
-    setPhase('starting')
+    if (useVideoJobs.getState().reframe.running) return
     const jobId = nanoid(10)
-    jobIdRef.current = jobId
+    const { patch } = useVideoJobs.getState()
+    ensureVideoJobListeners()
+    patch('reframe', { running: true, jobId, percent: 0, phase: 'starting' })
     try {
       const result = await window.api.video.reframe({
         jobId,
         sourcePath: source.filePath,
         outDir: resolvedOutDir,
         position,
-        startSec: clip.startSec,
-        endSec: clip.endSec,
+        ...(stacked ? { layout: 'stacked' as const, ...boxes } : {}),
+        clip,
+        // The one Export saved, as Clip Kit reads it (T-85).
+        watermark: buildWatermark(
+          await window.api.settings.get<string>('streamerHandle'),
+          await window.api.settings.get<string>('watermarkPosition')
+        ),
+        evenVolume: await readEvenVolume(clips, { shortForm: true }),
         targetWidth: 1080,
         targetHeight: 1920
       })
@@ -87,15 +141,13 @@ export function ReframePanel(): JSX.Element | null {
     } catch (err) {
       reportFailure(err, { failed: 'Reframe failed.', canceled: 'Reframe canceled.' })
     } finally {
-      setRunning(false)
-      jobIdRef.current = null
+      patch('reframe', { running: false, jobId: null })
     }
   }
 
   async function cancel(): Promise<void> {
-    const id = jobIdRef.current
-    if (!id) return
-    await window.api.video.cancelReframe(id)
+    if (!runningId) return
+    await window.api.video.cancelReframe(runningId)
   }
 
   return (
@@ -108,34 +160,62 @@ export function ReframePanel(): JSX.Element | null {
           </span>
         }
       >
-        Reframe to 9:16 (center crop)
+        {stacked ? 'Reframe to 9:16 (stacked)' : 'Reframe to 9:16 (center crop)'}
       </PanelHeader>
       <p className="text-xs text-ink-dim">
-        Cuts the trimmed range into a vertical 9:16 version for TikTok, Reels, and Shorts.
-        It takes a fixed strip — it does not track faces or action.
+        Cuts the trimmed range into a vertical 9:16 version for TikTok, Reels, and Shorts.{' '}
+        {stacked
+          ? "It stacks the two boxes you place; they stay put and do not track faces or action. It keeps the clip's speed, color, text and effects, plus your watermark."
+          : "It takes a fixed strip — it does not track faces or action. It keeps the clip's speed, crop, color, text and effects, plus your watermark."}
       </p>
+      <div className="flex flex-wrap items-center gap-2 text-xs text-ink-muted">
+        <span>
+          {levelled
+            ? 'Sound is levelled to what TikTok, Reels and Shorts expect.'
+            : 'The original sound is kept.'}
+        </span>
+        <button className="btn-ghost px-2 py-1.5 text-xs" onClick={() => saveEvenVolume(!levelled)}>
+          {levelled ? 'Keep original sound' : 'Level the sound'}
+        </button>
+      </div>
+      {cropNote ? <p className="text-xs text-ink-muted">{cropNote}</p> : null}
       <div className="grid grid-cols-3 gap-1.5">
         {POSITIONS.map((p) => (
           <button
             key={p.id}
             title={p.hint}
-            onClick={() => setPosition(p.id)}
-            className={`px-2 py-1.5 text-xs rounded border ${
-              position === p.id
-                ? 'bg-accent text-bg-base border-accent'
-                : 'bg-bg-hover border-ink-dim/30 hover:border-accent'
-            }`}
+            onClick={() => {
+              setPosition(p.id)
+              chooseStacked(false)
+            }}
+            aria-pressed={!stacked && position === p.id}
+            className={choiceClass(!stacked && position === p.id)}
           >
             {p.label}
           </button>
         ))}
+        <button
+          title="Your webcam on top, the game below"
+          onClick={() => chooseStacked(true)}
+          aria-pressed={stacked}
+          className={`col-span-3 ${choiceClass(stacked)}`}
+        >
+          Facecam over gameplay
+        </button>
       </div>
+      {stacked ? (
+        <p className="text-xs text-ink-muted">
+          Your webcam on top, the game below. On the player, drag the Facecam box onto your
+          webcam and the Gameplay box onto the game. Drag a corner to resize. Export and Clip Kit
+          use this layout for vertical files too.
+        </p>
+      ) : null}
       <div className="flex items-center gap-2">
         <button className="btn-ghost px-3 py-1.5 text-xs" onClick={pickDir}>
           <OutputDirLabel outDir={outDir} />
         </button>
         <button
-          className="btn-primary px-4 py-1.5 ml-auto disabled:opacity-50"
+          className="btn-ghost px-4 py-1.5 ml-auto disabled:opacity-50"
           disabled={running}
           onClick={reframe}
         >
@@ -144,11 +224,15 @@ export function ReframePanel(): JSX.Element | null {
       </div>
       {running ? (
         <div className="flex items-center gap-2 text-xs text-ink-muted">
-          <span className="uppercase tracking-wide">{phase}</span>
-          <div className="flex-1 h-1.5 bg-bg-hover rounded-full overflow-hidden">
-            <div className="h-full bg-accent" style={{ width: `${Math.round(progress)}%` }} />
-          </div>
-          <span className="font-mono w-10 text-right">{Math.round(progress)}%</span>
+          <span>{reframePhaseLabel(phase)}</span>
+          {/* Only the render can be measured; before it there is no number. */}
+          <ProgressBar
+            label={reframePhaseLabel(phase)}
+            percent={phase === 'rendering' || phase === 'done' ? progress : null}
+          />
+          {phase === 'rendering' || phase === 'done' ? (
+            <span className="font-mono w-10 text-right">{Math.round(progress)}%</span>
+          ) : null}
           {/* Round 17 B1 */}
           <button
             className="btn-ghost px-2 py-1.5 text-xs text-danger hover:text-danger-soft"

@@ -183,3 +183,50 @@ describe('hint layers: guidance that never ships in an export', () => {
     expect(lower?.hint).toBeUndefined()
   })
 })
+
+// ── sample text ──────────────────────────────────────────────────────────
+
+/**
+ * T-103. Every line of template text is one of three things, so a new template
+ * cannot slip a stand-in past the Export notice by not being thought about:
+ * a hint (never exports), a sample (a stand-in for something only the streamer
+ * knows), or one of these lines, which are fine to post exactly as written.
+ */
+const SAMPLE_TEXT = [
+  'YOUR TITLE\nHERE',
+  'TUTORIAL',
+  'How to do\nthe thing',
+  'in 3 minutes',
+  'Streams: Mon · Wed · Fri · 7pm ET',
+  'YOUR\nCHANNEL',
+  'Your Name',
+  'Your role · @handle',
+  'CLIP TITLE HERE',
+  '0:00'
+]
+
+const READY_AS_IS = [
+  'BE RIGHT BACK',
+  'Grabbing a coffee — back in a few.',
+  'STARTING SOON',
+  'Stretch, grab water, settle in.',
+  'THANKS FOR HANGING OUT',
+  'See you next stream.',
+  'POG'
+]
+
+describe('sample text: stand-ins are flagged so Export can name them', () => {
+  it.each(ENTRIES.map((e) => [e.id, e] as const))('%s: every design-copy text is a sample, every other line is a hint or ready to post', (_id, e) => {
+    for (const l of e.doc.layers) {
+      expect(l.hint === true && l.sample === true, `${e.id} / "${l.name}" is both`).toBe(false)
+      if (l.type !== 'text') {
+        expect(l.sample, `${e.id} / "${l.name}"`).toBeUndefined()
+        continue
+      }
+      if (l.hint) continue
+      const where = `${e.id} / "${l.name}" ("${l.text}")`
+      expect(SAMPLE_TEXT.includes(l.text) || READY_AS_IS.includes(l.text), `${where} is unclassified`).toBe(true)
+      expect(l.sample === true, where).toBe(SAMPLE_TEXT.includes(l.text))
+    }
+  })
+})

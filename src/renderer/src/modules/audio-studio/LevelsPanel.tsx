@@ -1,4 +1,6 @@
+import { useState } from 'react'
 import type { CompressorPreset } from '@shared/audio'
+import { clampLufsTarget } from '@shared/audio'
 import { useAudioStore } from './state/audioStore'
 import { PanelHeader } from '../../components/PanelHeader'
 
@@ -40,6 +42,16 @@ export function lufsTargetToPresetId(target: number): string {
 export function LevelsPanel(): JSX.Element {
   const chain = useAudioStore((s) => s.chain)
   const patchChain = useAudioStore((s) => s.patchChain)
+  const endGesture = useAudioStore((s) => s.endGesture)
+  // What is being typed, kept as text until the box is left (T-111).
+  const [draft, setDraft] = useState<string | null>(null)
+
+  function commitDraft(): void {
+    if (draft === null) return
+    const next = clampLufsTarget(draft, chain.loudnormTargetLufs)
+    setDraft(null)
+    if (next !== chain.loudnormTargetLufs) patchChain({ loudnormTargetLufs: next })
+  }
 
   return (
     <div className="card p-4 flex flex-col gap-4">
@@ -51,6 +63,7 @@ export function LevelsPanel(): JSX.Element {
           {COMPRESSOR_OPTIONS.map((opt) => (
             <button
               key={opt.value}
+              aria-pressed={chain.compressor === opt.value}
               className={`px-2 py-1.5 rounded border ${
                 chain.compressor === opt.value
                   ? 'bg-accent text-bg-base border-accent'
@@ -73,13 +86,16 @@ export function LevelsPanel(): JSX.Element {
         <span>
           Even volume (target{' '}
           <input
-            type="number"
-            value={chain.loudnormTargetLufs}
-            onChange={(e) =>
-              patchChain({ loudnormTargetLufs: Number(e.target.value) || -16 })
-            }
+            type="text"
+            inputMode="decimal"
+            value={draft ?? String(chain.loudnormTargetLufs)}
+            onChange={(e) => setDraft(e.target.value)}
+            onBlur={commitDraft}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter') commitDraft()
+            }}
             onClick={(e) => e.stopPropagation()}
-            className="bg-bg-base rounded px-1 py-0.5 w-16 text-center font-mono disabled:opacity-50"
+            className="input px-1 py-0.5 w-16 text-center font-mono disabled:opacity-50"
             disabled={!chain.loudnorm}
             aria-label="Loudness target (LUFS)"
           />{' '}
@@ -94,7 +110,7 @@ export function LevelsPanel(): JSX.Element {
           <label className="flex items-center gap-2 text-xs -mt-2">
             <span className="text-ink-muted">Platform</span>
             <select
-              className="bg-bg-base rounded px-2 py-1 flex-1"
+              className="input px-2 py-1 flex-1"
               value={lufsTargetToPresetId(chain.loudnormTargetLufs)}
               onChange={(e) => {
                 const choice = e.target.value
@@ -115,8 +131,8 @@ export function LevelsPanel(): JSX.Element {
           </label>
           <p className="text-xs text-ink-dim -mt-2">
             Loudness target — how loud the finished audio is. −16 suits talking and podcasts;
-            −14 matches YouTube, Spotify, TikTok and Reels. imagii measures the whole file
-            first, so exports take a little longer.
+            −14 matches YouTube, Spotify, TikTok and Reels. Any number from −70 to −5 works.
+            imagii measures the whole file first, so exports take a little longer.
           </p>
         </>
       ) : null}
@@ -135,7 +151,11 @@ export function LevelsPanel(): JSX.Element {
           max={12}
           step={0.5}
           value={chain.gainDb}
-          onChange={(e) => patchChain({ gainDb: Number(e.target.value) })}
+          onChange={(e) => patchChain({ gainDb: Number(e.target.value) }, 'gain')}
+          // No onBlur: the slider losing focus blurs AFTER this one's first input,
+          // which split the next drag into two steps (T-78).
+          onPointerUp={() => endGesture()}
+          onKeyUp={() => endGesture()}
           className="w-full"
           // M11 fix (round 15)
           aria-label="Manual gain in decibels"

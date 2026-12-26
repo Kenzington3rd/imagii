@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { validateSearchResult } from './search'
+import { isHttpsUrl, validateSearchResult } from './search'
 
 // Round 17 phase-2 regression: every moodboard:addItem IPC call now passes
 // the renderer-supplied SearchResult through validateSearchResult before it
@@ -42,8 +42,17 @@ describe('validateSearchResult', () => {
     expect(() => validateSearchResult(bad)).toThrow()
   })
 
+  it.each([
+    'http://example.com/thumb.jpg',
+    'file:///C:/Windows/win.ini',
+    'data:image/png;base64,AAAA',
+    '//example.com/thumb.jpg'
+  ])('rejects a thumbnail that is not https: %s (T-110)', (thumbnail) => {
+    expect(() => validateSearchResult({ ...valid, thumbnail })).toThrow(/https/)
+  })
+
   it('rejects megabyte-sized URL payloads', () => {
-    const huge = 'x'.repeat(5_000)
+    const huge = `https://x/${'x'.repeat(5_000)}`
     expect(() => validateSearchResult({ ...valid, fullUrl: huge })).toThrow(/too long/)
     expect(() => validateSearchResult({ ...valid, thumbnail: huge })).toThrow(/too long/)
   })
@@ -58,5 +67,14 @@ describe('validateSearchResult', () => {
     expect(() =>
       validateSearchResult({ ...valid, source: 'x'.repeat(300) })
     ).toThrow(/too long/)
+  })
+})
+
+describe('isHttpsUrl (T-110)', () => {
+  it('admits only well-formed https addresses', () => {
+    expect(isHttpsUrl('https://tse1.mm.bing.net/th?id=1')).toBe(true)
+    for (const bad of ['http://x.example/a', 'file:///etc/passwd', 'data:,x', '//x.example/a', '']) {
+      expect(isHttpsUrl(bad)).toBe(false)
+    }
   })
 })

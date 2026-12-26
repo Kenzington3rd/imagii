@@ -1,10 +1,13 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type { KeyboardEvent } from 'react'
-import { computeCropBox, type CropBox } from '@shared/safeZone'
+import type { CustomPreset } from '@shared/customPresets'
+import { computeCropBox, shortFormPlatforms, type CropBox } from '@shared/safeZone'
+import { isStacked, reframeBoxes } from '@shared/reframeLayout'
 import { formatFps } from '@shared/units'
 import { playableDuration, useVideoStore } from './store/videoStore'
-import { CropControls, CropOverlay, type AspectMode } from './CropOverlay'
+import { CropControls, CropOverlay, ReframeBoxesOverlay, type AspectMode } from './CropOverlay'
 import { SafeZoneOverlay } from './SafeZoneOverlay'
+import { customPresetInfo, PLATFORM_INFO } from './presets'
 import { Icon } from '../../components/Icon'
 
 function formatTime(seconds: number): string {
@@ -80,6 +83,45 @@ function useVideoContentRect(
   return rect
 }
 
+/* The transport actions, shared by the Player's buttons and the studio-wide
+ * keys (VideoStudio), so a key and its button cannot do different things. */
+
+export function togglePlayback(v: HTMLVideoElement): void {
+  if (v.paused) void v.play()
+  else v.pause()
+}
+
+/** Move the playhead, held inside the file. */
+export function nudgeVideo(v: HTMLVideoElement, deltaSec: number): void {
+  // T-52: the media element's own duration is the ceiling, not ffprobe's.
+  // They are not the same number — the fixture probes at 2.000 s and decodes
+  // 2.020136 s — and clamping to the probe stopped every tail nudge ~20 ms
+  // short of the real end of the file.
+  const state = useVideoStore.getState()
+  const limit =
+    Number.isFinite(v.duration) && v.duration > 0
+      ? v.duration
+      : playableDuration(state.source, state.mediaDuration)
+  v.currentTime = Math.min(Math.max(0, v.currentTime + deltaSec), limit)
+}
+
+export function stepFrames(v: HTMLVideoElement, frames: number): void {
+  const fps = useVideoStore.getState().source?.probe.fps ?? 0
+  nudgeVideo(v, frames / (fps > 0 ? fps : 30))
+}
+
+export function setMarkerAt(v: HTMLVideoElement, which: 'in' | 'out'): void {
+  const state = useVideoStore.getState()
+  const id = state.selectedClipId
+  if (!id || !state.clips.some((c) => c.id === id)) return
+  if (which === 'in') state.setClipStart(id, v.currentTime)
+  else state.setClipEnd(id, v.currentTime)
+  // T-40: a keypress is the whole gesture. Both markers coalesce (they share
+  // setClipRange's machinery with the timeline drags), so without this a
+  // second I at a different playhead vanished into the first one's undo step.
+  state.endGesture()
+}
+
 interface PlayerProps {
   /** Publishes the <video> as it attaches and detaches. T-38: the output
    *  preview used to read it off a global during a render that happens
@@ -94,6 +136,12 @@ export function Player({ onVideoElement }: PlayerProps): JSX.Element | null {
   const setMediaDuration = useVideoStore((s) => s.setMediaDuration)
   const playable = useVideoStore((s) => playableDuration(s.source, s.mediaDuration))
   const videoRef = useRef<HTMLVideoElement | null>(null)
+  const selectedClip = useVideoStore((s) => s.clips.find((c) => c.id === s.selectedClipId))
+  const hasClip = selectedClip !== undefined
+  const customIds = selectedClip?.customPresetIds
+  const [customPresets, setCustomPresets] = useState<CustomPreset[]>([])
+  // The clip "Play clip" is playing; null for ordinary playback.
+  const playingClipRef = useRef<string | null>(null)
   const [videoEl, setVideoEl] = useState<HTMLVideoElement | null>(null)
   const [frameEl, setFrameEl] = useState<HTMLDivElement | null>(null)
   const [playing, setPlaying] = useState(false)
@@ -102,6 +150,13 @@ export function Player({ onVideoElement }: PlayerProps): JSX.Element | null {
   const [cropEnabled, setCropEnabled] = useState(false)
   const [cropAspect, setCropAspect] = useState<AspectMode>('free')
   const pictureRect = useVideoContentRect(videoEl, frameEl)
+
+  // T-133: a custom preset built on TikTok is a TikTok upload too.
+  useEffect(() => {
+    if (showSafeZones && customIds?.length) {
+      void window.api.video.listCustomPresets().then(setCustomPresets)
+    }
+  }, [showSafeZones, customIds])
 
   // Stable, so React attaches it once on mount instead of detaching and
   // reattaching on every render — an inline arrow is a new ref each render,
@@ -162,6 +217,8 @@ export function Player({ onVideoElement }: PlayerProps): JSX.Element | null {
         const request = state.seekRequest
         if (request === null || request === prev.seekRequest) return
         const v = videoRef.current
+        // Scrubbing somewhere else ends a "Play clip" run.
+        playingClipRef.current = null
         // The element clamps to its own duration, which is the authority —
         // see `nudge` below for why that is not the probe's number.
         if (v) v.currentTime = request.seconds
@@ -181,97 +238,63 @@ export function Player({ onVideoElement }: PlayerProps): JSX.Element | null {
   // it has published one, the probe's until then. A readout that topped out
   // 20 ms below where the playhead can go is the same lie in words.
   const duration = playable
+  // T-142: a stacked clip's vertical files are made from the two boxes.
+  const stackedBoxes =
+    selectedClip && isStacked(selectedClip)
+      ? reframeBoxes(selectedClip, source.probe.width, source.probe.height)
+      : null
 
   function togglePlay(): void {
-    const v = videoRef.current
-    if (!v) return
-    if (v.paused) {
-      void v.play()
-      setPlaying(true)
-    } else {
-      v.pause()
-      setPlaying(false)
-    }
-  }
-
-  function nudge(deltaSec: number): void {
-    const v = videoRef.current
-    if (!v) return
-    // T-52: the media element's own duration is the ceiling, not ffprobe's.
-    // They are not the same number — the fixture probes at 2.000 s and
-    // decodes 2.020136 s — and clamping to the probe stopped every tail nudge
-    // ~20 ms short of the real end of the file.
-    const limit = Number.isFinite(v.duration) && v.duration > 0 ? v.duration : duration
-    const next = Math.min(Math.max(0, v.currentTime + deltaSec), limit)
-    v.currentTime = next
+    if (videoRef.current) togglePlayback(videoRef.current)
   }
 
   function step(frames: number): void {
-    nudge(frames / fps)
+    if (videoRef.current) stepFrames(videoRef.current, frames)
   }
 
-  function setMarker(which: 'in' | 'out'): void {
+  /** Pause on the Out point of the clip being played, read fresh so a trim
+   *  made during playback is honoured. */
+  function stopAtClipOut(): void {
     const v = videoRef.current
-    if (!v) return
-    const state = useVideoStore.getState()
-    const id = state.selectedClipId
-    if (!id) return
-    const clip = state.clips.find((c) => c.id === id)
-    if (!clip) return
-    if (which === 'in') {
-      state.setClipStart(id, v.currentTime)
-    } else {
-      state.setClipEnd(id, v.currentTime)
-    }
-    // T-40: a keypress is the whole gesture. Both markers coalesce (they
-    // share setClipRange's machinery with the timeline drags), so without
-    // this a second I at a different playhead vanished into the first one's
-    // undo step.
-    state.endGesture()
+    const id = playingClipRef.current
+    if (!v || !id) return
+    const clip = useVideoStore.getState().clips.find((c) => c.id === id)
+    if (clip && v.currentTime < clip.endSec) return
+    playingClipRef.current = null
+    v.pause()
+    if (clip) v.currentTime = clip.endSec
   }
 
+  function playClip(): void {
+    const v = videoRef.current
+    const state = useVideoStore.getState()
+    const clip = state.clips.find((c) => c.id === state.selectedClipId)
+    if (!v || !clip) return
+    playingClipRef.current = clip.id
+    v.currentTime = clip.startSec
+    void v.play()
+    // `timeupdate` fires about four times a second; watching each presented
+    // frame stops on the Out point rather than a quarter second past it.
+    const watch = (): void => {
+      stopAtClipOut()
+      if (playingClipRef.current) v.requestVideoFrameCallback(watch)
+    }
+    v.requestVideoFrameCallback(watch)
+  }
+
+  // Space, I, O and the frame keys are studio-wide (VideoStudio). The arrows
+  // stay here: elsewhere on the page they move sliders and menus.
   function onKeyDown(e: KeyboardEvent<HTMLDivElement>): void {
     const tag = (e.target as HTMLElement).tagName
-    // A control that owns the key gets it, and the studio shortcut stands
-    // down. Text fields own every key. A BUTTON owns Space and only Space:
-    // Space is how a keyboard user clicks one, so a Space that reached the
-    // transport from a focused crop preset both moved the video and (with
-    // `preventDefault` below) fought the button's own activation (T-63) —
-    // while `,`, `.`, the arrows and I/O carry no meaning for a button and
-    // stay available from anywhere in the column, which is what makes them
-    // feel global inside the player.
     if (tag === 'INPUT' || tag === 'TEXTAREA') return
-    if (tag === 'BUTTON' && e.key === ' ') return
     switch (e.key) {
-      case ' ':
-        e.preventDefault()
-        togglePlay()
-        break
       case 'ArrowLeft':
         e.preventDefault()
-        nudge(-0.1)
+        if (videoRef.current) nudgeVideo(videoRef.current, -0.1)
         break
       case 'ArrowRight':
         e.preventDefault()
-        nudge(0.1)
-        break
-      case ',':
-        e.preventDefault()
-        step(-1)
-        break
-      case '.':
-        e.preventDefault()
-        step(1)
-        break
-      case 'i':
-      case 'I':
-        e.preventDefault()
-        setMarker('in')
-        break
-      case 'o':
-      case 'O':
-        e.preventDefault()
-        setMarker('out')
+        if (videoRef.current) nudgeVideo(videoRef.current, 0.1)
         break
       default:
     }
@@ -279,7 +302,9 @@ export function Player({ onVideoElement }: PlayerProps): JSX.Element | null {
 
   return (
     <div
-      className="flex flex-col gap-3 outline-none focus:ring-2 focus:ring-accent"
+      className="flex flex-col gap-3"
+      role="group"
+      aria-label="Video preview"
       tabIndex={0}
       onKeyDown={onKeyDown}
     >
@@ -292,7 +317,7 @@ export function Player({ onVideoElement }: PlayerProps): JSX.Element | null {
 
       <div
         ref={setFrameEl}
-        className="relative bg-black rounded-xl overflow-hidden flex items-center justify-center"
+        className="relative bg-bg-base rounded-xl overflow-hidden flex items-center justify-center"
       >
         <video
           ref={attachVideo}
@@ -308,19 +333,34 @@ export function Player({ onVideoElement }: PlayerProps): JSX.Element | null {
             const t = e.currentTarget.currentTime
             setTime(t)
             setCurrentTime(t)
+            stopAtClipOut()
           }}
           onPlay={() => setPlaying(true)}
-          onPause={() => setPlaying(false)}
+          onPause={() => {
+            setPlaying(false)
+            playingClipRef.current = null
+          }}
           onEnded={() => setPlaying(false)}
           controls={false}
         />
         {cropEnabled ? <CropOverlay rect={pictureRect} aspect={cropAspect} /> : null}
+        <ReframeBoxesOverlay rect={pictureRect} />
         <SafeZoneOverlay
           rect={pictureRect}
           show={showSafeZones}
           ratios={['9:16', '1:1', '4:5']}
+          crop={selectedClip?.cropRect}
+          stackedBoxes={stackedBoxes}
+          platforms={shortFormPlatforms([
+            ...(selectedClip?.selectedPresets ?? []).map((id) => PLATFORM_INFO[id]),
+            ...customPresets.filter((p) => customIds?.includes(p.id)).map(customPresetInfo)
+          ])}
         />
       </div>
+
+      {showSafeZones && stackedBoxes ? (
+        <p className="text-xs text-ink-muted">Guides follow the Facecam over gameplay layout</p>
+      ) : null}
 
       <div className="flex items-center gap-3 text-sm">
         <button
@@ -330,6 +370,19 @@ export function Player({ onVideoElement }: PlayerProps): JSX.Element | null {
           aria-label={playing ? 'Pause' : 'Play'}
         >
           <Icon name={playing ? 'pause' : 'play'} size={16} />
+        </button>
+        <button
+          className="btn-ghost px-3 py-2 inline-flex items-center gap-1.5"
+          onClick={(e) => {
+            // After a mouse click, hand Space back to play/pause; left
+            // focused, the button would take it and restart the clip.
+            if (e.detail > 0) e.currentTarget.blur()
+            playClip()
+          }}
+          disabled={!hasClip}
+          title="Play the selected clip from In to Out"
+        >
+          <Icon name="play" size={15} /> Play clip
         </button>
         <button
           className="btn-ghost px-3 py-2 inline-flex items-center gap-1.5"

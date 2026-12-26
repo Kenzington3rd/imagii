@@ -1,5 +1,12 @@
 import { Toaster } from 'react-hot-toast'
-import { BG_ELEVATED, INK_BASE, INK_DIM, withAlpha } from '../styles/tokens'
+import {
+  BG_ELEVATED,
+  DANGER_STRONG,
+  INK_BASE,
+  INK_DIM,
+  OK_STRONG,
+  withAlpha
+} from '../styles/tokens'
 
 /**
  * What every toast card is styled with. Exported so the unit test can read the
@@ -34,5 +41,15 @@ export const TOAST_STYLE = {
  * the `bg-elevated` / `ink-base` / `ink-dim` design tokens.
  */
 export function AppToaster(): JSX.Element {
-  return <Toaster position="bottom-center" toastOptions={{ style: TOAST_STYLE }} />
+  return (
+    <Toaster
+      position="bottom-center"
+      toastOptions={{
+        style: TOAST_STYLE,
+        // T-116: the library's own icons are its green and red, not ours.
+        success: { iconTheme: { primary: OK_STRONG, secondary: BG_ELEVATED } },
+        error: { iconTheme: { primary: DANGER_STRONG, secondary: BG_ELEVATED } }
+      }}
+    />
+  )
 }

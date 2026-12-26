@@ -10,16 +10,12 @@ import { CAPTIONS_DIR_NAME, shiftedSrtPath } from '../shared/captions'
 const { STALE_THRESHOLD_MS, TEMP_SUBDIRS, setUserDataDirForTest } = __testing__
 
 /**
- * T-67: every family the function SCANS, not just the two this file writes
- * to. `pruneStaleTempFiles` also scans imagii-import, and `npm run test:media`
- * can leave a partial there (the linux mpegts pin crashes the convert child
- * mid-write), so "handles a missing tempdir gracefully" — an exact
- * `scanned === 0` — went red purely because another suite had run first.
- * Deriving the list from `TEMP_SUBDIRS` means a family added to the function
- * later is isolated here on the same commit rather than the next red run.
+ * T-67: every family the function SCANS. Deriving the list from
+ * `TEMP_SUBDIRS` means a family added to the function later is isolated here
+ * on the same commit rather than the next red run.
  */
 const SCANNED_DIRS = TEMP_SUBDIRS.map((name) => path.join(tmpdir(), name))
-const AUDIO_DIR = path.join(tmpdir(), 'imagii-audio')
+const CONCAT_DIR = path.join(tmpdir(), 'imagii-concat')
 
 async function setMtime(filePath: string, ageMs: number): Promise<void> {
   const t = (Date.now() - ageMs) / 1000
@@ -45,15 +41,24 @@ describe('pruneStaleTempFiles', () => {
 
   afterEach(clearScannedDirs)
 
+  it('leaves import and extracted-audio files alone — projects point at them (T-115)', async () => {
+    const old = STALE_THRESHOLD_MS + 60_000
+    const wav = await makeFile(path.join(tmpdir(), 'imagii-audio'), 'aB3.wav', old)
+    const mp4 = await makeFile(path.join(tmpdir(), 'imagii-import'), 'vod-x.mp4', old)
+    await pruneStaleTempFiles()
+    expect(existsSync(wav), wav).toBe(true)
+    expect(existsSync(mp4), mp4).toBe(true)
+  })
+
   it('removes files older than the staleness threshold', async () => {
-    const oldFile = await makeFile(AUDIO_DIR, 'old.wav', STALE_THRESHOLD_MS + 60_000)
+    const oldFile = await makeFile(CONCAT_DIR, 'old.wav', STALE_THRESHOLD_MS + 60_000)
     const result = await pruneStaleTempFiles()
     expect(existsSync(oldFile)).toBe(false)
     expect(result.removed).toBeGreaterThanOrEqual(1)
   })
 
   it('preserves recent files', async () => {
-    const fresh = await makeFile(AUDIO_DIR, 'fresh.wav', 60_000) // 1 minute old
+    const fresh = await makeFile(CONCAT_DIR, 'fresh.wav', 60_000) // 1 minute old
     const result = await pruneStaleTempFiles()
     expect(existsSync(fresh)).toBe(true)
     expect(result.scanned).toBeGreaterThanOrEqual(1)
@@ -80,7 +85,7 @@ describe('pruneStaleTempFiles', () => {
   })
 
   it('works with caller-supplied "now" for deterministic tests', async () => {
-    const file = await makeFile(AUDIO_DIR, 'mid.wav', 0) // brand new
+    const file = await makeFile(CONCAT_DIR, 'mid.wav', 0) // brand new
     // Pretend "now" is 1 hour in the future of file's mtime — still under
     // the 6-hour threshold so the file should survive.
     const result = await pruneStaleTempFiles(Date.now() + 60 * 60 * 1000)

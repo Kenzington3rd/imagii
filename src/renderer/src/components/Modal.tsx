@@ -1,4 +1,5 @@
 import { useEffect, useId, useRef, type ReactNode } from 'react'
+import { createPortal } from 'react-dom'
 import { useFocusTrap } from '../hooks/useFocusTrap'
 
 interface ModalProps {
@@ -35,28 +36,17 @@ interface ModalProps {
  */
 
 /**
- * T-68: how many Modals are open right now.
- *
- * A studio's window-level hotkeys (Delete, the tool letters, Ctrl+Z) guarded
- * only INPUT/TEXTAREA, so with the Variants or Templates dialog up, Delete
- * removed the layer BEHIND the scrim and R/O/L/P retargeted a canvas the user
- * could not see. A modal is a claim over the whole window, and the least
- * fragile way to state that is the component that owns the claim: a counter,
- * not a DOM query (`[role="dialog"]` would also match a dialog rendered by
- * something that is not a Modal, and would go stale between a render and the
- * keydown that reads it). A counter rather than a boolean because T-72's
- * HotkeyOverlay needs to subtract its own claim (see openModalCount below),
- * and because no Modal stacks over another today (the T-73 audit found none —
- * the only real stack is a Modal over the tutorial coachmark, which is not a
- * Modal) but the first one that does must not un-guard the window when the
- * inner one closes.
+ * How many Modals are open. Counted for the `?` overlay (T-72), which must
+ * not stack over someone else's dialog but has to stay live over the tutorial
+ * coachmark, which is not a Modal. Studio hotkeys ask `hasDialogClaim` in
+ * `hooks/useFocusTrap.ts` instead, which counts the coachmark too (T-75).
  */
 let openModals = 0
 
 /**
  * How many `<Modal>`s are open right now.
  *
- * T-72: exposed alongside the boolean because HotkeyOverlay is BOTH a
+ * T-72: a count rather than a boolean because HotkeyOverlay is BOTH a
  * window-level key handler and a Modal. "Is any modal open" is the wrong
  * question for it — once it is up, one of the open modals is its own, and a
  * blanket guard would leave `?` unable to close the overlay it opened. The
@@ -65,11 +55,6 @@ let openModals = 0
  */
 export function openModalCount(): number {
   return openModals
-}
-
-/** Is any `<Modal>` open? Read at event time by window-level key handlers. */
-export function isModalOpen(): boolean {
-  return openModalCount() > 0
 }
 
 export function Modal({
@@ -126,9 +111,10 @@ export function Modal({
   // open one the other way round), so the dialog that owns Escape is also the
   // dialog on top of the screen — the shortcuts overlay `?` raises over a
   // coachmark is clickable rather than dimmed underneath it.
-  return (
+  // T-77: portaled out of #root, which is inert while a dialog is open.
+  return createPortal(
     <div
-      className="fixed inset-0 z-[1200] bg-black/70 flex items-center justify-center p-6"
+      className="fixed inset-0 z-[1200] bg-bg-base/70 flex items-center justify-center p-6"
       onClick={() => {
         if (closeOnScrimClick) onClose()
       }}
@@ -141,6 +127,8 @@ export function Modal({
         className={`bg-bg-elevated border border-ink-dim/40 rounded-xl shadow-2xl outline-none ${className}`}
         onClick={(e) => e.stopPropagation()}
       >
+        {/* T-116: the dialog's ONE heading. Content that shows the title to
+            the eye marks that copy aria-hidden instead of adding a second. */}
         {title ? (
           <h2 id={titleId} className="sr-only">
             {title}
@@ -148,6 +136,7 @@ export function Modal({
         ) : null}
         {children}
       </div>
-    </div>
+    </div>,
+    document.body
   )
 }

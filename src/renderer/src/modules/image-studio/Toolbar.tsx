@@ -44,6 +44,7 @@ export function Toolbar(): JSX.Element {
         {TOOLS.filter((t) => t.advanced !== true || showAdvanced).map((t) => (
           <button
             key={t.id}
+            aria-pressed={tool === t.id}
             className={`px-3 py-1.5 text-sm rounded ${
               tool === t.id ? 'bg-accent text-bg-base' : 'hover:bg-bg-hover'
             }`}
@@ -89,7 +90,7 @@ export function Toolbar(): JSX.Element {
         max={200}
         value={gridSize}
         onChange={(e) => setGridSize(Number(e.target.value) || 2)}
-        className="bg-bg-base rounded px-2 py-1 w-16 text-sm"
+        className="input px-2 py-1 w-16 text-sm"
         title="Grid size (px)"
         // M11 fix (round 15): bare title doesn't show on the spinner — give AT
         // a real accessible name.

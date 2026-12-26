@@ -1,6 +1,6 @@
-import { ipcMain, desktopCapturer, dialog, BrowserWindow, app } from 'electron'
-import { writeFile, mkdir, unlink } from 'node:fs/promises'
-import { existsSync, createWriteStream, unlinkSync, type WriteStream } from 'node:fs'
+import { ipcMain, desktopCapturer, dialog, BrowserWindow, app, globalShortcut } from 'electron'
+import { mkdir, stat, unlink } from 'node:fs/promises'
+import { createWriteStream, unlinkSync, writeFileSync, type WriteStream } from 'node:fs'
 import path from 'node:path'
 import { nanoid } from 'nanoid'
 import {
@@ -9,21 +9,66 @@ import {
   ConvertCancelledError,
   ConvertFailedError
 } from '../ffmpeg/convert'
+import { remuxWebm, cancelRemuxes } from '../ffmpeg/remux'
+import { uniqueOutputPath } from '../ffmpeg/paths'
+import {
+  isRecordingName,
+  moveRecording,
+  newestRecording,
+  readMarkers,
+  recordingFile,
+  renameRecording,
+  writeMarkers
+} from '../recordings'
+import { getSetting } from '../store'
+import type { SettingsKey } from '../../shared/api'
 import type {
+  RecordingFile,
   RecordingFinalizeSpec,
+  RecordingHotkey,
+  RecordingHotkeys,
   RecordingResult,
-  RecordingSource,
-  RecordingSpec
+  RecordingSaveCancelled,
+  RecordingSource
 } from '../../shared/workspace'
 import {
   assertNonEmptyString,
   assertFiniteNonNeg,
   assertPlainObject
 } from '../../shared/validators'
+import { assertSafeAbsolutePath, isSafeAbsolutePath } from '../../shared/pathSafety'
 import { assert } from '../../shared/assert'
+import { DEFAULT_HOTKEYS, markersPath, serializeMarkers } from '../../shared/markers'
 
 function recordingsDir(): string {
   return path.join(app.getPath('userData'), 'recordings')
+}
+
+/** T-130: where Stop saves to. Not the temp spool above. */
+function outputDir(): string {
+  const chosen = getSetting<string>('recordings.outputDir')
+  return chosen && isSafeAbsolutePath(chosen)
+    ? path.resolve(chosen)
+    : path.join(app.getPath('videos'), 'imagii')
+}
+
+/** Recordings this run wrote or moved, wherever they are now. */
+const writtenPaths = new Set<string>()
+
+/** Rename and move take a path from the renderer: only a recording of ours. */
+function assertOurRecording(p: unknown, channel: string): asserts p is string {
+  assertSafeAbsolutePath(p, `${channel} path`)
+  assert(
+    isRecordingName(p) &&
+      (writtenPaths.has(path.resolve(p)) || path.dirname(path.resolve(p)) === outputDir()),
+    `${channel} path is not a recording`
+  )
+}
+
+function mainWindow(): BrowserWindow {
+  const win = BrowserWindow.getFocusedWindow() ?? BrowserWindow.getAllWindows()[0]
+  if (!win) throw new Error('no window to show the save dialog in')
+  return win
 }
 
 // Round 18 H1: streaming save path. The renderer used to buffer every
@@ -39,8 +84,13 @@ function recordingsDir(): string {
 // same recordings dir the buffered path uses; appendChunk(id, bytes)
 // appends in call order (the renderer serializes its sends, and a single
 // WriteStream preserves write ordering anyway); finalize(id, spec) closes
-// the stream then runs the SAME save-dialog + convert/copy logic as the
-// legacy `recording:save`; abandon(id) reaps the partial temp file.
+// the stream then converts/remuxes into the recordings folder (T-130), or
+// into the path from the save dialog ("Save as…").
+//
+// T-108: a session outlives its stream. The temp file is the only copy of the
+// take, so it (and the session that names it) stays until a save succeeds or
+// the user explicitly discards — a failed or cancelled save leaves finalize
+// callable again, and abandon(id) is the Discard.
 interface RecordingStreamSession {
   tempPath: string
   stream: WriteStream
@@ -49,6 +99,15 @@ interface RecordingStreamSession {
   error: Error | null
   /** Set when finalize/abandon starts — later appends must reject. */
   closed: boolean
+  /** The write stream has been flushed (or had already failed). */
+  ended: boolean
+  /** A save (dialog or ffmpeg) is running right now. */
+  saving: boolean
+  /** The new file an auto-save is writing, so a quit leaves no half of it. */
+  writing?: string
+  /** T-132: when the take began, and the marker times in seconds from it. */
+  startedAt: number
+  markers: number[]
 }
 
 const streamSessions = new Map<string, RecordingStreamSession>()
@@ -72,14 +131,68 @@ function toBuffer(chunk: ArrayBuffer | ArrayBufferView): Buffer {
     : Buffer.from(chunk.buffer, chunk.byteOffset, chunk.byteLength)
 }
 
+/** T-132: the global keys, held only while a recording runs. */
+let armed: { id: string; keys: string[] } | null = null
+
+/** A held key repeats; presses closer together than this are one marker. */
+const MARKER_REPEAT_SEC = 1
+
+/** Give the keys back to the rest of the computer. `id` limits it to one take. */
+export function releaseRecordingHotkeys(id?: string): void {
+  if (!armed || (id !== undefined && armed.id !== id)) return
+  for (const key of armed.keys) globalShortcut.unregister(key)
+  armed = null
+}
+
+function bindHotkeys(id: string, session: RecordingStreamSession): RecordingHotkeys {
+  releaseRecordingHotkeys()
+  const keys: string[] = []
+  const bind = (setting: SettingsKey, fallback: string, action: () => void): RecordingHotkey => {
+    const key = getSetting<string>(setting) || fallback
+    let ok = false
+    try {
+      ok = globalShortcut.register(key, action)
+    } catch (err) {
+      console.warn(`[recording] hotkey ${key} not registered:`, err)
+    }
+    if (ok) keys.push(key)
+    return { key, ok }
+  }
+  const hotkeys = {
+    // The renderer owns the MediaRecorder, so it does the stopping.
+    stop: bind('hotkeys.stopRecording', DEFAULT_HOTKEYS.stop, () => {
+      mainWindow().webContents.send('recording:hotkeyStop')
+    }),
+    marker: bind('hotkeys.marker', DEFAULT_HOTKEYS.marker, () => {
+      const at = Math.round((Date.now() - session.startedAt) / 100) / 10
+      const last = session.markers[session.markers.length - 1]
+      if (session.closed || (last !== undefined && at - last < MARKER_REPEAT_SEC)) return
+      session.markers.push(at)
+      mainWindow().webContents.send('recording:markerAdded', session.markers.length)
+    })
+  }
+  armed = { id, keys }
+  return hotkeys
+}
+
 /**
- * Round 18: before-quit sweep for the streaming path — destroy any open
- * write stream and unlink its partial temp file so a quit mid-recording
- * (or a renderer crash that orphaned a session) doesn't leave multi-GB
- * .webm partials accumulating under userData/recordings. Same contract
- * as the cancelAll* family in main/index.ts's before-quit hook.
+ * T-108: is there a take that quitting would destroy? A session exists from
+ * begin until the take is saved or discarded, so this covers recording,
+ * converting, the save dialog, and a take still waiting after any of those.
+ */
+export function hasLiveRecording(): boolean {
+  return streamSessions.size > 0
+}
+
+/**
+ * Throw every live take away: kill its ffmpeg child, destroy its write stream
+ * and unlink its temp file. Only reached once the user has agreed to quit
+ * (or there is nothing to reap).
  */
 export function abandonAllRecordingStreams(): void {
+  releaseRecordingHotkeys()
+  cancelRecordingConvert()
+  cancelRemuxes()
   for (const [, session] of streamSessions) {
     try {
       session.closed = true
@@ -92,123 +205,171 @@ export function abandonAllRecordingStreams(): void {
     } catch {
       /* ignore */
     }
+    try {
+      if (session.writing) unlinkSync(session.writing)
+    } catch {
+      /* not created yet */
+    }
   }
   streamSessions.clear()
 }
 
 /**
- * T-59: what the user is told when the convert crashes. Everything ffmpeg
- * says about itself — the argv, the stderr tail, the words "convert-to-mp4"
- * — is main-process detail; what crosses the IPC is the studio's own
- * sentence, naming what failed, what happened to the take, and the one
- * setting that gets them a file anyway ("Convert to MP4 after recording" in
- * the Record panel). The exit code rides along because it is the one piece
- * of ffmpeg vocabulary worth a bug report.
+ * T-109: the renderer that owned these takes has crashed. The reloaded one does
+ * not know their ids, so let go of them without deleting: each file is flushed
+ * and stays on disk, and quitting no longer offers to discard it. A save already
+ * running is left to finish. Returns the paths that hold footage.
  */
-export function recordingConvertFailureMessage(err: unknown): string {
-  const detail =
-    err instanceof ConvertFailedError
-      ? err.code !== null
-        ? ` (ffmpeg exit code ${err.code})`
-        : err.signal !== null
-          ? ` (ffmpeg stopped on ${err.signal})`
-          : ''
-      : ''
-  return (
-    `Converting the recording to MP4 failed${detail}. Nothing was saved — ` +
-    'try again, or untick "Convert to MP4 after recording" to keep the WebM.'
-  )
+export function releaseRecordingStreams(): string[] {
+  releaseRecordingHotkeys()
+  const kept: string[] = []
+  for (const [id, session] of streamSessions) {
+    if (session.saving) continue
+    session.closed = true
+    streamSessions.delete(id)
+    if (session.bytesWritten > 0) {
+      kept.push(session.tempPath)
+      if (session.markers.length) {
+        try {
+          writeFileSync(markersPath(session.tempPath), serializeMarkers(session.markers))
+        } catch (err) {
+          console.warn('[recording] could not keep the markers:', err)
+        }
+      }
+      if (!session.ended) session.stream.end()
+      continue
+    }
+    const drop = (): void => void unlink(session.tempPath).catch(() => undefined)
+    if (session.ended) drop()
+    else session.stream.end(drop)
+  }
+  return kept
 }
 
 /**
- * Shared tail of both save paths: given a fully-written temp .webm, show
- * the save dialog, convert/copy to the chosen location, and reap the temp
- * file no matter which branch ran. Extracted verbatim from the legacy
- * `recording:save` handler (round 15 M1 leak guard preserved) so the
- * streaming `recording:finalize` produces byte-identical behavior.
+ * T-108: the native confirm in front of the window's X and app quit. True
+ * means go ahead (nothing to lose, or the user chose Quit, in which case the
+ * take is discarded here so no later hook asks again). "Keep recording" is
+ * the default and what Esc picks.
+ */
+export function confirmDiscardForQuit(win: BrowserWindow | null): boolean {
+  if (!hasLiveRecording()) return true
+  const options = {
+    type: 'warning' as const,
+    title: 'imagii',
+    message: 'A recording is in progress. Quit and discard it?',
+    buttons: ['Quit', 'Keep recording'],
+    defaultId: 1,
+    cancelId: 1
+  }
+  const choice =
+    win && !win.isDestroyed()
+      ? dialog.showMessageBoxSync(win, options)
+      : dialog.showMessageBoxSync(options)
+  if (choice !== 0) return false
+  abandonAllRecordingStreams()
+  return true
+}
+
+/**
+ * T-59/T-108: what the user is told when a save fails. ffmpeg's argv and
+ * stderr stay in the main-process log; what crosses the IPC is what happened,
+ * where the take is, and what to do next. The exit code rides along because
+ * it is the one piece of ffmpeg vocabulary worth a bug report.
+ */
+export function recordingSaveFailureMessage(err: unknown, keptPath: string): string {
+  const raw = err instanceof ConvertFailedError ? err.stderrTail : String(err)
+  let reason = 'the file could not be written'
+  let next = ' Retry, or use "Save as…" to pick another folder.'
+  if (/ENOSPC|no space left on device/i.test(raw)) {
+    reason = 'your disk is full'
+    next = ' Free up some space, then Retry, or use "Save as…" to pick another drive.'
+  } else if (/no such file or directory|ENOTDIR|not a directory/i.test(raw)) {
+    reason = "that folder isn't there"
+  } else if (/EACCES|EPERM|EBUSY|permission denied/i.test(raw)) {
+    reason = 'Windows blocked access to that folder'
+  } else if (err instanceof ConvertFailedError) {
+    reason =
+      'converting to MP4 failed' +
+      (err.code !== null
+        ? `, ffmpeg exit code ${err.code}`
+        : err.signal !== null
+          ? `, ffmpeg stopped on ${err.signal}`
+          : '')
+    next = ' Retry, or untick "Convert to MP4" to keep it as WebM.'
+  }
+  return `Couldn't save the recording (${reason}). The take is safe at ${keptPath}.${next}`
+}
+
+/**
+ * The save itself: pick the path (the recordings folder, or the dialog for
+ * "Save as…"), then convert or remux into it. Never
+ * touches the temp file — the caller reaps it only on a result (saved) or a
+ * null (the user discarded mid-convert). `{ canceled: true }` is a closed
+ * dialog: nothing saved, nothing thrown away.
  */
 async function promoteTempWebm(
   win: BrowserWindow,
-  tempPath: string,
+  session: RecordingStreamSession,
   spec: RecordingFinalizeSpec
-): Promise<RecordingResult | null> {
-  try {
-    const baseName = spec.filename.replace(/\.(webm|mp4)$/i, '')
-    const targetExt = spec.convertToMp4 ? 'mp4' : 'webm'
+): Promise<RecordingResult | RecordingSaveCancelled | null> {
+  const { tempPath } = session
+  const baseName = spec.filename.replace(/\.(webm|mp4)$/i, '')
+  const targetExt = spec.convertToMp4 ? 'mp4' : 'webm'
 
-    // T-88: Cancel here throws the take away (the stream is already closed and
-    // the temp file is reaped below) — the title says so, because "Save
-    // recording" with a Cancel button reads as "not now", not "gone".
+  let outputPath: string
+  if (spec.mode === 'auto') {
+    const dir = outputDir()
+    await mkdir(dir, { recursive: true })
+    outputPath = await uniqueOutputPath(dir, `${baseName}.${targetExt}`)
+    // Only ever a name that was free: never a file the user already had.
+    session.writing = outputPath
+  } else {
     const result = await dialog.showSaveDialog(win, {
-      title: 'Save recording (Cancel discards it)',
-      defaultPath: `${baseName}.${targetExt}`,
+      title: 'Save recording',
+      defaultPath: path.join(outputDir(), `${baseName}.${targetExt}`),
       filters: [
         spec.convertToMp4
           ? { name: 'MP4 video', extensions: ['mp4'] }
           : { name: 'WebM video', extensions: ['webm'] }
       ]
     })
-    if (result.canceled || !result.filePath) {
-      return null
-    }
-
-    const outputPath = result.filePath
+    if (result.canceled || !result.filePath) return { canceled: true }
+    outputPath = result.filePath
+  }
+  // ffmpeg cannot read and write one file, and the cleanup below would then
+  // delete the take.
+  if (path.resolve(outputPath) === path.resolve(tempPath)) {
+    throw new Error('recording output path is the kept temp file')
+  }
+  try {
     if (spec.convertToMp4) {
-      try {
-        await convertToMp4('recording', tempPath, outputPath, (info) => {
-          win.webContents.send('recording:progress', info)
-        })
-      } catch (err) {
-        // T-44: "Discard recording" kills the convert child, and the kill
-        // used to travel up as a rejected IPC — the user asked to throw the
-        // take away and got a SIGKILL crash report, plus a half-written
-        // .mp4 left at the name they picked in the save dialog (ffmpeg
-        // never reached the moov atom, so no player can open it). A
-        // deliberate cancel reaps that output and returns the same "nothing
-        // was saved" null the cancelled save dialog returns, which the
-        // renderer already renders as the calm "Recording discarded."
-        // Everything else is a real failure and still throws.
-        //
-        // T-59: and a crash is not a reason to keep the wreckage. ffmpeg
-        // dies with the same half-written mp4 at the same chosen path
-        // whether we asked it to stop or not — unplayable either way — so
-        // the reaping is common to both branches. What differs is the
-        // answer: a crash still fails, in a sentence the user can act on.
-        // The raw exit code and stderr stay in the main-process log, where
-        // a bug report can find them; the toast gets the plain-language
-        // version (raw IPC text reaching the user is the T-30 disease).
-        try {
-          await unlink(outputPath)
-        } catch {
-          /* never created, or already gone */
-        }
-        if (err instanceof ConvertCancelledError) return null
-        console.error('[recording] convert failed:', err)
-        throw new Error(recordingConvertFailureMessage(err))
-      }
+      await convertToMp4('recording', tempPath, outputPath, (info) => {
+        win.webContents.send('recording:progress', info)
+      })
     } else {
-      const fs = await import('node:fs/promises')
-      await fs.copyFile(tempPath, outputPath)
+      await remuxWebm(tempPath, outputPath)
     }
-
-    const sizeBytes = existsSync(outputPath)
-      ? (await (await import('node:fs/promises')).stat(outputPath)).size
-      : 0
-
-    return {
-      outputPath,
-      sizeBytes,
-      format: spec.convertToMp4 ? 'mp4' : 'webm',
-      durationMs: spec.durationMs ?? 0
-    }
-  } finally {
-    // Cleanup is best-effort and idempotent. Ignore ENOENT since some
-    // branches already removed the temp file (e.g. successful path).
+  } catch (err) {
+    // T-44/T-59: a killed or crashed ffmpeg leaves an unplayable file at the
+    // name the user picked. Reap it either way; only a real failure throws.
     try {
-      await unlink(tempPath)
+      await unlink(outputPath)
     } catch {
-      /* ignore */
+      /* never created, or already gone */
     }
+    if (err instanceof ConvertCancelledError) return null
+    throw err
+  } finally {
+    session.writing = undefined
+  }
+
+  writtenPaths.add(path.resolve(outputPath))
+  return {
+    outputPath,
+    sizeBytes: (await stat(outputPath)).size,
+    format: targetExt,
+    durationMs: spec.durationMs ?? 0
   }
 }
 
@@ -233,6 +394,26 @@ export function cancelRecordingConvert(): boolean {
   return cancelConverts('recording')
 }
 
+/** Forget a session and remove its temp file: saved, or thrown away. */
+async function discardSession(id: string, session: RecordingStreamSession): Promise<void> {
+  releaseRecordingHotkeys(id)
+  session.closed = true
+  streamSessions.delete(id)
+  // destroy() discards buffered writes, and the file must be closed before
+  // unlink can succeed on Windows.
+  if (!session.stream.closed) {
+    await new Promise<void>((resolve) => {
+      session.stream.once('close', () => resolve())
+      session.stream.destroy()
+    })
+  }
+  try {
+    await unlink(session.tempPath)
+  } catch {
+    /* already gone */
+  }
+}
+
 export function registerRecordingIpc(): void {
   ipcMain.handle('recording:listSources', async (): Promise<RecordingSource[]> => {
     const sources = await desktopCapturer.getSources({
@@ -248,51 +429,11 @@ export function registerRecordingIpc(): void {
     }))
   })
 
-  ipcMain.handle(
-    'recording:save',
-    async (_e, spec: RecordingSpec): Promise<RecordingResult | null> => {
-      assertPlainObject(spec, 'recording:save spec')
-      assertNonEmptyString(spec.filename, 'spec.filename')
-      assert(
-        spec.webmBytes instanceof ArrayBuffer || ArrayBuffer.isView(spec.webmBytes),
-        'spec.webmBytes must be an ArrayBuffer or typed array'
-      )
-      const byteLen =
-        spec.webmBytes instanceof ArrayBuffer
-          ? spec.webmBytes.byteLength
-          : (spec.webmBytes as ArrayBufferView).byteLength
-      assert(byteLen > 0, 'spec.webmBytes must not be empty')
-      if (spec.durationMs !== undefined) {
-        assertFiniteNonNeg(spec.durationMs, 'spec.durationMs')
-      }
-      const win = BrowserWindow.getFocusedWindow() ?? BrowserWindow.getAllWindows()[0]
-      if (!win) return null
-
-      await mkdir(recordingsDir(), { recursive: true })
-      const tempName = `${nanoid(10)}.webm`
-      const tempPath = path.join(recordingsDir(), tempName)
-      const webmBuffer = Buffer.from(spec.webmBytes)
-      await writeFile(tempPath, webmBuffer)
-
-      // M1 fix (round 15): promoteTempWebm wraps everything after the temp
-      // write in try/finally so the WebM is always reaped, regardless of
-      // which branch threw (dialog explosion, conversion failure, cancel).
-      // Round 18 H1: body extracted into promoteTempWebm, shared with the
-      // streaming recording:finalize path.
-      return promoteTempWebm(win, tempPath, {
-        filename: spec.filename,
-        durationMs: spec.durationMs,
-        convertToMp4: spec.convertToMp4
-      })
-    }
-  )
-
   // -------------------------------------------------------------------
   // Round 18 H1: streaming save protocol — see the comment block above
-  // RecordingStreamSession for the why. The legacy recording:save stays
-  // registered for compatibility.
+  // RecordingStreamSession for the why.
   // -------------------------------------------------------------------
-  ipcMain.handle('recording:begin', async (): Promise<{ id: string }> => {
+  ipcMain.handle('recording:begin', async () => {
     assert(
       streamSessions.size < MAX_STREAM_SESSIONS,
       'recording:begin too many open sessions'
@@ -316,7 +457,11 @@ export function registerRecordingIpc(): void {
       stream,
       bytesWritten: 0,
       error: null,
-      closed: false
+      closed: false,
+      ended: false,
+      saving: false,
+      startedAt: Date.now(),
+      markers: []
     }
     // Without a listener, an async fs error ('error' event) would crash
     // the main process. Park it; the next append/finalize surfaces it.
@@ -324,7 +469,8 @@ export function registerRecordingIpc(): void {
       if (!session.error) session.error = err
     })
     streamSessions.set(id, session)
-    return { id }
+    // The path is what the post-Stop card offers "Show in folder" on.
+    return { id, path: tempPath, hotkeys: bindHotkeys(id, session) }
   })
 
   ipcMain.handle(
@@ -337,8 +483,6 @@ export function registerRecordingIpc(): void {
         'recording:appendChunk chunk must be an ArrayBuffer or typed array'
       )
       const session = streamSessions.get(id)
-      // Plain throws (not assert) for session state: assert() only warns in
-      // production, and continuing here would write into a dead stream.
       if (!session) {
         throw new Error(
           'recording:appendChunk unknown session (already finalized or abandoned?)'
@@ -360,11 +504,17 @@ export function registerRecordingIpc(): void {
 
   ipcMain.handle(
     'recording:finalize',
-    async (_e, id: string, spec: RecordingFinalizeSpec): Promise<RecordingResult | null> => {
+    async (
+      _e,
+      id: string,
+      spec: RecordingFinalizeSpec
+    ): Promise<RecordingResult | RecordingSaveCancelled | null> => {
       assertNonEmptyString(id, 'recording:finalize id')
       assert(SAFE_SESSION_ID_RE.test(id), 'recording:finalize id malformed')
       assertPlainObject(spec, 'recording:finalize spec')
       assertNonEmptyString(spec.filename, 'spec.filename')
+      assert(path.basename(spec.filename) === spec.filename, 'spec.filename must be a bare name')
+      assert(spec.mode === 'auto' || spec.mode === 'saveAs', 'spec.mode must be auto or saveAs')
       assert(typeof spec.convertToMp4 === 'boolean', 'spec.convertToMp4 must be a boolean')
       if (spec.durationMs !== undefined) {
         assertFiniteNonNeg(spec.durationMs, 'spec.durationMs')
@@ -373,58 +523,108 @@ export function registerRecordingIpc(): void {
       if (!session) {
         throw new Error('recording:finalize unknown session')
       }
-      if (session.closed) {
-        throw new Error('recording:finalize called twice')
+      if (session.saving) {
+        throw new Error('recording:finalize already saving')
       }
+      releaseRecordingHotkeys(id)
       // Gate further appends immediately — a straggler arriving while the
       // save dialog is up must reject, not corrupt the file.
       session.closed = true
+      session.saving = true
       try {
-        await new Promise<void>((resolve, reject) => {
-          session.stream.end((err?: Error | null) => (err ? reject(err) : resolve()))
-        })
-        if (session.error) throw session.error
+        // A stream that already failed (disk full mid-take) still holds
+        // everything written before it did; save that.
+        if (!session.ended && !session.error) {
+          await new Promise<void>((resolve, reject) => {
+            session.stream.end((err?: Error | null) => (err ? reject(err) : resolve()))
+          })
+        }
+        session.ended = true
         if (session.bytesWritten === 0) {
+          await discardSession(id, session)
           throw new Error('recording:finalize recording is empty')
         }
-        const win = BrowserWindow.getFocusedWindow() ?? BrowserWindow.getAllWindows()[0]
-        if (!win) return null
-        return await promoteTempWebm(win, session.tempPath, spec)
-      } finally {
-        streamSessions.delete(id)
-        // promoteTempWebm reaps the temp on the paths that reach it; this
-        // covers the ones that don't (empty recording, no window, stream
-        // error). Second unlink no-ops with ENOENT.
-        try {
-          await unlink(session.tempPath)
-        } catch {
-          /* ignore */
+        const result = await promoteTempWebm(mainWindow(), session, spec)
+        if (result && !('canceled' in result)) {
+          // The take is saved either way; say so if the markers were not.
+          await writeMarkers(result.outputPath, session.markers).catch((err) => {
+            console.warn('[recording] could not save the markers:', err)
+            if (session.markers.length) result.lostMarkers = session.markers
+          })
         }
+        if (result === null || !('canceled' in result)) await discardSession(id, session)
+        return result
+      } catch (err) {
+        if (!streamSessions.has(id)) throw err
+        console.error('[recording] save failed:', err)
+        throw new Error(recordingSaveFailureMessage(err, session.tempPath))
+      } finally {
+        session.saving = false
       }
     }
   )
+
+  // T-132: the recorder has stopped, however it was stopped.
+  ipcMain.handle('recording:ended', (_e, id: string): void => {
+    assertNonEmptyString(id, 'recording:ended id')
+    releaseRecordingHotkeys(id)
+  })
+
+  ipcMain.handle('recording:markers', async (_e, filePath: string): Promise<number[]> => {
+    assertSafeAbsolutePath(filePath, 'recording:markers path')
+    return isRecordingName(filePath) ? readMarkers(filePath) : []
+  })
 
   ipcMain.handle('recording:abandon', async (_e, id: string): Promise<boolean> => {
     assertNonEmptyString(id, 'recording:abandon id')
     assert(SAFE_SESSION_ID_RE.test(id), 'recording:abandon id malformed')
     const session = streamSessions.get(id)
-    // Idempotent by design: the renderer calls abandon on every failure
-    // path, including ones where finalize already reaped the session.
-    if (!session) return false
-    session.closed = true
-    streamSessions.delete(id)
-    // destroy() discards buffered writes — this is the throw-away path, and
-    // the file must be closed before unlink can succeed on Windows.
-    await new Promise<void>((resolve) => {
-      session.stream.once('close', () => resolve())
-      session.stream.destroy()
-    })
-    try {
-      await unlink(session.tempPath)
-    } catch {
-      /* already gone */
-    }
+    // Idempotent. A running save is stopped with cancelSave, not pulled out
+    // from under ffmpeg.
+    if (!session || session.saving) return false
+    await discardSession(id, session)
     return true
+  })
+
+  // -------------------------------------------------------------------
+  // T-130: the recordings folder and the files in it.
+  // -------------------------------------------------------------------
+  ipcMain.handle('recording:outputDir', (): string => outputDir())
+
+  // `preferred` is the file just saved or moved; otherwise the folder's newest.
+  ipcMain.handle(
+    'recording:latest',
+    async (_e, preferred?: string): Promise<RecordingFile | null> => {
+      if (preferred !== undefined) {
+        assertSafeAbsolutePath(preferred, 'recording:latest preferred')
+        const file = await recordingFile(preferred)
+        if (file) return file
+      }
+      return newestRecording(outputDir())
+    }
+  )
+
+  ipcMain.handle('recording:rename', async (_e, filePath: string, name: string) => {
+    assertOurRecording(filePath, 'recording:rename')
+    assertNonEmptyString(name, 'recording:rename name')
+    const renamed = await renameRecording(path.resolve(filePath), name)
+    writtenPaths.add(renamed)
+    return renamed
+  })
+
+  /** "Save as…" on a saved file. Null when the dialog was closed. */
+  ipcMain.handle('recording:saveAs', async (_e, filePath: string): Promise<string | null> => {
+    assertOurRecording(filePath, 'recording:saveAs')
+    const ext = path.extname(filePath).slice(1).toLowerCase()
+    const result = await dialog.showSaveDialog(mainWindow(), {
+      title: 'Save recording as',
+      defaultPath: filePath,
+      filters: [{ name: ext === 'mp4' ? 'MP4 video' : 'WebM video', extensions: [ext] }]
+    })
+    if (result.canceled || !result.filePath) return null
+    const moved = await moveRecording(path.resolve(filePath), result.filePath)
+    writtenPaths.add(path.resolve(moved))
+    return moved
   })
 
   // M6 fix (round 15): renderer-callable cancel for the save phase.

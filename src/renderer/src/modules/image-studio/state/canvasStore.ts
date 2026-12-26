@@ -1,6 +1,6 @@
 import { create } from 'zustand'
 import { nanoid } from 'nanoid'
-import { ACCENT, ACCENT_MUTED, BG_BASE, EMBER, withAlpha } from '../../../styles/tokens'
+import { ACCENT, ACCENT_MUTED, BG_BASE, EMBER, INK_BASE, withAlpha } from '../../../styles/tokens'
 import type {
   CanvasDocument,
   CanvasLayer,
@@ -10,20 +10,19 @@ import type {
   RectLayer,
   TextLayer
 } from '@shared/canvas'
-
-const HISTORY_LIMIT = 50
-
-interface History {
-  past: CanvasDocument[]
-  future: CanvasDocument[]
-}
+import { inkForBackground, surfaceColorAt } from '@shared/canvas'
+import { endGestureFor, recordStep, type UndoHistory } from '@shared/undoHistory'
 
 export type Tool = 'select' | 'rect' | 'ellipse' | 'line' | 'pencil'
 
 interface CanvasState {
   doc: CanvasDocument
-  history: History
+  history: UndoHistory<CanvasDocument>
+  /** Set while a slider is being dragged, so the drag is one undo step (T-78). */
+  historyKey: string | null
   selectedLayerId: string | null
+  /** A canvas is open (even an empty one). False = the start screen (T-114). */
+  hasDocument: boolean
   tool: Tool
   showGrid: boolean
   snapToGrid: boolean
@@ -36,7 +35,11 @@ interface CanvasState {
 
   selectLayer: (id: string | null) => void
   addLayer: (layer: CanvasLayer) => void
-  updateLayer: (id: string, patch: Partial<CanvasLayer>) => void
+  /** `historyKey` names the slider being dragged; leave it out for a discrete edit. */
+  updateLayer: (id: string, patch: Partial<CanvasLayer>, historyKey?: string) => void
+  /** The next change is a new undo step. A typed field passes its own key, so
+   *  leaving it cannot end another control's gesture. */
+  endGesture: (historyKey?: string) => void
   removeLayer: (id: string) => void
   reorderLayers: (orderedIds: string[]) => void
   toggleVisible: (id: string) => void
@@ -86,34 +89,30 @@ function defaultDoc(): CanvasDocument {
 }
 
 /**
- * A layer with `patch` applied. One rule beyond the merge (T-91): a hint TEXT
- * layer whose words are changed stops being a hint. "@yourhandle" is a
- * placeholder only until the user types their own handle — after that it is
- * their text, and an export that silently dropped it would ship a graphic
- * missing the one thing they filled in.
+ * A layer with `patch` applied. Beyond the merge: a TEXT layer whose words are
+ * changed stops being the template's sample (T-103) and stops being a hint
+ * (T-91). "@yourhandle" is a placeholder only until the user types their own
+ * handle — after that it is their text, and an export that silently dropped it
+ * would ship a graphic missing the one thing they filled in. A hint the user
+ * set with "Include in export" is their choice and survives retyping.
  */
 export function applyLayerPatch(layer: CanvasLayer, patch: Partial<CanvasLayer>): CanvasLayer {
   const next = { ...layer, ...(patch as Partial<typeof layer>) } as CanvasLayer
+  if ('hint' in patch) next.hintChosen = true
   const retyped =
-    layer.hint === true &&
-    layer.type === 'text' &&
-    'text' in patch &&
-    (patch as Partial<TextLayer>).text !== layer.text
-  return retyped ? { ...next, hint: false } : next
-}
-
-function pushHistory(history: History, prev: CanvasDocument): History {
-  const past = [...history.past, prev]
-  return {
-    past: past.length > HISTORY_LIMIT ? past.slice(past.length - HISTORY_LIMIT) : past,
-    future: []
-  }
+    layer.type === 'text' && 'text' in patch && (patch as Partial<TextLayer>).text !== layer.text
+  if (!retyped) return next
+  if (layer.sample) next.sample = false
+  if (layer.hint && !layer.hintChosen) next.hint = false
+  return next
 }
 
 export const useCanvasStore = create<CanvasState>((set, get) => ({
   doc: defaultDoc(),
   history: { past: [], future: [] },
+  historyKey: null,
   selectedLayerId: null,
+  hasDocument: false,
   tool: 'select',
   showGrid: false,
   snapToGrid: false,
@@ -124,23 +123,29 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
   setSnapToGrid: (snap) => set({ snapToGrid: snap }),
   setGridSize: (size) => set({ gridSize: Math.max(2, size) }),
 
-  selectLayer: (id) => set({ selectedLayerId: id }),
+  // A field that unmounts with the selection may never blur (T-126).
+  selectLayer: (id) => set({ selectedLayerId: id, historyKey: null }),
   addLayer: (layer) => {
     const prev = get().doc
     set({
       doc: { ...prev, layers: [...prev.layers, layer] },
+      hasDocument: true,
       selectedLayerId: layer.id,
-      history: pushHistory(get().history, prev)
+      ...recordStep(get(), null, prev)
     })
   },
-  updateLayer: (id, patch) => {
+  endGesture: (historyKey) => {
+    const end = endGestureFor(get(), historyKey)
+    if (end) set(end)
+  },
+  updateLayer: (id, patch, historyKey) => {
     const prev = get().doc
     set({
       doc: {
         ...prev,
         layers: prev.layers.map((l) => (l.id === id ? applyLayerPatch(l, patch) : l))
       },
-      history: pushHistory(get().history, prev)
+      ...recordStep(get(), historyKey ?? null, prev)
     })
   },
   removeLayer: (id) => {
@@ -148,14 +153,14 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
     set({
       doc: { ...prev, layers: prev.layers.filter((l) => l.id !== id) },
       selectedLayerId: get().selectedLayerId === id ? null : get().selectedLayerId,
-      history: pushHistory(get().history, prev)
+      ...recordStep(get(), null, prev)
     })
   },
   reorderLayers: (orderedIds) => {
     const prev = get().doc
     const map = new Map(prev.layers.map((l) => [l.id, l]))
     const next = orderedIds.map((id) => map.get(id)).filter((l): l is CanvasLayer => Boolean(l))
-    set({ doc: { ...prev, layers: next }, history: pushHistory(get().history, prev) })
+    set({ doc: { ...prev, layers: next }, ...recordStep(get(), null, prev) })
   },
   toggleVisible: (id) => {
     const prev = get().doc
@@ -164,7 +169,7 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
         ...prev,
         layers: prev.layers.map((l) => (l.id === id ? { ...l, visible: !l.visible } : l))
       },
-      history: pushHistory(get().history, prev)
+      ...recordStep(get(), null, prev)
     })
   },
   toggleLocked: (id) => {
@@ -174,7 +179,7 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
         ...prev,
         layers: prev.layers.map((l) => (l.id === id ? { ...l, locked: !l.locked } : l))
       },
-      history: pushHistory(get().history, prev)
+      ...recordStep(get(), null, prev)
     })
   },
   setRotation: (id, rotation) => {
@@ -184,7 +189,7 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
         ...prev,
         layers: prev.layers.map((l) => (l.id === id ? { ...l, rotation } : l))
       },
-      history: pushHistory(get().history, prev)
+      ...recordStep(get(), null, prev)
     })
   },
   duplicateLayer: (id) => {
@@ -201,7 +206,7 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
     set({
       doc: { ...prev, layers: [...prev.layers, copy] },
       selectedLayerId: copy.id,
-      history: pushHistory(get().history, prev)
+      ...recordStep(get(), null, prev)
     })
   },
 
@@ -209,25 +214,32 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
     const prev = get().doc
     set({
       doc: { ...prev, background: color },
-      history: pushHistory(get().history, prev)
+      ...recordStep(get(), null, prev)
     })
   },
   setCanvasSize: (width, height) => {
     const prev = get().doc
     set({
       doc: { ...prev, width, height },
-      history: pushHistory(get().history, prev)
+      ...recordStep(get(), null, prev)
     })
   },
   resetDocument: (doc) => {
-    set({ doc: doc ?? defaultDoc(), history: { past: [], future: [] }, selectedLayerId: null })
+    set({
+      doc: doc ?? defaultDoc(),
+      hasDocument: doc !== undefined,
+      history: { past: [], future: [] },
+      historyKey: null,
+      selectedLayerId: null
+    })
   },
   setDocument: (doc) => {
     const prev = get().doc
     set({
       doc,
+      hasDocument: true,
       selectedLayerId: null,
-      history: pushHistory(get().history, prev)
+      ...recordStep(get(), null, prev)
     })
   },
 
@@ -237,7 +249,8 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
     const last = history.past[history.past.length - 1]!
     set({
       doc: last,
-      history: { past: history.past.slice(0, -1), future: [doc, ...history.future] }
+      history: { past: history.past.slice(0, -1), future: [doc, ...history.future] },
+      historyKey: null
     })
   },
   redo: () => {
@@ -246,12 +259,27 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
     const next = history.future[0]!
     set({
       doc: next,
-      history: { past: [...history.past, doc], future: history.future.slice(1) }
+      history: { past: [...history.past, doc], future: history.future.slice(1) },
+      historyKey: null
     })
   },
   canUndo: () => get().history.past.length > 0,
   canRedo: () => get().history.future.length > 0
 }))
+
+/**
+ * Where a new picture lands: at (60, 60) if all of it fits there, otherwise
+ * shrunk and centred with a margin, so its handles are on screen even on a
+ * 72px badge.
+ */
+function placePicture(width: number, height: number): { x: number; y: number; width: number; height: number } {
+  const { width: docW, height: docH } = useCanvasStore.getState().doc
+  if (width + 60 <= docW && height + 60 <= docH) return { x: 60, y: 60, width, height }
+  const scale = Math.min(1, (docW * 0.8) / width, (docH * 0.8) / height)
+  const w = width * scale
+  const h = height * scale
+  return { x: (docW - w) / 2, y: (docH - h) / 2, width: w, height: h }
+}
 
 export function makeImageLayer(src: string, width: number, height: number): ImageLayer {
   return {
@@ -260,15 +288,12 @@ export function makeImageLayer(src: string, width: number, height: number): Imag
     name: 'Image',
     visible: true,
     locked: false,
-    x: 60,
-    y: 60,
     rotation: 0,
     scaleX: 1,
     scaleY: 1,
     opacity: 1,
     src,
-    width,
-    height
+    ...placePicture(width, height)
   }
 }
 
@@ -355,6 +380,10 @@ export function makeLineLayer(points: number[], closed = false): LineLayer {
 }
 
 export function makeTextLayer(x: number, y: number, text = 'Text'): TextLayer {
+  const doc = useCanvasStore.getState().doc
+  // A spot that is off a small canvas (emote, badge, panel) is moved onto it.
+  if (x + 80 > doc.width) x = Math.max(0, Math.round((doc.width - 70) / 2))
+  if (y + 32 > doc.height) y = Math.max(0, Math.round((doc.height - 32) / 2))
   return {
     id: nanoid(8),
     type: 'text',
@@ -370,6 +399,6 @@ export function makeTextLayer(x: number, y: number, text = 'Text'): TextLayer {
     text,
     fontSize: 32,
     fontFamily: 'Inter, sans-serif',
-    fill: BG_BASE
+    fill: inkForBackground(surfaceColorAt(doc, x + 20, y + 16), BG_BASE, INK_BASE)
   }
 }

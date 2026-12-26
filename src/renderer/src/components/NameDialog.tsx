@@ -61,7 +61,7 @@ export function NameDialog({
 
   return (
     <Modal open={open} onClose={onCancel} title={title} className="w-full max-w-sm p-5">
-      <h2 className="text-lg font-semibold mb-3">{title}</h2>
+      <div aria-hidden="true" className="text-lg font-semibold mb-3">{title}</div>
       <label className="flex flex-col gap-1.5">
         <span className="text-xs text-ink-muted">{label}</span>
         <input
@@ -80,7 +80,7 @@ export function NameDialog({
             e.preventDefault()
             confirm()
           }}
-          className="bg-bg-base rounded px-2 py-1.5 text-sm outline-none focus:ring-2 focus:ring-accent"
+          className="input px-2 py-1.5 text-sm"
           aria-label={label}
         />
       </label>

@@ -1,4 +1,4 @@
-import { describe, it, expect } from 'vitest'
+import { describe, it, expect, vi, afterEach } from 'vitest'
 import {
   isTopmostClaim,
   isTopDialogClaim,
@@ -99,5 +99,47 @@ describe('the claim stack', () => {
     releaseDialogClaim(only)
     releaseDialogClaim(only)
     expect(isTopDialogClaim(only)).toBe(false)
+  })
+})
+
+/**
+ * T-77: `aria-modal` alone does not take the studio out of the accessibility
+ * tree. The app root is `inert` while ANY claim is live.
+ */
+describe('the app behind a dialog is inert', () => {
+  afterEach(() => vi.unstubAllGlobals())
+
+  function stubRoot(): () => boolean {
+    const attrs = new Set<string>()
+    const root = {
+      toggleAttribute: (name: string, force: boolean): void => {
+        if (force) attrs.add(name)
+        else attrs.delete(name)
+      }
+    }
+    vi.stubGlobal('document', { getElementById: (id: string) => (id === 'root' ? root : null) })
+    return () => attrs.has('inert')
+  }
+
+  it('goes inert with the first claim and stays so until the last one drops', () => {
+    const inert = stubRoot()
+    const outer = pushDialogClaim()
+    expect(inert()).toBe(true)
+    const inner = pushDialogClaim()
+    releaseDialogClaim(inner)
+    expect(inert()).toBe(true)
+    releaseDialogClaim(outer)
+    expect(inert()).toBe(false)
+  })
+
+  it('is not released early when the older dialog closes first', () => {
+    const inert = stubRoot()
+    const outer = pushDialogClaim()
+    const inner = pushDialogClaim()
+    releaseDialogClaim(outer)
+    releaseDialogClaim(outer)
+    expect(inert()).toBe(true)
+    releaseDialogClaim(inner)
+    expect(inert()).toBe(false)
   })
 })

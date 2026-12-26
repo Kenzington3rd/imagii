@@ -1,53 +1,15 @@
-import { useState } from 'react'
 import toast from 'react-hot-toast'
-import { parseChatLog, type ChatMessage } from '@shared/chatLog'
+import { findChatSpikes, parseChatLog } from '@shared/chatLog'
 import { countOf } from '@shared/plural'
-import { WHOLE_VIDEO_DROPPED_MESSAGE, useVideoStore } from './store/videoStore'
+import {
+  WHOLE_VIDEO_DROPPED_MESSAGE,
+  useVideoJobs,
+  useVideoStore,
+  type ChatPeak
+} from './store/videoStore'
 import { Icon } from '../../components/Icon'
 import { PanelHeader } from '../../components/PanelHeader'
-
-interface ChatPeak {
-  bucketStart: number
-  count: number
-  topMessages: string[]
-}
-
-function findPeaks(msgs: ChatMessage[], bucketSec: number, padSec: number): ChatPeak[] {
-  if (msgs.length === 0) return []
-  const buckets = new Map<number, ChatMessage[]>()
-  for (const m of msgs) {
-    const key = Math.floor(m.tSec / bucketSec) * bucketSec
-    const arr = buckets.get(key) ?? []
-    arr.push(m)
-    buckets.set(key, arr)
-  }
-  const counts = [...buckets.entries()].map(([k, arr]) => ({ k, n: arr.length }))
-  if (counts.length < 3) return []
-  counts.sort((a, b) => a.n - b.n)
-  const medianEntry = counts[Math.floor(counts.length / 2)]
-  const median = medianEntry?.n ?? 0
-  const threshold = Math.max(median * 2, 5)
-
-  const peakBuckets = [...buckets.entries()]
-    .filter(([, arr]) => arr.length >= threshold)
-    .sort((a, b) => a[0] - b[0])
-
-  const merged: ChatPeak[] = []
-  for (const [k, arr] of peakBuckets) {
-    const last = merged[merged.length - 1]
-    if (last && k - last.bucketStart < bucketSec * 2) {
-      last.count += arr.length
-      last.topMessages.push(...arr.slice(0, 2).map((m) => m.text))
-    } else {
-      merged.push({
-        bucketStart: Math.max(0, k - padSec),
-        count: arr.length,
-        topMessages: arr.slice(0, 3).map((m) => m.text)
-      })
-    }
-  }
-  return merged.sort((a, b) => b.count - a.count).slice(0, 12).sort((a, b) => a.bucketStart - b.bucketStart)
-}
+import { DraftNumberInput } from './TextOverlayEditor'
 
 function formatTime(seconds: number): string {
   const m = Math.floor(seconds / 60)
@@ -58,10 +20,13 @@ function formatTime(seconds: number): string {
 export function ChatHighlightPanel(): JSX.Element | null {
   const source = useVideoStore((s) => s.source)
   const addScannedClip = useVideoStore((s) => s.addScannedClip)
-  const [chatText, setChatText] = useState('')
-  const [bucketSec, setBucketSec] = useState(10)
-  const [padSec, setPadSec] = useState(15)
-  const [peaks, setPeaks] = useState<ChatPeak[] | null>(null)
+  // T-112: the pasted log and the spikes found in it outlive this panel.
+  const { chatText, bucketSec, padSec, peaks } = useVideoJobs((s) => s.chatSpikes)
+  const patch = useVideoJobs((s) => s.patch)
+  const setChatText = (next: string): void => patch('chatSpikes', { chatText: next })
+  const setBucketSec = (next: number): void => patch('chatSpikes', { bucketSec: next })
+  const setPadSec = (next: number): void => patch('chatSpikes', { padSec: next })
+  const setPeaks = (next: ChatPeak[]): void => patch('chatSpikes', { peaks: next })
 
   if (!source) return null
 
@@ -73,7 +38,7 @@ export function ChatHighlightPanel(): JSX.Element | null {
       )
       return
     }
-    const found = findPeaks(msgs, bucketSec, padSec)
+    const found = findChatSpikes(msgs, bucketSec, padSec)
     setPeaks(found)
     if (found.length === 0) {
       toast('No chat spikes detected', { icon: <Icon name="search" size={18} /> })
@@ -91,7 +56,7 @@ export function ChatHighlightPanel(): JSX.Element | null {
     // peaks into a reversed range — which the store refuses in silence
     // while the toast below claimed a clip that never existed.
     const start = Math.min(Math.max(0, p.bucketStart), duration)
-    const end = Math.min(duration, p.bucketStart + bucketSec + padSec * 2)
+    const end = Math.min(duration, p.endSec)
     // Success is reported from what the store actually did, never assumed.
     // T-94: the scanner's add also retires the untouched whole-video clip
     // (one undo step with the add), and the user is told.
@@ -119,34 +84,33 @@ export function ChatHighlightPanel(): JSX.Element | null {
         value={chatText}
         onChange={(e) => setChatText(e.target.value)}
         rows={4}
+        aria-label="Chat log"
         placeholder="[0:42] viewer1: POG&#10;[0:42] viewer2: NO WAY&#10;[0:43] viewer3: WHAT"
-        className="bg-bg-base rounded px-2 py-1 text-xs font-mono resize-y"
+        className="input px-2 py-1 text-xs font-mono resize-y"
       />
       <div className="grid grid-cols-2 gap-2 text-xs">
         <label className="flex flex-col gap-1">
           <span className="text-ink-muted">Spike window (s)</span>
-          <input
-            type="number"
+          <DraftNumberInput
             min={3}
             max={60}
             value={bucketSec}
-            onChange={(e) => setBucketSec(Number(e.target.value) || 10)}
+            onCommit={setBucketSec}
             className="bg-bg-base rounded px-2 py-1"
           />
         </label>
         <label className="flex flex-col gap-1">
           <span className="text-ink-muted">Extra seconds around each clip</span>
-          <input
-            type="number"
+          <DraftNumberInput
             min={0}
             max={60}
             value={padSec}
-            onChange={(e) => setPadSec(Number(e.target.value) || 0)}
+            onCommit={setPadSec}
             className="bg-bg-base rounded px-2 py-1"
           />
         </label>
       </div>
-      <button className="btn-primary px-3 py-1.5 text-xs self-start" onClick={analyze}>
+      <button className="btn-ghost px-3 py-1.5 text-xs self-start" onClick={analyze}>
         Find chat spikes
       </button>
       {peaks && peaks.length > 0 ? (

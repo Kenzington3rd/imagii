@@ -1,4 +1,5 @@
 import type { Clip, ExportJobSpec, PlatformId, WatermarkSpec } from '@shared/clip'
+import { cropFrameSize } from '@shared/safeZone'
 import {
   ALL_PLATFORM_IDS,
   PLATFORM_INFO,
@@ -24,21 +25,32 @@ export interface KitSource {
 }
 
 /**
- * INIT-B (round 15): when the source is vertical (height > width), the YouTube
- * slot is a 1080x1920 Short instead of a 1920x1080 landscape — landscape on
- * vertical material wastes 75% of the frame. There is no separate
- * "youtube-short" preset, so it reuses the reels geometry and the file is
- * relabelled `_youtube_short`.
+ * T-119 — is the picture this kit starts from taller than it is wide? Judged on
+ * the frame the export uses (the clip's crop, else the whole source), so a 9:16
+ * crop of a landscape stream counts.
  */
-function isVerticalSource(source: KitSource): boolean {
-  return source.height > source.width
+export function isVerticalClip(source: KitSource, clip: Pick<Clip, 'cropRect'>): boolean {
+  if (!(source.width > 0 && source.height > 0)) return false
+  const frame = cropFrameSize(source.width, source.height, clip.cropRect)
+  return Math.round(frame.h) > Math.round(frame.w)
 }
 
-/** The presets the kit really exports, in queue order, with the YouTube slot swapped on a vertical source. */
-export function kitEffectivePresets(source: KitSource): PlatformId[] {
-  const vertical = isVerticalSource(source)
-  return ALL_PLATFORM_IDS.map((p) => (p === 'youtube' && vertical ? 'reels' : p))
+/**
+ * The presets the kit really exports, in queue order. A vertical clip skips the
+ * landscape YouTube 1080p file (it would keep about a third of the picture);
+ * the Short is made from every clip.
+ */
+export function kitEffectivePresets(
+  source: KitSource,
+  clip: Pick<Clip, 'cropRect'>
+): PlatformId[] {
+  const vertical = isVerticalClip(source, clip)
+  return ALL_PLATFORM_IDS.filter((p) => !(vertical && p === 'youtube'))
 }
+
+/** What the kit tells the user it left out, on a vertical clip. */
+export const KIT_VERTICAL_NOTE =
+  'Your clip is vertical, so the kit skipped YouTube 1080p and made a Short instead'
 
 /**
  * One export job per platform slot for `clip`, written into `kitDir`.
@@ -56,21 +68,29 @@ export function buildKitQueue(args: {
   safeName: string
   watermark: WatermarkSpec | null
   newJobId: () => string
+  /** T-118 — set when "Burn captions into exports" is on. */
+  captions?: ExportJobSpec['captions']
+  /** T-131 — the Export panel's Even volume box. */
+  evenVolume?: boolean
 }): ExportJobSpec[] {
-  const { source, clip, kitDir, safeName, watermark, newJobId } = args
-  const vertical = isVerticalSource(source)
-  return ALL_PLATFORM_IDS.map((preset: PlatformId) => {
-    const effectivePreset: PlatformId = preset === 'youtube' && vertical ? 'reels' : preset
-    const filenameSuffix = preset === 'youtube' && vertical ? 'youtube_short' : preset
-    return {
+  const { source, clip, kitDir, safeName, watermark, newJobId, captions, evenVolume } = args
+  const vertical = isVerticalClip(source, clip)
+  return kitEffectivePresets(source, clip).map((preset) => {
+    const suffix = preset === 'youtube-shorts' ? 'youtube_short' : preset
+    const job: ExportJobSpec = {
       jobId: newJobId(),
       sourcePath: source.filePath,
       outDir: kitDir,
-      clip: { ...clip, selectedPresets: [effectivePreset] },
-      preset: effectivePreset,
+      clip: { ...clip, selectedPresets: [preset] },
+      preset,
       watermark,
-      outputFilename: `${safeName}_${filenameSuffix}.mp4`
+      outputFilename: `${safeName}_${suffix}.mp4`,
+      ...(captions && { captions }),
+      ...(evenVolume && { evenVolume })
     }
+    // X and Facebook take vertical video, so theirs keeps the clip's shape.
+    if (vertical && (preset === 'twitter' || preset === 'facebook')) job.keepShape = true
+    return job
   })
 }
 
@@ -82,8 +102,7 @@ export function buildKitQueue(args: {
  * its red "Too long" (`evaluateSuccess`, T-83): the clip's length at its speed
  * (`outputDurationSec`, T-97) — a 6-minute range at 2x is a 3-minute file and
  * must not be told it is long for Reels. An account's real cap depends on the
- * account, so this is advice, never "will be rejected". Deduplicated, because
- * a vertical source's YouTube slot IS the Reels preset.
+ * account, so this is advice, never "will be rejected". Deduplicated.
  */
 export function platformsOverLimit(
   clip: Pick<Clip, 'startSec' | 'endSec' | 'speedMultiplier'>,

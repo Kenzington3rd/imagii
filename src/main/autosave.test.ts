@@ -193,3 +193,16 @@ describe('autosave info', () => {
     expect(info.ageMs).toBeGreaterThanOrEqual(0)
   })
 })
+
+describe('autosave size refusal (T-115)', () => {
+  it('names the cause, and leaves the previous snapshot alone', async () => {
+    const m = await buildAutosaveModule()
+    await m.writeAutosave(validProject())
+    const huge = validProject()
+    huge.videoStudio.clips = [{ name: 'A'.repeat(50 * 1024 * 1024) }] as never
+    const result = await m.writeAutosave(huge)
+    expect(result.ok).toBe(false)
+    if (!result.ok) expect(result.reason).toMatch(/^This project is too big to save \(\d+ MB/)
+    expect((await m.readAutosave()).ok).toBe(true)
+  })
+})

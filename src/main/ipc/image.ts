@@ -1,4 +1,4 @@
-import { ipcMain, dialog, BrowserWindow } from 'electron'
+import { app, ipcMain, dialog, BrowserWindow } from 'electron'
 import { writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import type { ImageSaveManyRequest, ImageSaveRequest } from '../../shared/canvas'
@@ -10,6 +10,7 @@ import {
   isImageFormat,
   safeImageFileName
 } from '../imageSave'
+import { storeImageAsset } from '../assetStore'
 
 /** An emote pack is three files and the variants dialog four; this is a bound, not a target. */
 const MAX_FILES_PER_SAVE = 16
@@ -28,6 +29,12 @@ const MAX_FILES_PER_SAVE = 16
  * request is refused without bothering the user.
  */
 export function registerImageIpc(): void {
+  // T-115: a large imported picture becomes a file the project points at.
+  ipcMain.handle('image:storeAsset', async (_e, req: { dataUrl: string }) => {
+    assertPlainObject(req, 'image:storeAsset req')
+    return storeImageAsset(app.getPath('userData'), req.dataUrl)
+  })
+
   ipcMain.handle('image:save', async (_e, req: ImageSaveRequest) => {
     assertPlainObject(req, 'image:save req')
     assert(isImageFormat(req.format), 'image:save format must be png or jpg')

@@ -1,17 +1,23 @@
 import { spawn } from 'node:child_process'
 import path from 'node:path'
-import { tmpdir } from 'node:os'
-import { mkdir } from 'node:fs/promises'
+import { mkdir, unlink } from 'node:fs/promises'
 import { nanoid } from 'nanoid'
 import { ffmpegPath } from '../ffmpeg/paths'
+import { cancelledOr } from '../ffmpeg/cancelMark'
+import { trackAudioChild } from './process'
+import { workingDir } from '../workingFiles'
 
 export interface ExtractedAudio {
   wavPath: string
   cleanup: () => Promise<void>
 }
 
-export async function extractAudioFromVideo(videoPath: string): Promise<ExtractedAudio> {
-  const dir = path.join(tmpdir(), 'imagii-audio')
+export async function extractAudioFromVideo(
+  videoPath: string,
+  jobId?: string
+): Promise<ExtractedAudio> {
+  // T-115: a project points at this file, so it is not a temp file.
+  const dir = workingDir()
   await mkdir(dir, { recursive: true })
   const wavPath = path.join(dir, `${nanoid(10)}.wav`)
 
@@ -33,21 +39,32 @@ export async function extractAudioFromVideo(videoPath: string): Promise<Extracte
       ],
       { windowsHide: true }
     )
+    // Registered so quitting reaps it (T-112), and a transcription's Cancel
+    // can stop it by `extract:<jobId>`.
+    const untrack = trackAudioChild(`extract:${jobId ?? path.basename(wavPath)}`, p)
     let stderr = ''
     p.stderr.on('data', (b) => (stderr += String(b)))
-    p.on('error', reject)
+    const fail = async (failure: Error): Promise<void> => {
+      // The half-written WAV is this job's own (unique name): take it along.
+      await unlink(wavPath).catch(() => {})
+      reject(cancelledOr(p, failure))
+    }
+    p.on('error', (err) => {
+      untrack()
+      void fail(err)
+    })
     p.on('close', (code) => {
+      untrack()
       if (code === 0) resolve()
-      else reject(new Error(`audio extract exit ${code}: ${stderr.slice(-500)}`))
+      else void fail(new Error(`audio extract exit ${code}: ${stderr.slice(-500)}`))
     })
   })
 
   return {
     wavPath,
     cleanup: async () => {
-      const fs = await import('node:fs/promises')
       try {
-        await fs.unlink(wavPath)
+        await unlink(wavPath)
       } catch {
         /* noop */
       }

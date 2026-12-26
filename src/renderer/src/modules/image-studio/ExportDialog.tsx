@@ -1,11 +1,12 @@
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import toast from 'react-hot-toast'
-import { HINT_NODE_NAME } from '@shared/canvas'
+import { HINT_NODE_NAME, sampleNotice, unchangedSamples } from '@shared/canvas'
 import { ThumbnailVariants } from './ThumbnailVariants'
 import { Icon } from '../../components/Icon'
 import { PanelHeader } from '../../components/PanelHeader'
 import { reportFailure } from '../../lib/reportFailure'
 import { useCanvasStore } from './state/canvasStore'
+import { PICTURE_READY_EVENT } from './pictureReady'
 
 type FormatOption = 'png' | 'jpg'
 
@@ -54,6 +55,12 @@ export function outputPixels(
 /** What YouTube asks of a custom thumbnail. */
 const YOUTUBE_THUMB = { width: 1280, height: 720 } as const
 
+/** 16:9 and not transparent; see `thumbnailSizeNote` for why. */
+export function isThumbnailShaped(width: number, height: number, transparent: boolean): boolean {
+  if (transparent || width <= 0 || height <= 0) return false
+  return Math.abs(width / height - 16 / 9) < 0.01
+}
+
 /**
  * The soft note under the size readout when a thumbnail-shaped export is bigger
  * than YouTube's thumbnail size, or null. "Thumbnail-shaped" is 16:9 and not
@@ -67,12 +74,46 @@ export function thumbnailSizeNote(
   height: number,
   transparent: boolean
 ): string | null {
-  if (transparent || width <= 0 || height <= 0) return null
-  const sixteenNine = Math.abs(width / height - 16 / 9) < 0.01
   const bigger = width > YOUTUBE_THUMB.width || height > YOUTUBE_THUMB.height
-  return sixteenNine && bigger
+  return isThumbnailShaped(width, height, transparent) && bigger
     ? `Bigger than YouTube's thumbnail size (${YOUTUBE_THUMB.width}x${YOUTUBE_THUMB.height}).`
     : null
+}
+
+/** YouTube refuses a thumbnail file bigger than this (T-134). */
+const YOUTUBE_MAX_BYTES = 2_000_000
+/** What "Use JPG" sets, and what the note's figure is measured at. */
+const NUDGE_QUALITY = 0.9
+/** How long the canvas has to sit still before it is encoded for its size. */
+const MEASURE_DELAY_MS = 300
+
+function megabytes(bytes: number): string {
+  return `${Math.max(0.1, bytes / 1_000_000).toFixed(1)} MB`
+}
+
+/** "about 2.4 MB", or KB under 1 MB. Millions of bytes, the unit of the limit. */
+export function fileSizeText(bytes: number): string {
+  if (bytes >= 999_500) return `about ${megabytes(bytes)}`
+  return `about ${Math.max(1, Math.round(bytes / 1000))} KB`
+}
+
+/**
+ * The note for a thumbnail YouTube would refuse, or null. `jpgBytes` is a real
+ * encode at 90%; without one there is no figure to quote, so no PNG note.
+ */
+export function youTubeLimitNote(file: {
+  thumbnail: boolean
+  format: FormatOption
+  bytes: number
+  jpgBytes: number | null
+}): string | null {
+  const { thumbnail, format, bytes, jpgBytes } = file
+  if (!thumbnail || bytes <= YOUTUBE_MAX_BYTES) return null
+  const limit = "YouTube's limit is 2 MB."
+  if (format === 'jpg') return `${limit} Try a lower Quality or a smaller Scale.`
+  if (jpgBytes === null) return null
+  const jpg = `${limit} JPG at ${NUDGE_QUALITY * 100}% would be about ${megabytes(jpgBytes)}`
+  return jpgBytes > YOUTUBE_MAX_BYTES ? `${jpg}, so pick a smaller Scale too.` : `${jpg}.`
 }
 
 /**
@@ -112,6 +153,8 @@ export interface ExportStage {
     width?: number
     height?: number
   }) => string
+  /** The same render as a canvas, for the size readout's `toBlob` (T-136). */
+  toCanvas: (opts: { pixelRatio: number; width: number; height: number }) => HTMLCanvasElement
 }
 
 /**
@@ -166,6 +209,11 @@ export function captureDocument(
   height: number,
   opts: { mimeType: string; quality: number; pixelRatio: number }
 ): string {
+  return asDocument(stage, () => stage.toDataURL({ ...opts, width, height }))
+}
+
+/** Run one synchronous capture with the zoom, the chrome and the hints off. */
+function asDocument<T>(stage: ExportStage, capture: () => T): T {
   const scaleX = stage.scaleX()
   const scaleY = stage.scaleY()
   const hidden: ExportNode[] = [
@@ -176,11 +224,136 @@ export function captureDocument(
   try {
     stage.scale({ x: 1, y: 1 })
     for (const { node } of priorFlags) node.visible(false)
-    return stage.toDataURL({ ...opts, width, height })
+    return capture()
   } finally {
     for (const { node, visible } of priorFlags) node.visible(visible)
     stage.scale({ x: scaleX, y: scaleY })
   }
+}
+
+interface ExportSettings {
+  format: FormatOption
+  quality: number
+  scale: number
+  emotePack: boolean
+}
+
+interface FileSize {
+  settings: string
+  bytes: number
+  /** The same picture as a 90% JPG, measured only when the note needs it. */
+  jpgBytes: number | null
+}
+
+/**
+ * Runs one job at a time, in the order asked. A job that a newer one (or its
+ * own cancel) has replaced is never started if it is still waiting, and its
+ * result is dropped if it had already begun. Returns that cancel.
+ */
+export function latestOnly(): <T>(
+  job: (current: () => boolean) => Promise<T>,
+  done: (result: T) => void
+) => () => void {
+  let latest = 0
+  let queue: Promise<void> = Promise.resolve()
+  return (job, done) => {
+    const id = ++latest
+    const current = (): boolean => id === latest
+    queue = queue
+      .then(async () => {
+        if (!current()) return
+        const result = await job(current)
+        if (current()) done(result)
+      })
+      .catch((err) => console.warn('[export] could not measure the file size', err))
+    return () => {
+      if (current()) latest++
+    }
+  }
+}
+
+/** The bytes a canvas encodes to, without holding the UI for it; 0 on failure. */
+function blobBytes(canvas: HTMLCanvasElement, mimeType: string, quality: number): Promise<number> {
+  return new Promise((resolve) => {
+    canvas.toBlob((blob) => resolve(blob?.size ?? 0), mimeType, quality)
+  })
+}
+
+/**
+ * Encode what Export would write and count it. `bytes` is the sum for the emote
+ * pack. Null when there is no stage or the capture fails: no size is shown
+ * rather than a guessed one.
+ *
+ * T-136: the render is synchronous (it has to be, to hide and restore the
+ * editor's layers), the encode is not. Encodes run one after the other, and
+ * both sizes of a thumbnail come off the one render, so they are of the same
+ * picture even if the canvas changes meanwhile.
+ */
+export async function measureExport(
+  doc: { width: number; height: number },
+  { format, quality, scale, emotePack }: ExportSettings,
+  thumbnail: boolean,
+  current: () => boolean
+): Promise<Omit<FileSize, 'settings'> | null> {
+  const stage = (window as unknown as { __imagiiStage?: ExportStage }).__imagiiStage
+  if (!stage) return null
+  const { width, height } = doc
+  const render = (pixelRatio: number): HTMLCanvasElement =>
+    asDocument(stage, () => stage.toCanvas({ pixelRatio, width, height }))
+  try {
+    if (emotePack) {
+      let bytes = 0
+      for (const canvas of EMOTE_PACK_SIZES.map((size) => render(size / width))) {
+        bytes += await blobBytes(canvas, 'image/png', quality)
+      }
+      return bytes > 0 ? { bytes, jpgBytes: null } : null
+    }
+    const canvas = render(scale)
+    const bytes = await blobBytes(canvas, format === 'png' ? 'image/png' : 'image/jpeg', quality)
+    if (bytes <= 0) return null
+    const nudge = format === 'png' && thumbnail && bytes > YOUTUBE_MAX_BYTES && current()
+    const jpgBytes = nudge ? await blobBytes(canvas, 'image/jpeg', NUDGE_QUALITY) : 0
+    return { bytes, jpgBytes: jpgBytes || null }
+  } catch (err) {
+    console.warn('[export] could not measure the file size', err)
+    return null
+  }
+}
+
+/**
+ * The size of the file Export would write now (T-134), measured once the canvas
+ * and the settings have been still for a moment. Null while there is no
+ * measurement for the current settings.
+ */
+function useFileSize(settings: ExportSettings, thumbnail: boolean): FileSize | null {
+  const doc = useCanvasStore((s) => s.doc)
+  const [measured, setMeasured] = useState<FileSize | null>(null)
+  // A picture decodes after its layer is added; Canvas.tsx says when it lands.
+  const [pictures, setPictures] = useState(0)
+  useEffect(() => {
+    const onPicture = (): void => setPictures((n) => n + 1)
+    window.addEventListener(PICTURE_READY_EVENT, onPicture)
+    return () => window.removeEventListener(PICTURE_READY_EVENT, onPicture)
+  }, [])
+  const [run] = useState(latestOnly)
+  const { format, quality, scale, emotePack } = settings
+  const key = `${format} ${quality} ${scale} ${emotePack}`
+  useEffect(() => {
+    let cancel: (() => void) | undefined
+    const timer = setTimeout(() => {
+      cancel = run(
+        (current) =>
+          measureExport(doc, { format, quality, scale, emotePack }, thumbnail, current),
+        (size) => setMeasured(size ? { settings: key, ...size } : null)
+      )
+    }, MEASURE_DELAY_MS)
+    return () => {
+      clearTimeout(timer)
+      cancel?.()
+    }
+  }, [doc, format, quality, scale, emotePack, thumbnail, key, pictures, run])
+  // Never show one setting's size beside another's.
+  return measured?.settings === key ? measured : null
 }
 
 export function ExportDialog(): JSX.Element {
@@ -198,6 +371,12 @@ export function ExportDialog(): JSX.Element {
   // those sizes whatever Scale says.
   const emotePack = doc.width === 112 && doc.height === 112 && format === 'png'
   const out = outputPixels(doc.width, doc.height, scale)
+  const thumbnail = isThumbnailShaped(doc.width, doc.height, doc.background === 'transparent')
+  const size = useFileSize({ format, quality, scale, emotePack }, thumbnail)
+  const limitNote = size && !emotePack ? youTubeLimitNote({ thumbnail, format, ...size }) : null
+  const formatRef = useRef<HTMLSelectElement>(null)
+  // T-103: a heads-up, never a gate — the button stays live and says what it does.
+  const sampleNote = sampleNotice(unchangedSamples(doc.layers))
   const sizeNote = emotePack ? null : thumbnailSizeNote(out.width, out.height, doc.background === 'transparent')
 
   async function exportImage(): Promise<void> {
@@ -262,7 +441,9 @@ export function ExportDialog(): JSX.Element {
     <div className="card p-3 flex items-center gap-2 text-sm flex-wrap" data-tutorial="image-export">
       <PanelHeader icon="download">Export</PanelHeader>
       <select
-        className="bg-bg-base rounded px-2 py-1"
+        ref={formatRef}
+        className="input px-2 py-1"
+        aria-label="File format"
         value={format}
         onChange={(e) => setFormat(e.target.value as FormatOption)}
       >
@@ -290,7 +471,7 @@ export function ExportDialog(): JSX.Element {
       <label className="flex items-center gap-1.5 text-xs">
         <span className="text-ink-muted">Scale</span>
         <select
-          className="bg-bg-base rounded px-1 py-0.5 disabled:opacity-50"
+          className="input px-1 py-0.5 disabled:opacity-50"
           value={scale}
           disabled={emotePack}
           title={emotePack ? 'The emote pack is always 28, 56 and 112 px' : undefined}
@@ -310,6 +491,10 @@ export function ExportDialog(): JSX.Element {
           ? 'Output: 3 PNGs — 28x28, 56x56, 112x112'
           : `Output: ${out.width}x${out.height}`}
       </span>
+      <span className="text-xs text-ink-muted font-mono" data-testid="export-file-size">
+        {size ? `${fileSizeText(size.bytes)}${emotePack ? ' in all' : ''}` : 'measuring size…'}
+      </span>
+      {sampleNote ? <p className="basis-full text-xs text-ink-muted">{sampleNote}</p> : null}
       <button
         className="btn-ghost px-3 py-1 text-xs inline-flex items-center gap-1.5"
         onClick={() => setShowVariants(true)}
@@ -322,9 +507,27 @@ export function ExportDialog(): JSX.Element {
         disabled={busy}
         onClick={exportImage}
       >
-        {busy ? 'Exporting…' : 'Export'}
+        {busy ? 'Exporting…' : sampleNote ? 'Export anyway' : 'Export'}
       </button>
       {sizeNote ? <p className="basis-full text-xs text-ink-muted">{sizeNote}</p> : null}
+      {limitNote ? (
+        <div className="basis-full flex items-center gap-2 flex-wrap text-xs text-ink-muted">
+          <p role="status">{limitNote}</p>
+          {format === 'png' ? (
+            <button
+              className="btn-ghost px-3 py-1 text-xs"
+              onClick={() => {
+                setFormat('jpg')
+                setQuality(NUDGE_QUALITY)
+                // The button goes away with the note; keep the keyboard here.
+                formatRef.current?.focus()
+              }}
+            >
+              Use JPG
+            </button>
+          ) : null}
+        </div>
+      ) : null}
       <ThumbnailVariants open={showVariants} onClose={() => setShowVariants(false)} />
     </div>
   )

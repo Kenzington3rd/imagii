@@ -18,7 +18,23 @@ import { Icon } from '../../components/Icon'
 interface HookIndicatorProps {
   sourcePath: string
   startSec: number
+  endSec: number
+  peakSec?: number
   durationSec?: number
+}
+
+/**
+ * T-119 — where the hook is measured from. A scanned clip opens with a few
+ * seconds of lead-in before the loud moment (`peakSec`); grade the moment, not
+ * the lead-in. A peak the user has trimmed out of the clip is ignored.
+ */
+export function hookStartSec(clip: {
+  startSec: number
+  endSec: number
+  peakSec?: number
+}): number {
+  const { startSec, endSec, peakSec } = clip
+  return typeof peakSec === 'number' && peakSec > startSec && peakSec < endSec ? peakSec : startSec
 }
 
 const TIER_COLOR: Record<HookScore['tier'], string> = {
@@ -34,7 +50,9 @@ const TIER_LABEL: Record<HookScore['tier'], string> = {
 }
 
 export function HookIndicator(props: HookIndicatorProps): JSX.Element | null {
-  const { sourcePath, startSec, durationSec = 3 } = props
+  const { sourcePath, durationSec = 3 } = props
+  const startSec = hookStartSec(props)
+  const fromPeak = startSec !== props.startSec
   const [score, setScore] = useState<HookScore | null>(null)
   const [loading, setLoading] = useState(false)
 
@@ -64,7 +82,7 @@ export function HookIndicator(props: HookIndicatorProps): JSX.Element | null {
     return (
       <span
         className="text-xs text-ink-dim font-mono inline-flex items-center gap-1.5"
-        title="Analyzing first 3 seconds…"
+        title={fromPeak ? 'Analyzing the loud moment…' : 'Analyzing first 3 seconds…'}
       >
         <Icon name="spinner" size={12} className="animate-spin" /> Hook…
       </span>
@@ -74,7 +92,11 @@ export function HookIndicator(props: HookIndicatorProps): JSX.Element | null {
   return (
     <span
       className={`text-xs font-mono px-1.5 py-0.5 rounded border ${TIER_COLOR[score.tier]}`}
-      title={`${score.reasons.join('; ')}. Based on how loud the first ${countOf(durationSec, 'second')} are, not what's on screen`}
+      title={`${score.reasons.join('; ')}. Based on how loud ${
+        fromPeak
+          ? `${countOf(durationSec, 'second')} from the loud moment are, after the lead-in`
+          : `the first ${countOf(durationSec, 'second')} are`
+      }, not what's on screen`}
     >
       {TIER_LABEL[score.tier]}
     </span>

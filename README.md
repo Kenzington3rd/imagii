@@ -102,7 +102,7 @@ If imagii previously crashed or was force-quit mid-edit, you'll see a banner: *"
 2. Check "Record microphone" and pick your input device. Optionally enable webcam preview.
 3. Choose whether to convert to MP4 on save (slower; better compatibility) or keep WebM.
 4. Click ● Start. Stop button appears in the header.
-5. On stop, save the recording somewhere. Cancel in the save dialog discards the take.
+5. On stop, save the recording somewhere. Canceling the dialog keeps the take until you save or discard it.
 
 ### 🎬 Video Studio
 1. **Import.** Drop a video onto the window or click "Choose file…". Recent files dropdown remembers the last 10. Supports MP4, MOV, AVI, MKV, WEBM, M4V.
@@ -110,7 +110,7 @@ If imagii previously crashed or was force-quit mid-edit, you'll see a banner: *"
 3. **Optional: crop.** Check "Crop" above the player to draw a box; pick an aspect ratio preset (16:9 / 9:16 / 1:1 / 4:5). Your crop is the picture: each platform you export to takes a centered cut of it in its own shape, never stretched.
 4. **Optional: crop guides.** The "Crop guides" toggle in the player overlays ghosted 9:16 / 1:1 / 4:5 rectangles so you can frame the action to survive future crops.
 5. **Optional: per-clip color, speed, effects.** The Color & motion panel has brightness / contrast / saturation / temperature sliders plus auto-zoom and hype-shake toggles. The clip list has a speed slider (0.25× to 4×) per selected clip.
-6. **Optional: text overlays + watermark.** Watermark field stamps your @handle on the batch export and, once you have exported with one, on Clip Kit (GIF, reframe, compilation and PiP take none). Filename template controls how exports are named (tokens: `{source} {clip} {preset} {date} {time} {handle}`).
+6. **Optional: text overlays + watermark.** Watermark field stamps your @handle on the batch export and, once you have exported with one, on Clip Kit, reframe and compilation (GIF and PiP take none). Filename template controls how exports are named (tokens: `{source} {clip} {preset} {date} {time} {handle}`).
 7. **Pick platforms.** Check the platforms you want; success indicator shows green/yellow/red per platform, and a red one says why ("Wrong shape", "Too long").
 8. **Click Export.** The button says how many files it will write ("Export 3 files"). Sequential render with a progress bar; cancel any time.
 
@@ -138,7 +138,7 @@ The sidebar also has: Output preview, Smart highlight finder (audio peaks), Chat
 
 ### ✨ References
 - **Reference Search** — DuckDuckGo image search with strict SafeSearch hard-coded ON. Click ★ on any result to save to a mood board.
-- **Mood boards** — local JSON-persisted boards. Hover an item and click **→ Canvas** to drop it as a 40%-opacity reference layer in Stream Graphics.
+- **Mood boards** — local JSON-persisted boards. Hover an item and click **Add to canvas** to drop it as a 40%-opacity reference layer in Stream Graphics.
 
 ---
 
@@ -176,7 +176,10 @@ The sidebar also has: Output preview, Smart highlight finder (audio peaks), Chat
 ## Privacy
 
 - **No telemetry, no analytics, no accounts.** The app makes zero network requests on startup.
-- **The only feature that touches the internet is reference image search**, which queries DuckDuckGo (no tracking, no API key).
+- **It goes online only when you ask it to:**
+  - Reference image search queries DuckDuckGo (no API key) and loads the result thumbnails. Saving one to a mood board keeps a copy of the thumbnail.
+  - "Download model" in the captions panel fetches the English model from Hugging Face, once.
+  - The two links in the captions panel (whisper.cpp on GitHub, the model page on Hugging Face) open in your own web browser.
 - **All your videos, audio, recordings, images, mood boards, and projects stay on your computer.**
 
 ---

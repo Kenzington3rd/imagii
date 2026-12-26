@@ -2,46 +2,63 @@ import { spawn, type ChildProcess } from 'node:child_process'
 import { writeFile, unlink } from 'node:fs/promises'
 import path from 'node:path'
 import { tmpdir } from 'node:os'
-import { ffmpegPath } from './paths'
-import { cropToFrame, even, type SourceDimensions } from './filters'
+import { ffmpegPath, uniqueOutputPath } from './paths'
+import {
+  buildExportAudioFilter,
+  buildVideoFilter,
+  even,
+  EVEN_DIMENSIONS_FILTER,
+  type SourceDimensions,
+  type TextFileFor
+} from './filters'
+import { encodeRate, PLATFORM_PRESETS, type PlatformPreset } from './presets'
+import { createTextFiles } from './textFiles'
 import { probeVideo } from './probe'
 import { cancelledOr, killAsCancelled } from './cancelMark'
+import { guardOutput } from './partialOutput'
+import { CancelledError } from '../../shared/cancel'
 import { assertDefined } from '../../shared/assert'
-import type { CropRect } from '../../shared/clip'
+import { clipSpeed, type CompileSegment, type WatermarkSpec } from '../../shared/clip'
 
 export interface ConcatJobSpec {
   jobId: string
   sourcePath: string
   outDir: string
-  /** `cropRect` is the clip's manual crop (T-96): each segment is cut from it
-   *  exactly as a platform export is, then scaled to the compilation's size. */
-  segments: Array<{ startSec: number; endSec: number; name: string; cropRect?: CropRect | null }>
+  /** The clips themselves (T-120): crop, speed, grade, text, zoom, shake. */
+  segments: CompileSegment[]
+  watermark?: WatermarkSpec | null
   fadeMs: number
   width: number
   height: number
+  /** T-131: level every segment to the same loudness. */
+  evenVolume?: boolean
 }
 
 /**
- * The video filter that makes ONE compilation segment (T-96): the clip's crop
- * and a centered cut of it to the compilation's shape (`cropToFrame`, the
- * chain a platform export uses — the crop is the new frame, T-83), then the
- * scale that normalizes every segment to the same size so the stream-copy join
- * below sees identical streams. Without the cut, `scale` forces the
- * compilation's exact WxH on whatever shape the segment has: a 9:16 crop would
- * come out three times too wide, and so did any source that was not 16:9
- * before this (a 4:3 recording was stretched 1.33x).
+ * The one shape every segment of a compilation is encoded at, so the
+ * stream-copy join sees identical streams. Even W/H for libx264; the frame
+ * rate follows the source as a platform export does.
  */
-export function buildSegmentFilter(
-  cropRect: CropRect | null | undefined,
-  source: SourceDimensions,
-  width: number,
-  height: number
-): string {
-  // M4 fix (round 15): even W/H so libx264 doesn't reject the encode.
-  // The IPC validator already enforces 16..16384 but doesn't snap to even.
+export function segmentPreset(width: number, height: number, sourceFps: number): PlatformPreset {
   const w = even(width)
   const h = even(height)
-  return [...cropToFrame(cropRect, source, w / h), `scale=${w}:${h}:flags=lanczos,setsar=1`].join(',')
+  const base = PLATFORM_PRESETS.youtube
+  return { ...base, width: w, height: h, aspectRatio: w / h, fps: encodeRate(base, sourceFps).fps }
+}
+
+/**
+ * The video filter that makes ONE compilation segment: the same builder, and
+ * so the same recipe, as a platform export (T-96, T-120).
+ */
+export function buildSegmentFilter(
+  segment: CompileSegment,
+  preset: PlatformPreset,
+  source: SourceDimensions,
+  watermark?: WatermarkSpec | null,
+  textFile?: TextFileFor
+): string {
+  const clip = { ...segment, cropRect: segment.cropRect ?? null, textOverlays: segment.textOverlays ?? [] }
+  return buildVideoFilter(clip, preset, source, watermark, textFile)
 }
 
 // M3 fix (round 15): register every spawn so a renderer-initiated cancel or
@@ -73,7 +90,10 @@ export function cancelAllConcatJobs(): void {
   activeJobs.clear()
 }
 
-export async function runConcat(spec: ConcatJobSpec): Promise<{ outputPath: string }> {
+export async function runConcat(
+  spec: ConcatJobSpec,
+  isCancelled: () => boolean = () => false
+): Promise<{ outputPath: string }> {
   const tempDir = path.join(tmpdir(), 'imagii-concat')
   const fs = await import('node:fs/promises')
   await fs.mkdir(tempDir, { recursive: true })
@@ -83,6 +103,7 @@ export async function runConcat(spec: ConcatJobSpec): Promise<{ outputPath: stri
   // until the OS reaped them.
   const segmentPaths: string[] = []
   let listFile: string | null = null
+  const texts = createTextFiles()
   const fade = Math.max(0, Math.min(2, spec.fadeMs / 1000))
 
   try {
@@ -90,6 +111,7 @@ export async function runConcat(spec: ConcatJobSpec): Promise<{ outputPath: stri
   // for every segment (main reads them, as a platform export does).
   const probe = await probeVideo(spec.sourcePath)
   const source = { width: probe.width, height: probe.height }
+  const preset = segmentPreset(spec.width, spec.height, probe.fps)
   const segCount = spec.segments.length
   for (let i = 0; i < segCount; i++) {
     const seg = assertDefined(spec.segments[i], `segments[${i}]`)
@@ -100,17 +122,23 @@ export async function runConcat(spec: ConcatJobSpec): Promise<{ outputPath: stri
       throw new Error(`segments[${i}] range invalid (endSec must exceed startSec)`)
     }
     const segPath = path.join(tempDir, `seg-${spec.jobId}-${i}.mp4`)
-    const dur = Math.max(0.1, seg.endSec - seg.startSec)
+    // Output seconds: a 2x clip is half as long, and the fade-out sits there.
+    const speed = clipSpeed(seg)
+    const dur = Math.max(0.1, (seg.endSec - seg.startSec) / speed)
     const fadeIn = i === 0 ? 0 : fade
     const fadeOut = i === segCount - 1 ? 0 : fade
     const filters: string[] = [
-      buildSegmentFilter(seg.cropRect, source, spec.width, spec.height)
+      buildSegmentFilter(seg, preset, source, spec.watermark, texts.textFile)
     ]
     if (fadeIn > 0) filters.push(`fade=t=in:st=0:d=${fadeIn}`)
     if (fadeOut > 0)
       filters.push(`fade=t=out:st=${(dur - fadeOut).toFixed(3)}:d=${fadeOut}`)
 
     const audioFilters: string[] = []
+    // T-131: levelled per segment, so every clip lands at the same loudness,
+    // and before the fades, so levelling cannot undo them.
+    const audioBase = buildExportAudioFilter(speed, spec.evenVolume)
+    if (audioBase) audioFilters.push(audioBase)
     if (fadeIn > 0) audioFilters.push(`afade=t=in:st=0:d=${fadeIn}`)
     if (fadeOut > 0)
       audioFilters.push(`afade=t=out:st=${(dur - fadeOut).toFixed(3)}:d=${fadeOut}`)
@@ -127,6 +155,7 @@ export async function runConcat(spec: ConcatJobSpec): Promise<{ outputPath: stri
       filters.join(',')
     ]
     if (audioFilters.length > 0) args.push('-af', audioFilters.join(','))
+    if (spec.evenVolume) args.push('-ar', '48000')
     args.push(
       '-c:v',
       'libx264',
@@ -139,13 +168,16 @@ export async function runConcat(spec: ConcatJobSpec): Promise<{ outputPath: stri
       '-b:a',
       '192k',
       '-r',
-      '30',
+      String(preset.fps),
       segPath
     )
 
     // Track the segment path BEFORE starting ffmpeg so a partial-write
     // failure mid-encode still gets cleaned up by the outer finally.
     segmentPaths.push(segPath)
+    // T-98: between segments (and during the probe) there is no child to kill.
+    if (isCancelled()) throw new CancelledError()
+    texts.write()
     await new Promise<void>((resolve, reject) => {
       const child = spawn(ffmpegPath, args, { windowsHide: true })
       const childKey = `${spec.jobId}:seg-${i}`
@@ -178,7 +210,9 @@ export async function runConcat(spec: ConcatJobSpec): Promise<{ outputPath: stri
   await writeFile(listFilePath, listContent, 'utf8')
 
   const base = path.parse(spec.sourcePath).name
-  const outputPath = path.join(spec.outDir, `${base}_compilation.mp4`)
+  const outputPath = await uniqueOutputPath(spec.outDir, `${base}_compilation.mp4`)
+  const discardPartial = await guardOutput(outputPath)
+  if (isCancelled()) throw new CancelledError()
 
   await new Promise<void>((resolve, reject) => {
     const child = spawn(
@@ -210,12 +244,15 @@ export async function runConcat(spec: ConcatJobSpec): Promise<{ outputPath: stri
     })
     child.on('error', (err) => {
       activeJobs.delete(childKey)
-      reject(cancelledOr(child, err))
+      void discardPartial().then(() => reject(cancelledOr(child, err)))
     })
     child.on('close', (code) => {
       activeJobs.delete(childKey)
       if (code === 0) resolve()
-      else reject(cancelledOr(child, new Error(`concat exit ${code}: ${stderr.slice(-500)}`)))
+      else {
+        const failure = new Error(`concat exit ${code}: ${stderr.slice(-500)}`)
+        void discardPartial().then(() => reject(cancelledOr(child, failure)))
+      }
     })
   })
 
@@ -224,6 +261,7 @@ export async function runConcat(spec: ConcatJobSpec): Promise<{ outputPath: stri
     // Cleanup runs on every exit path: success, failure mid-loop, or a
     // throw before listFile was created. Each unlink ignores ENOENT so
     // partial state is fine.
+    texts.remove()
     for (const p of segmentPaths) {
       try {
         await unlink(p)
@@ -245,19 +283,33 @@ export async function runPipComposite(
   jobId: string,
   basePath: string,
   overlayPath: string,
-  outputPath: string,
+  requestedPath: string,
   options: {
     overlayWidth: number
     position: 'top-left' | 'top-right' | 'bottom-left' | 'bottom-right'
     margin: number
-  }
+  },
+  isCancelled: () => boolean = () => false
 ): Promise<{ outputPath: string }> {
   const { position, margin, overlayWidth } = options
   const x = position.includes('left') ? margin : `main_w-overlay_w-${margin}`
   const y = position.includes('top') ? margin : `main_h-overlay_h-${margin}`
   const filter =
-    `[1:v]scale=${overlayWidth}:-1[ov];` +
-    `[0:v][ov]overlay=${x}:${y}[v]`
+    `[0:v]${EVEN_DIMENSIONS_FILTER}[base];` +
+    `[1:v]scale=${overlayWidth}:-1,${EVEN_DIMENSIONS_FILTER}[ov];` +
+    `[base][ov]overlay=${x}:${y}[v]`
+  // T-107: the base decides how long the result is. `-shortest` let a longer
+  // overlay run on over a frozen last frame whenever the base had no audio.
+  if (isCancelled()) throw new CancelledError()
+  const { duration: baseDuration } = await probeVideo(basePath)
+
+  const outputPath = await uniqueOutputPath(
+    path.dirname(requestedPath),
+    path.basename(requestedPath)
+  )
+  const discardPartial = await guardOutput(outputPath)
+  // T-98: a Cancel during the probe had no child to kill.
+  if (isCancelled()) throw new CancelledError()
 
   await new Promise<void>((resolve, reject) => {
     const child = spawn(
@@ -284,7 +336,8 @@ export async function runPipComposite(
         'aac',
         '-b:a',
         '192k',
-        '-shortest',
+        '-t',
+        baseDuration.toFixed(3),
         // B5 fix (round 15): PiP composite MP4 needs faststart so web players
         // don't stall while seeking the moov atom.
         '-movflags',
@@ -305,12 +358,15 @@ export async function runPipComposite(
     })
     child.on('error', (err) => {
       activeJobs.delete(jobId)
-      reject(cancelledOr(child, err))
+      void discardPartial().then(() => reject(cancelledOr(child, err)))
     })
     child.on('close', (code) => {
       activeJobs.delete(jobId)
       if (code === 0) resolve()
-      else reject(cancelledOr(child, new Error(`pip exit ${code}: ${stderr.slice(-500)}`)))
+      else {
+        const failure = new Error(`pip exit ${code}: ${stderr.slice(-500)}`)
+        void discardPartial().then(() => reject(cancelledOr(child, failure)))
+      }
     })
   })
 

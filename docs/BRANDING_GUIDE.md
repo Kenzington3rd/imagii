@@ -105,7 +105,7 @@ scans the renderer's rendered strings for the mechanical half of it.
 | **Title starters** | title ideas, title generator | The posting helper that builds four title drafts. |
 | **Clip Kit** | clip kit, Clip kit | One clip exported for all five platforms plus thumbnails. |
 | **Reframe to 9:16** | Auto-reframe, smart crop | A fixed vertical strip. It tracks nothing. |
-| **Crop guides** | Safe zones | The Player's overlay of the 9:16, 1:1 and 4:5 shapes. |
+| **Crop guides** | Safe zones | The Player's overlay of the 9:16, 1:1 and 4:5 shapes, or of the two boxes on a "Facecam over gameplay" clip. |
 | **Show in folder** | Show, Reveal, Open location | Selects a finished file in Explorer. |
 
 ### Writing a label
@@ -155,10 +155,11 @@ SAME verb, and the toast that follows uses its past tense.
 - **The completion verb is "Saved" or "Exported"**, plus what and, where it
   helps, where: "Saved the GIF", "Exported 4 files". Never "done", "finished" or
   "ready" for a file that was written.
-- **A toast that carries the ONLY way to do something lasts at least 8 s** and
-  names the action in full: "Show in folder", never a bare "Show"; "Edit in
-  Video Studio". The default 2 s is a notification, not a place to keep a
-  button. `lib/savedToast.tsx` is the one helper that does this.
+- **A toast that carries the ONLY way to do something stays until dismissed**
+  (it ends in "Dismiss") and names the action in full: "Show in folder", never
+  a bare "Show"; "Edit in Video Studio". Any timer takes the button away from
+  someone using the keyboard. A plain confirmation keeps its timer.
+  `lib/savedToast.tsx` is the one helper that does this.
 - A canceled job is neutral ("Export canceled.") and says what survived; it is
   never a red error toast.
 

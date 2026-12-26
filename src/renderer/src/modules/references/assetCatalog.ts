@@ -1,5 +1,5 @@
 import { nanoid } from 'nanoid'
-import { asHint, type CanvasDocument, type CanvasLayer } from '@shared/canvas'
+import { asHint, asSample, type CanvasDocument, type CanvasLayer } from '@shared/canvas'
 import type { IconName } from '../../components/Icon'
 
 /**
@@ -147,8 +147,8 @@ export const ASSET_CATALOG: CatalogAsset[] = [
       background: 'transparent',
       layers: [
         rect('Plate', 80, 900, 720, 100, 'rgba(18,12,12,0.85)', '#ff3131', 2, 14),
-        txt('Name', 108, 920, 'Your Name', 38, '#ffffff'),
-        txt('Role', 108, 968, 'Your role · @handle', 18, '#ff3131')
+        asSample(txt('Name', 108, 920, 'Your Name', 38, '#ffffff')),
+        asSample(txt('Role', 108, 968, 'Your role · @handle', 18, '#ff3131'))
       ]
     }
   },
@@ -186,7 +186,7 @@ export const ASSET_CATALOG: CatalogAsset[] = [
         txt('Title', 200, 380, 'STARTING SOON', 130, '#ffffff', 'Impact, Inter, sans-serif'),
         txt('Sub', 200, 540, 'Stretch, grab water, settle in.', 36, '#ff3131'),
         rect('CountdownBg', 200, 660, 360, 120, 'rgba(255,49,49,0.18)', '#ff3131', 2, 14),
-        txt('Countdown', 240, 690, '0:00', 80, '#ff3131', 'Impact, Inter, sans-serif')
+        asSample(txt('Countdown', 240, 690, '0:00', 80, '#ff3131', 'Impact, Inter, sans-serif'))
       ]
     }
   },
@@ -260,7 +260,7 @@ export const ASSET_CATALOG: CatalogAsset[] = [
       background: '#1c1313',
       layers: [
         rect('Title bar', 0, 0, 1080, 140, '#ff3131'),
-        txt('Title', 60, 40, 'CLIP TITLE HERE', 60, '#120c0c', 'Impact, Inter, sans-serif'),
+        asSample(txt('Title', 60, 40, 'CLIP TITLE HERE', 60, '#120c0c', 'Impact, Inter, sans-serif')),
         // T-91: the well was 520 wide — 13:20, not the 9:16 the description
         // promised. 450 x 800 is 9:16 exactly (and 315 keeps it centered), so a
         // vertical clip scaled to the well's height fills it with no bars.

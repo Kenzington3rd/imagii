@@ -1,10 +1,21 @@
-import { useRef, useState } from 'react'
+import { useState } from 'react'
 import { nanoid } from 'nanoid'
-import { useVideoStore } from './store/videoStore'
+import { clipSpeed, type Clip } from '@shared/clip'
+import { buildWatermark } from '@shared/watermark'
+import { useVideoJobs, useVideoStore } from './store/videoStore'
 import { OutputDirLabel } from '../../components/OutputDirLabel'
 import { PanelHeader } from '../../components/PanelHeader'
 import { reportFailure } from '../../lib/reportFailure'
 import { toastSaved } from '../../lib/savedToast'
+import { outputDurationSec } from './presets'
+
+const SPEEDS = [0.5, 1, 1.5, 2, 3]
+
+/** Will the GIF itself run over about 10 s? The range divided by the speed the
+ *  GIF is made at (T-120), not the source seconds. */
+export function gifRunsLong(clip: Pick<Clip, 'startSec' | 'endSec'>, speed: number): boolean {
+  return outputDurationSec({ ...clip, speedMultiplier: speed }) > 10
+}
 
 export function GifPanel(): JSX.Element | null {
   const source = useVideoStore((s) => s.source)
@@ -12,18 +23,19 @@ export function GifPanel(): JSX.Element | null {
   const selectedClipId = useVideoStore((s) => s.selectedClipId)
   const [width, setWidth] = useState(480)
   const [fps, setFps] = useState(15)
-  const [speed, setSpeed] = useState(1)
-  const [busy, setBusy] = useState(false)
+  // T-120: the clip's own speed until the user picks one for this clip's GIF.
+  const [picked, setPicked] = useState<{ clipId: string; speed: number } | null>(null)
   const [outDir, setOutDir] = useState<string | null>(null)
-  // Round 17 B2: jobId for the Cancel button.
-  const jobIdRef = useRef<string | null>(null)
+  // T-112: the running job (and the id its Cancel targets) outlives the panel.
+  const { running: busy, jobId: runningId } = useVideoJobs((s) => s.gif)
 
   if (!source) return null
   const clip = clips.find((c) => c.id === selectedClipId)
   if (!clip) return null
 
-  const duration = clip.endSec - clip.startSec
-  const tooLong = duration > 10
+  const speed = picked?.clipId === clip.id ? picked.speed : clipSpeed(clip)
+  const speeds = SPEEDS.includes(speed) ? SPEEDS : [...SPEEDS, speed].sort((a, b) => a - b)
+  const tooLong = gifRunsLong(clip, speed)
 
   async function pickDir(): Promise<void> {
     const picked = await window.api.video.pickOutputDir()
@@ -38,40 +50,45 @@ export function GifPanel(): JSX.Element | null {
       if (!dir) return
       setOutDir(dir)
     }
-    setBusy(true)
+    if (useVideoJobs.getState().gif.running) return
     const jobId = nanoid(10)
-    jobIdRef.current = jobId
+    const { patch } = useVideoJobs.getState()
+    patch('gif', { running: true, jobId })
     try {
       const result = await window.api.video.exportGif({
         jobId,
         sourcePath: source.filePath,
         outDir: dir,
-        startSec: clip.startSec,
-        endSec: clip.endSec,
+        // T-124: the clip as it is, so the GIF keeps its whole recipe.
+        clip,
+        watermark: buildWatermark(
+          await window.api.settings.get<string>('streamerHandle'),
+          await window.api.settings.get<string>('watermarkPosition')
+        ),
         width,
         fps,
-        speed,
-        // T-96: the GIF is made from the crop the user drew for this clip.
-        cropRect: clip.cropRect
+        speed
       })
       toastSaved('Saved the GIF', result.outputPath)
     } catch (err) {
       reportFailure(err, { failed: 'GIF export failed.', canceled: 'GIF canceled.' })
     } finally {
-      setBusy(false)
-      jobIdRef.current = null
+      patch('gif', { running: false, jobId: null })
     }
   }
 
   async function cancel(): Promise<void> {
-    const id = jobIdRef.current
-    if (!id) return
-    await window.api.video.cancelGif(id)
+    if (!runningId) return
+    await window.api.video.cancelGif(runningId)
   }
 
   return (
     <div className="card p-3 flex flex-col gap-3 text-sm">
       <PanelHeader icon="image">Export as GIF</PanelHeader>
+      <p className="text-xs text-ink-dim">
+        Makes a GIF of the selected clip at the speed picked here. It keeps the clip's crop,
+        color, text and effects, plus your watermark.
+      </p>
       {tooLong ? (
         <p className="text-xs text-warn">
           GIF exports over about 10 s get huge. Trim the clip first.
@@ -81,7 +98,7 @@ export function GifPanel(): JSX.Element | null {
         <label className="flex flex-col gap-1 text-xs">
           <span className="text-ink-muted">Width</span>
           <select
-            className="bg-bg-base rounded px-1 py-0.5"
+            className="input px-1 py-0.5"
             value={width}
             onChange={(e) => setWidth(Number(e.target.value))}
           >
@@ -95,7 +112,7 @@ export function GifPanel(): JSX.Element | null {
         <label className="flex flex-col gap-1 text-xs">
           <span className="text-ink-muted">Frame rate</span>
           <select
-            className="bg-bg-base rounded px-1 py-0.5"
+            className="input px-1 py-0.5"
             value={fps}
             onChange={(e) => setFps(Number(e.target.value))}
           >
@@ -110,15 +127,15 @@ export function GifPanel(): JSX.Element | null {
         <label className="flex flex-col gap-1 text-xs">
           <span className="text-ink-muted">Speed</span>
           <select
-            className="bg-bg-base rounded px-1 py-0.5"
+            className="input px-1 py-0.5"
             value={speed}
-            onChange={(e) => setSpeed(Number(e.target.value))}
+            onChange={(e) => setPicked({ clipId: clip.id, speed: Number(e.target.value) })}
           >
-            <option value="0.5">0.5×</option>
-            <option value="1">1×</option>
-            <option value="1.5">1.5×</option>
-            <option value="2">2×</option>
-            <option value="3">3×</option>
+            {speeds.map((s) => (
+              <option key={s} value={String(s)}>
+                {Number(s.toFixed(2))}×
+              </option>
+            ))}
           </select>
         </label>
       </div>
@@ -127,7 +144,7 @@ export function GifPanel(): JSX.Element | null {
           <OutputDirLabel outDir={outDir} />
         </button>
         <button
-          className="btn-primary px-4 py-1.5 ml-auto disabled:opacity-50"
+          className="btn-ghost px-4 py-1.5 ml-auto disabled:opacity-50"
           disabled={busy}
           onClick={exportGif}
           // The GIF job has no percent feed — this button label IS the

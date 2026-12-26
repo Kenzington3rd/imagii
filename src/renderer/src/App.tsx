@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import { createPortal } from 'react-dom'
 import { Routes, Route, Navigate } from 'react-router-dom'
 import { Welcome } from './routes/Welcome'
 import { Home } from './routes/Home'
@@ -11,7 +12,9 @@ import { AppToaster } from './components/AppToaster'
 import { ErrorBoundary } from './components/ErrorBoundary'
 import { HotkeyOverlay } from './components/HotkeyOverlay'
 import { Icon } from './components/Icon'
+import { ReplaceWorkDialog } from './components/ReplaceWorkDialog'
 import { useAutosave } from './hooks/useAutosave'
+import { useFocusHeadingOnRoute } from './hooks/useFocusHeadingOnRoute'
 
 type Status = { phase: 'loading' } | { phase: 'welcome' } | { phase: 'ready' }
 
@@ -49,6 +52,7 @@ export function App(): JSX.Element {
   // Gating on `ready` keeps the welcome screen out of the autosave stream.
   // The empty-project skip is handled main-side via isSafeToAutosave.
   useAutosave({ enabled: status.phase === 'ready' })
+  useFocusHeadingOnRoute()
 
   useEffect(() => {
     let cancelled = false
@@ -110,6 +114,8 @@ export function App(): JSX.Element {
           it since round 15. Mounted outside <Routes> so one instance serves
           every route and reads the current one via useLocation. */}
       <HotkeyOverlay />
+      {/* T-115: the one "replace your current work?" question. */}
+      <ReplaceWorkDialog />
       {/* T-31: one toast surface for the whole app, mounted beside the
           overlay for the same reason — every route raises toasts, and the
           five studios that each mounted their own left Home (and any future
@@ -117,8 +123,9 @@ export function App(): JSX.Element {
           autosave" and every error path. react-hot-toast keeps one global
           toast store per `toasterId`, so two <Toaster>s without one both
           draw every toast: an app-level mount and a per-studio mount cannot
-          coexist. */}
-      <AppToaster />
+          coexist. Portaled out of #root (T-77), which is inert while a dialog
+          is open: a toast there would be silent and its buttons dead. */}
+      {createPortal(<AppToaster />, document.body)}
     </ErrorBoundary>
   )
 }

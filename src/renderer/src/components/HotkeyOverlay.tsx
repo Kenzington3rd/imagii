@@ -18,9 +18,11 @@ export interface Shortcut {
  */
 export const SHORTCUTS_BY_ROUTE: Record<string, Shortcut[]> = {
   '/video': [
-    { keys: 'Space', description: 'Play / pause (player focused)' },
+    { keys: 'Space', description: 'Play / pause' },
     { keys: '← / →', description: 'Nudge 0.1 s (player or timeline focused)' },
-    { keys: 'Home / End', description: 'Jump to start / end (timeline focused)' },
+    { keys: '← / → on a trim handle', description: 'Move it one frame' },
+    { keys: 'Shift+← / →', description: 'Move a focused trim handle 1 s' },
+    { keys: 'Home / End', description: 'Jump to start / end (timeline or trim handle focused)' },
     { keys: 'Click timeline', description: 'Scrub the playhead to that point' },
     { keys: ', / .', description: 'Frame step back / forward' },
     { keys: 'I / O', description: 'Set in / out point at playhead' },
@@ -47,6 +49,8 @@ export const SHORTCUTS_BY_ROUTE: Record<string, Shortcut[]> = {
   '/record': [
     { keys: 'Click thumbnail', description: 'Pick screen / window' },
     { keys: 'Esc', description: 'Stop recording (when running)' },
+    { keys: 'Ctrl+Shift+F9', description: 'Stop recording from any app (when running)' },
+    { keys: 'Ctrl+Shift+F8', description: 'Drop a marker from any app (when running)' },
     { keys: '?', description: 'Toggle this overlay' }
   ],
   '/references': [
@@ -71,7 +75,7 @@ export const SHORTCUTS_BY_ROUTE: Record<string, Shortcut[]> = {
  * typing (a `?` belongs in the textarea, not in a modal that steals focus),
  * and never while a dialog that isn't this overlay owns the window.
  *
- * T-72: that last clause cannot be a bare `isModalOpen()`. This overlay
+ * T-72: that last clause cannot be a bare "is any modal open". This overlay
  * renders its OWN Modal, so the moment it is up it is itself one of the open
  * modals and a blanket guard would trap it open — `?` could no longer close
  * the thing `?` opened, and the panel's own "Press ? again to close." would
@@ -143,7 +147,7 @@ export function HotkeyOverlay(): JSX.Element | null {
       className="max-w-md w-full p-6 ring-1 ring-accent/40"
     >
       <div className="flex items-center justify-between mb-4">
-        <h2 className="text-lg font-semibold">Keyboard shortcuts</h2>
+        <div aria-hidden="true" className="text-lg font-semibold">Keyboard shortcuts</div>
         <button
           onClick={() => setOpen(false)}
           className="text-ink-dim hover:text-ink-base text-sm"

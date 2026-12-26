@@ -78,24 +78,42 @@ export interface RecordingSource {
   type: 'screen' | 'window'
 }
 
-export interface RecordingSpec {
-  webmBytes: ArrayBuffer
-  filename: string
-  sourceLabel?: string
-  durationMs?: number
-  convertToMp4: boolean
-}
-
 /**
  * Round 18 H1: options for `recording:finalize` in the streaming save
- * protocol (begin → appendChunk* → finalize). Same fields the legacy
- * one-shot RecordingSpec carries, minus the giant webmBytes payload —
- * bytes travel per-chunk via `recording:appendChunk` instead.
+ * protocol (begin → appendChunk* → finalize). Bytes travel per-chunk via
+ * `recording:appendChunk`.
  */
+/** T-132: a global hotkey as main set it up; `ok` false means it is off. */
+export interface RecordingHotkey {
+  key: string
+  ok: boolean
+}
+
+export interface RecordingHotkeys {
+  stop: RecordingHotkey
+  marker: RecordingHotkey
+}
+
 export interface RecordingFinalizeSpec {
   filename: string
   durationMs?: number
   convertToMp4: boolean
+  /** T-130: 'auto' writes into the recordings folder; 'saveAs' asks. */
+  mode: 'auto' | 'saveAs'
+}
+
+/** T-130: a saved recording, as the card shows it. */
+export interface RecordingFile {
+  path: string
+  name: string
+  mtimeMs: number
+  /** Null when the file could not be read for its length. */
+  durationMs: number | null
+}
+
+/** T-108: the save dialog was closed; the take is still held, unsaved. */
+export interface RecordingSaveCancelled {
+  canceled: true
 }
 
 export interface RecordingResult {
@@ -103,4 +121,6 @@ export interface RecordingResult {
   sizeBytes: number
   format: 'webm' | 'mp4'
   durationMs: number
+  /** T-132: marker times that could not be written beside the file. */
+  lostMarkers?: number[]
 }

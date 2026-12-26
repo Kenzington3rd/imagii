@@ -313,8 +313,11 @@ describe('the toast helper is the one place a reveal button is built', () => {
     for (const rel of panels) {
       const text = parseSource(path.join(RENDERER_ROOT, rel)).text
       expect(text, rel).toMatch(/toastSaved\(/)
-      // No panel builds its own reveal button inside a toast any more.
-      expect(text, rel).not.toMatch(/revealInFolder/)
+      // No panel builds its own reveal button inside a toast any more. The one
+      // exception is not a toast: Record's card for a take whose save failed
+      // shows the kept file (T-108).
+      const own = rel.endsWith('RecordStudio.tsx') ? 1 : 0
+      expect(text.match(/revealInFolder/g)?.length ?? 0, rel).toBe(own)
     }
     expect(parseSource(path.join(RENDERER_ROOT, SAVED)).text).toMatch(/revealInFolder/)
   })

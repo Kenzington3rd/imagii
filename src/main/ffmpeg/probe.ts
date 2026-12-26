@@ -19,6 +19,8 @@ interface FfprobeStream {
   height?: number
   r_frame_rate?: string
   avg_frame_rate?: string
+  tags?: { rotate?: string }
+  side_data_list?: Array<{ rotation?: number }>
 }
 
 interface FfprobeFormat {
@@ -37,6 +39,18 @@ function parseFps(rate: string | undefined): number {
   const [num, den] = rate.split('/').map(Number)
   if (!num || !den) return 0
   return num / den
+}
+
+/**
+ * T-107: phones store a portrait video as landscape pixels plus a rotation
+ * (`side_data_list` in newer ffprobe, `tags.rotate` in older). ffmpeg applies
+ * it before any filter and the preview player applies it too, so the size
+ * every caller needs is the displayed one.
+ */
+function isQuarterTurned(stream: FfprobeStream): boolean {
+  const side = stream.side_data_list?.find((d) => d.rotation !== undefined)?.rotation
+  const rotation = Number(side ?? stream.tags?.rotate ?? 0)
+  return Math.abs(rotation) % 180 === 90
 }
 
 export function probeVideo(filePath: string): Promise<ProbeResult> {
@@ -94,10 +108,11 @@ export function probeVideo(filePath: string): Promise<ProbeResult> {
           return
         }
         const fps = parseFps(video.avg_frame_rate) || parseFps(video.r_frame_rate)
+        const turned = isQuarterTurned(video)
         resolve({
           duration,
-          width: video.width ?? 0,
-          height: video.height ?? 0,
+          width: (turned ? video.height : video.width) ?? 0,
+          height: (turned ? video.width : video.height) ?? 0,
           fps,
           videoCodec: video.codec_name ?? 'unknown',
           audioCodec: audio?.codec_name ?? null,

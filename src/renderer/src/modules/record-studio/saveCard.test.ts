@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { saveCard } from './saveCard'
+import { keptCard, saveCard } from './saveCard'
 
 /**
  * T-88 — the post-Stop card tells the truth per state.
@@ -59,5 +59,13 @@ describe('saveCard', () => {
     for (const discarding of [true, false]) {
       expect(saveCard(false, discarding).status).not.toMatch(/convert/i)
     }
+  })
+})
+
+describe('keptCard (T-108)', () => {
+  it('after a failed save: Retry and the reason', () => {
+    const card = keptCard("Couldn't save the recording (your disk is full).")
+    expect(card.saveLabel).toBe('Retry')
+    expect(card.note).toContain('your disk is full')
   })
 })

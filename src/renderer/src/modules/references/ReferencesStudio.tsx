@@ -27,11 +27,11 @@ export function ReferencesStudio(): JSX.Element {
   useUndoRedoHotkeys(undo, redo)
 
   return (
-    <div className="h-full overflow-auto px-8 py-6 flex flex-col gap-4">
+    <main className="h-full overflow-auto px-8 py-6 flex flex-col gap-4">
       <header className="flex items-center justify-between">
         <div>
           <HomeLink />
-          <h1 className="text-2xl font-semibold mt-1">References</h1>
+          <h1 tabIndex={-1} className="text-2xl font-semibold mt-1">References</h1>
           <p className="text-xs text-ink-muted mt-1">
             Search inspiration, save mood boards, or drop a built-in asset
             straight into Stream Graphics.
@@ -73,7 +73,7 @@ export function ReferencesStudio(): JSX.Element {
       </div>
 
       {tutorial.active ? <Tutorial def={tutorial.def} onClose={tutorial.stop} /> : null}
-    </div>
+    </main>
   )
 }
 
@@ -92,6 +92,7 @@ function TabButton({
   return (
     <button
       onClick={() => onClick(id)}
+      aria-current={active ? 'page' : undefined}
       className={`px-4 py-2 text-sm border-b-2 transition-colors ${
         active
           ? 'border-accent text-ink-base font-medium'

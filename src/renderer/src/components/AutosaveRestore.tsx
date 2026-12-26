@@ -8,6 +8,7 @@ import { ipcErrorMessage } from '@shared/ipcError'
 import { countOf } from '@shared/plural'
 import { ERROR_TOAST_MS } from '@shared/userFacingError'
 import { reportFailure } from '../lib/reportFailure'
+import { confirmReplaceWork } from '../lib/replaceWork'
 import { Icon } from './Icon'
 
 interface AutosaveSnapshot {
@@ -25,6 +26,16 @@ interface AutosaveSnapshot {
 
 const STALE_THRESHOLD_MS = 7 * 24 * 60 * 60 * 1000 // 7 days
 
+/**
+ * T-115: the offer is about the LAST session, once. An autosave written since
+ * this launch is the work already on screen, and an answered offer (Restore,
+ * Later, Clear, Dismiss) stays answered. The unanswered one is held here so
+ * a trip to a studio and back still offers the last session, not this one.
+ */
+const sessionStartedAt = Date.now()
+let offerAnswered = false
+let pendingOffer: AutosaveSnapshot | null = null
+
 function formatAge(ms: number): string {
   if (ms < 60 * 1000) return 'just now'
   if (ms < 60 * 60 * 1000) return `${Math.floor(ms / 60000)} min ago`
@@ -34,8 +45,8 @@ function formatAge(ms: number): string {
 
 export function AutosaveRestore(): JSX.Element | null {
   const navigate = useNavigate()
-  const [snapshot, setSnapshot] = useState<AutosaveSnapshot | null>(null)
-  const [dismissed, setDismissed] = useState(false)
+  const [snapshot, setSnapshot] = useState<AutosaveSnapshot | null>(pendingOffer)
+  const [dismissed, setDismissed] = useState(offerAnswered)
   const [busy, setBusy] = useState(false)
   // Round 17 B7: lightweight metadata (size + age) shown via `autosave.info`
   // without loading the whole project. Lets the home page show "Last
@@ -52,6 +63,7 @@ export function AutosaveRestore(): JSX.Element | null {
     void window.api.autosave.info().then((meta) => {
       if (!cancelled) setInfo(meta)
     })
+    if (offerAnswered || pendingOffer) return
     void window.api.autosave.read().then((result) => {
       if (cancelled) return
       // Only offer restore if the autosave is fresh AND validates
@@ -59,8 +71,10 @@ export function AutosaveRestore(): JSX.Element | null {
         result.ok &&
         result.project &&
         result.info?.ageMs !== undefined &&
-        result.info.ageMs < STALE_THRESHOLD_MS
+        result.info.ageMs < STALE_THRESHOLD_MS &&
+        result.project.savedAt < sessionStartedAt
       ) {
+        pendingOffer = result
         setSnapshot(result)
       } else if (!result.ok && result.info?.exists) {
         // T-33: a corruption notice, gated on nothing but the file being
@@ -81,6 +95,12 @@ export function AutosaveRestore(): JSX.Element | null {
     }
   }, [])
 
+  function answered(): void {
+    offerAnswered = true
+    pendingOffer = null
+    setDismissed(true)
+  }
+
   if (dismissed || !snapshot || !snapshot.info) {
     // Round 17 B7: even when there's no restore prompt to show, surface a
     // single-line "Last autosave: 5 min ago" so the user knows imagii is
@@ -97,6 +117,7 @@ export function AutosaveRestore(): JSX.Element | null {
 
   async function restore(): Promise<void> {
     if (!snapshot?.project) return
+    if (!(await confirmReplaceWork(['video', 'audio', 'image']))) return
     setBusy(true)
     const release = suppressAutosave()
     let restored = false
@@ -111,7 +132,7 @@ export function AutosaveRestore(): JSX.Element | null {
       } else {
         toast.success('Restored from autosave')
       }
-      setDismissed(true)
+      answered()
       // T-47: and back to the studio they were in, with the selections and
       // the playhead applyProject just put back. Only on the user's own
       // click — continuity is what Restore means, never something that
@@ -140,7 +161,7 @@ export function AutosaveRestore(): JSX.Element | null {
     try {
       await window.api.autosave.clear()
       toast('Autosave cleared', { icon: <Icon name="trash" size={18} /> })
-      setDismissed(true)
+      answered()
     } catch (err) {
       // T-57: a clear that failed leaves the file exactly where it was, so
       // the banner stays too — with its button, because trying again is the
@@ -186,7 +207,7 @@ export function AutosaveRestore(): JSX.Element | null {
         </button>
         <button
           className="btn-ghost px-3 py-1 text-xs"
-          onClick={() => setDismissed(true)}
+          onClick={answered}
         >
           Dismiss
         </button>
@@ -219,7 +240,7 @@ export function AutosaveRestore(): JSX.Element | null {
       </button>
       <button
         className="btn-ghost px-3 py-1 text-xs"
-        onClick={() => setDismissed(true)}
+        onClick={answered}
       >
         Later
       </button>

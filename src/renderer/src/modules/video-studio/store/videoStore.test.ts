@@ -24,7 +24,7 @@ const FAKE_SOURCE: VideoSource = {
   }
 }
 
-describe('addClipFromRange — reversed-range guard (Phase 2.12)', () => {
+describe('addScannedClip — reversed-range guard (Phase 2.12)', () => {
   beforeEach(() => {
     useVideoStore.setState({
       source: FAKE_SOURCE,
@@ -34,7 +34,7 @@ describe('addClipFromRange — reversed-range guard (Phase 2.12)', () => {
   })
 
   it('adds a clip when range is well-formed', () => {
-    useVideoStore.getState().addClipFromRange('valid', 5, 15)
+    useVideoStore.getState().addScannedClip('valid', 5, 15)
     const clips = useVideoStore.getState().clips
     expect(clips).toHaveLength(1)
     expect(clips[0]?.startSec).toBe(5)
@@ -42,23 +42,23 @@ describe('addClipFromRange — reversed-range guard (Phase 2.12)', () => {
   })
 
   it('rejects reversed range (start >= end) silently', () => {
-    useVideoStore.getState().addClipFromRange('reversed', 15, 5)
+    useVideoStore.getState().addScannedClip('reversed', 15, 5)
     expect(useVideoStore.getState().clips).toHaveLength(0)
   })
 
   it('rejects equal start and end', () => {
-    useVideoStore.getState().addClipFromRange('zero-length', 5, 5)
+    useVideoStore.getState().addScannedClip('zero-length', 5, 5)
     expect(useVideoStore.getState().clips).toHaveLength(0)
   })
 
   it('rejects non-finite values', () => {
-    useVideoStore.getState().addClipFromRange('nan', NaN, 5)
-    useVideoStore.getState().addClipFromRange('inf', 0, Infinity)
+    useVideoStore.getState().addScannedClip('nan', NaN, 5)
+    useVideoStore.getState().addScannedClip('inf', 0, Infinity)
     expect(useVideoStore.getState().clips).toHaveLength(0)
   })
 
   it('clamps a range that extends past the source duration', () => {
-    useVideoStore.getState().addClipFromRange('overrun', -5, 999)
+    useVideoStore.getState().addScannedClip('overrun', -5, 999)
     const clip = useVideoStore.getState().clips[0]
     expect(clip).toBeDefined()
     expect(clip?.startSec).toBe(0)
@@ -67,7 +67,7 @@ describe('addClipFromRange — reversed-range guard (Phase 2.12)', () => {
 
   it('does nothing when no source is loaded', () => {
     useVideoStore.setState({ source: null, clips: [] })
-    useVideoStore.getState().addClipFromRange('orphan', 5, 15)
+    useVideoStore.getState().addScannedClip('orphan', 5, 15)
     expect(useVideoStore.getState().clips).toHaveLength(0)
   })
 })
@@ -76,7 +76,7 @@ describe('addClipFromRange — reversed-range guard (Phase 2.12)', () => {
 // used to toast "Clip added" regardless — a success message for a clip
 // that was never added. The answer is now the return value, and it has to
 // track the clips list exactly, in both directions.
-describe('addClipFromRange — return value reports what actually happened (T-48)', () => {
+describe('addScannedClip — return value reports what actually happened (T-48)', () => {
   beforeEach(() => {
     useVideoStore.setState({
       source: FAKE_SOURCE,
@@ -85,37 +85,37 @@ describe('addClipFromRange — return value reports what actually happened (T-48
     })
   })
 
-  it('returns true only when a clip really joined the list', () => {
-    expect(useVideoStore.getState().addClipFromRange('valid', 5, 15)).toBe(true)
+  it('says added only when a clip really joined the list', () => {
+    expect(useVideoStore.getState().addScannedClip('valid', 5, 15)).toBe('added')
     expect(useVideoStore.getState().clips).toHaveLength(1)
   })
 
-  it('returns false for every refusal, and adds nothing', () => {
-    const add = (name: string, a: number, b: number): boolean =>
-      useVideoStore.getState().addClipFromRange(name, a, b)
-    expect(add('reversed', 15, 5)).toBe(false)
-    expect(add('zero-length', 5, 5)).toBe(false)
-    expect(add('nan', NaN, 5)).toBe(false)
-    expect(add('inf', 0, Infinity)).toBe(false)
+  it('says refused for every refusal, and adds nothing', () => {
+    const add = (name: string, a: number, b: number): string =>
+      useVideoStore.getState().addScannedClip(name, a, b)
+    expect(add('reversed', 15, 5)).toBe('refused')
+    expect(add('zero-length', 5, 5)).toBe('refused')
+    expect(add('nan', NaN, 5)).toBe('refused')
+    expect(add('inf', 0, Infinity)).toBe('refused')
     expect(useVideoStore.getState().clips).toHaveLength(0)
   })
 
-  it('returns false with no source loaded', () => {
+  it('says refused with no source loaded', () => {
     useVideoStore.setState({ source: null, clips: [] })
-    expect(useVideoStore.getState().addClipFromRange('orphan', 5, 15)).toBe(false)
+    expect(useVideoStore.getState().addScannedClip('orphan', 5, 15)).toBe('refused')
   })
 
-  it('returns false for the collapsed range a past-the-end chat peak clamps to', () => {
+  it('says refused for the collapsed range a past-the-end chat peak clamps to', () => {
     // ChatHighlightPanel clamps both ends to the duration, so a peak whose
     // bucket starts after the video ends arrives here as duration→duration.
     const { duration } = FAKE_SOURCE.probe
-    expect(useVideoStore.getState().addClipFromRange('past the end', duration, duration)).toBe(
-      false
+    expect(useVideoStore.getState().addScannedClip('past the end', duration, duration)).toBe(
+      'refused'
     )
     expect(useVideoStore.getState().clips).toHaveLength(0)
     // …while a peak that merely runs OVER the end still lands, clamped.
-    expect(useVideoStore.getState().addClipFromRange('overruns', duration - 5, duration)).toBe(
-      true
+    expect(useVideoStore.getState().addScannedClip('overruns', duration - 5, duration)).toBe(
+      'added'
     )
     expect(useVideoStore.getState().clips).toHaveLength(1)
   })
@@ -301,8 +301,8 @@ describe('clip history — undo/redo (UX round 18)', () => {
   })
 
   it('undo restores a removed clip (and the prior selection)', () => {
-    useVideoStore.getState().addClipFromRange('keep', 0, 10)
-    useVideoStore.getState().addClipFromRange('doomed', 20, 30)
+    useVideoStore.getState().addScannedClip('keep', 0, 10)
+    useVideoStore.getState().addScannedClip('doomed', 20, 30)
     const doomed = useVideoStore.getState().clips[1]
     expect(doomed).toBeDefined()
 
@@ -322,7 +322,7 @@ describe('clip history — undo/redo (UX round 18)', () => {
   })
 
   it('undo restores a previous trim range', () => {
-    useVideoStore.getState().addClipFromRange('trim-me', 5, 15)
+    useVideoStore.getState().addScannedClip('trim-me', 5, 15)
     const id = useVideoStore.getState().clips[0]!.id
 
     useVideoStore.getState().setClipRange(id, 8, 12)
@@ -335,7 +335,7 @@ describe('clip history — undo/redo (UX round 18)', () => {
   })
 
   it('redo re-applies an undone change', () => {
-    useVideoStore.getState().addClipFromRange('redo-me', 5, 15)
+    useVideoStore.getState().addScannedClip('redo-me', 5, 15)
     const id = useVideoStore.getState().clips[0]!.id
 
     useVideoStore.getState().setClipRange(id, 8, 12)
@@ -349,7 +349,7 @@ describe('clip history — undo/redo (UX round 18)', () => {
   })
 
   it('caps history depth at 50 entries', () => {
-    useVideoStore.getState().addClipFromRange('cap', 0, 60)
+    useVideoStore.getState().addScannedClip('cap', 0, 60)
     const id = useVideoStore.getState().clips[0]!.id
     // 60 discrete mutations (toggling membership flips every call) — the
     // stack must retain only the newest 50 snapshots.
@@ -368,7 +368,7 @@ describe('clip history — undo/redo (UX round 18)', () => {
   })
 
   it('a trim drag (many setClipRange calls) coalesces into one undo step', () => {
-    useVideoStore.getState().addClipFromRange('drag-me', 0, 30)
+    useVideoStore.getState().addScannedClip('drag-me', 0, 30)
     const id = useVideoStore.getState().clips[0]!.id
     const before = useVideoStore.getState().history.past.length
 
@@ -386,7 +386,7 @@ describe('clip history — undo/redo (UX round 18)', () => {
   })
 
   it('coalescing breaks across different actions, so each gesture is its own step', () => {
-    useVideoStore.getState().addClipFromRange('multi', 0, 30)
+    useVideoStore.getState().addScannedClip('multi', 0, 30)
     const id = useVideoStore.getState().clips[0]!.id
 
     for (let t = 1; t <= 5; t++) useVideoStore.getState().setClipRange(id, t, 30)
@@ -409,7 +409,7 @@ describe('clip history — undo/redo (UX round 18)', () => {
    * is for; the surfaces call it on mouseup / Rnd stop / slider release.
    */
   it('two consecutive trim drags are two undo steps, not one', () => {
-    useVideoStore.getState().addClipFromRange('two-drags', 0, 30)
+    useVideoStore.getState().addScannedClip('two-drags', 0, 30)
     const id = useVideoStore.getState().clips[0]!.id
     const before = useVideoStore.getState().history.past.length
 
@@ -432,7 +432,7 @@ describe('clip history — undo/redo (UX round 18)', () => {
   })
 
   it('still collapses the whole of one gesture while it is open', () => {
-    useVideoStore.getState().addClipFromRange('one-drag', 0, 30)
+    useVideoStore.getState().addScannedClip('one-drag', 0, 30)
     const id = useVideoStore.getState().clips[0]!.id
     const before = useVideoStore.getState().history.past.length
 
@@ -445,10 +445,10 @@ describe('clip history — undo/redo (UX round 18)', () => {
   })
 
   it('closes the window for a slider and for the Reset that follows it', () => {
-    // The colour sliders and "Reset color" all carry `grade:<id>`: without a
-    // gesture end, four slider drags plus the reset were ONE step, and undo
-    // jumped past every one of them.
-    useVideoStore.getState().addClipFromRange('grade', 0, 30)
+    // The colour sliders and "Reset color" once all carried `grade:<id>`:
+    // without a gesture end, four slider drags plus the reset were ONE step,
+    // and undo jumped past every one of them.
+    useVideoStore.getState().addScannedClip('grade', 0, 30)
     const id = useVideoStore.getState().clips[0]!.id
     const graded = { brightness: 0.25, contrast: 1.2, saturation: 1.5, temperature: -0.5 }
 
@@ -463,8 +463,44 @@ describe('clip history — undo/redo (UX round 18)', () => {
     expect(useVideoStore.getState().clips[0]?.colorGrade).toEqual(graded)
   })
 
+  it('gives each grade slider its own step, and Reset another (T-125)', () => {
+    // No endGesture anywhere: a release the panel never hears about must not
+    // let one control's edit be swallowed into another's step.
+    useVideoStore.getState().addScannedClip('grade keys', 0, 30)
+    const id = useVideoStore.getState().clips[0]!.id
+    const flat = { brightness: 0, contrast: 1, saturation: 1, temperature: 0 }
+    const set = useVideoStore.getState().setClipColorGrade
+    const depth = useVideoStore.getState().history.past.length
+
+    set(id, { ...flat, brightness: 0.1 }, 'brightness')
+    set(id, { ...flat, brightness: 0.2 }, 'brightness')
+    set(id, { ...flat, brightness: 0.2, contrast: 1.2 }, 'contrast')
+    expect(useVideoStore.getState().history.past.length).toBe(depth + 2)
+
+    set(id, flat)
+    set(id, { ...flat, brightness: -0.2 }, 'brightness')
+    expect(useVideoStore.getState().history.past.length).toBe(depth + 4)
+    useVideoStore.getState().undo()
+    expect(useVideoStore.getState().clips[0]?.colorGrade).toEqual(flat)
+  })
+
+  it("a stale end for another control leaves the open gesture alone (T-128)", () => {
+    useVideoStore.getState().addScannedClip('keyed', 0, 30)
+    const id = useVideoStore.getState().clips[0]!.id
+    const before = useVideoStore.getState().history.past.length
+
+    useVideoStore.getState().setClipSpeed(id, 1.5)
+    useVideoStore.getState().endGesture(`rename:${id}`)
+    useVideoStore.getState().setClipSpeed(id, 2)
+    expect(useVideoStore.getState().history.past.length).toBe(before + 1)
+
+    useVideoStore.getState().endGesture(`speed:${id}`)
+    useVideoStore.getState().setClipSpeed(id, 2.5)
+    expect(useVideoStore.getState().history.past.length).toBe(before + 2)
+  })
+
   it('is a no-op with no gesture open, so it cannot swallow a step', () => {
-    useVideoStore.getState().addClipFromRange('idle', 0, 30)
+    useVideoStore.getState().addScannedClip('idle', 0, 30)
     const id = useVideoStore.getState().clips[0]!.id
     const state = useVideoStore.getState()
 
@@ -480,7 +516,7 @@ describe('clip history — undo/redo (UX round 18)', () => {
   })
 
   it('a new edit after undo clears the redo stack', () => {
-    useVideoStore.getState().addClipFromRange('branch', 5, 15)
+    useVideoStore.getState().addScannedClip('branch', 5, 15)
     const id = useVideoStore.getState().clips[0]!.id
 
     useVideoStore.getState().setClipRange(id, 8, 12)
@@ -492,7 +528,7 @@ describe('clip history — undo/redo (UX round 18)', () => {
   })
 
   it('clearSource drops history instead of snapshotting', () => {
-    useVideoStore.getState().addClipFromRange('gone', 5, 15)
+    useVideoStore.getState().addScannedClip('gone', 5, 15)
     expect(useVideoStore.getState().canUndo()).toBe(true)
 
     useVideoStore.getState().clearSource()
@@ -803,6 +839,13 @@ describe('addScannedClip — the scanner\'s add retires the untouched whole-vide
 
   const names = (): string[] => useVideoStore.getState().clips.map((c) => c.name)
 
+  it('keeps the scanner\'s peak time on the clip (T-119)', () => {
+    useVideoStore.getState().addScannedClip('Highlight 1', 5, 15, 10)
+    expect(useVideoStore.getState().clips.at(-1)?.peakSec).toBe(10)
+    useVideoStore.getState().addScannedClip('Chat spike 1', 20, 30)
+    expect(useVideoStore.getState().clips.at(-1)).not.toHaveProperty('peakSec')
+  })
+
   it('the first highlight replaces the whole-video clip, and says so', () => {
     expect(useVideoStore.getState().addScannedClip('Highlight 1', 5, 15)).toBe(
       'added-dropped-whole-video'
@@ -891,10 +934,128 @@ describe('addScannedClip — the scanner\'s add retires the untouched whole-vide
     expect(useVideoStore.getState().clips[0]?.speedMultiplier).toBe(1)
   })
 
-  it('the manual paths never retire it: "+ Add clip" and addClipFromRange', () => {
+  it('the manual path never retires it: "+ Add clip"', () => {
     useVideoStore.getState().addClip()
     expect(names()).toEqual(['Clip 1', 'Clip 2'])
-    expect(useVideoStore.getState().addClipFromRange('Hand-made', 5, 15)).toBe(true)
-    expect(names()).toEqual(['Clip 1', 'Clip 2', 'Hand-made'])
+  })
+})
+
+describe('default clip names are never reused while in use (T-117)', () => {
+  beforeEach(() => {
+    useVideoStore.setState({ source: FAKE_SOURCE, clips: [], selectedClipId: null })
+  })
+  const names = (): string[] => useVideoStore.getState().clips.map((c) => c.name)
+
+  it('delete the first of two clips, add one: the names stay different', () => {
+    useVideoStore.getState().addClip()
+    useVideoStore.getState().addClip()
+    useVideoStore.getState().removeClip(useVideoStore.getState().clips[0]!.id)
+    useVideoStore.getState().addClip()
+    expect(names()).toEqual(['Clip 2', 'Clip 1'])
+  })
+
+  it('a clip added by hand is kept by a highlight scan, even when it reads as "Clip 1"', () => {
+    useVideoStore.getState().addClip()
+    useVideoStore.getState().addClip()
+    useVideoStore.getState().removeClip(useVideoStore.getState().clips[0]!.id)
+    useVideoStore.getState().addClip()
+    expect(useVideoStore.getState().addScannedClip('Spike', 5, 15)).toBe('added')
+    expect(names()).toEqual(['Clip 2', 'Clip 1', 'Spike'])
+  })
+})
+
+/** T-126 — a caption typed in one go is one step; another field is another edit. */
+describe('typed text-overlay fields (T-126)', () => {
+  const store = (): ReturnType<typeof useVideoStore.getState> => useVideoStore.getState()
+  const overlay = () => store().clips[0]!.textOverlays[0]!
+
+  beforeEach(() => {
+    useVideoStore.setState({
+      source: FAKE_SOURCE,
+      clips: [
+        pristine({
+          textOverlays: [
+            {
+              id: 'o1',
+              text: '',
+              font: 'Arial',
+              sizePx: 48,
+              colorHex: '#ffffff',
+              x: 0.1,
+              y: 0.85,
+              startSec: 0,
+              endSec: 1
+            }
+          ]
+        })
+      ],
+      selectedClipId: 'whole',
+      history: { past: [], future: [] },
+      historyKey: null
+    })
+  })
+
+  function type(values: string[]): void {
+    for (const text of values) store().updateTextOverlay('whole', 'o1', { text })
+  }
+
+  it('five keystrokes are one step, and typing again after leaving the field is a second', () => {
+    type(['I', 'In', 'Int', 'Intr', 'Intro'])
+    expect(store().history.past).toHaveLength(1)
+    store().endGesture()
+    type(['Intro!'])
+    expect(store().history.past).toHaveLength(2)
+    store().undo()
+    expect(overlay().text).toBe('Intro')
+  })
+
+  it('a second field is its own step even when no blur came between', () => {
+    type(['Intro'])
+    store().updateTextOverlay('whole', 'o1', { font: 'Impact' })
+    store().undo()
+    expect(overlay().font).toBe('Arial')
+    expect(overlay().text).toBe('Intro')
+  })
+})
+
+describe('addMarkerClips (T-132)', () => {
+  const whole: Clip = {
+    id: 'whole',
+    name: 'Clip 1',
+    startSec: 0,
+    endSec: 60,
+    cropRect: null,
+    textOverlays: [],
+    selectedPresets: ['youtube']
+  }
+  beforeEach(() => {
+    useVideoStore.setState({
+      source: { ...FAKE_SOURCE, probe: { ...FAKE_SOURCE.probe, duration: 60 } },
+      clips: [whole],
+      selectedClipId: 'whole',
+      history: { past: [], future: [] },
+      historyKey: null
+    })
+  })
+
+  it('adds every range as one undo step and retires the untouched whole-video clip', () => {
+    const result = useVideoStore.getState().addMarkerClips([
+      { startSec: 0, endSec: 8 },
+      { startSec: 25, endSec: 45 }
+    ])
+    expect(result).toBe('added-dropped-whole-video')
+    expect(useVideoStore.getState().clips.map((c) => [c.name, c.startSec, c.endSec])).toEqual([
+      ['Marker 1', 0, 8],
+      ['Marker 2', 25, 45]
+    ])
+    useVideoStore.getState().undo()
+    expect(useVideoStore.getState().clips).toEqual([whole])
+  })
+
+  it('keeps the clips already made and numbers past them', () => {
+    const mine = { ...whole, id: 'mine', name: 'Marker 1', endSec: 8 }
+    useVideoStore.setState({ clips: [mine] })
+    expect(useVideoStore.getState().addMarkerClips([{ startSec: 25, endSec: 45 }])).toBe('added')
+    expect(useVideoStore.getState().clips.map((c) => c.name)).toEqual(['Marker 1', 'Marker 2'])
   })
 })

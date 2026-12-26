@@ -58,7 +58,7 @@ export const videoTutorial: TutorialDef = {
     {
       id: 'reframe',
       title: 'Reframe to 9:16',
-      body: "For a horizontal video, 'Reframe to 9:16' cuts a vertical strip for TikTok, Reels, and Shorts: pick Left, Center, or Right. It does not follow faces or action.",
+      body: "For a horizontal video, 'Reframe to 9:16' cuts a vertical strip for TikTok, Reels, and Shorts: pick Left, Center, or Right, or Facecam over gameplay to stack your webcam on top of the game. It does not follow faces or action.",
       targetSelector: '[data-tutorial="video-reframe"]',
       placement: 'top'
     },

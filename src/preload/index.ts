@@ -18,8 +18,7 @@ import type {
 } from '../shared/captions'
 import type {
   ImagiiProject,
-  RecordingFinalizeSpec,
-  RecordingSpec
+  RecordingFinalizeSpec
 } from '../shared/workspace'
 
 const api: ImagiiApi = {
@@ -34,13 +33,22 @@ const api: ImagiiApi = {
   video: {
     probe: (filePath: string) => ipcRenderer.invoke('video:probe', filePath),
     pickFile: () => ipcRenderer.invoke('video:pickFile'),
-    convertForImport: (filePath: string) => ipcRenderer.invoke('video:convertForImport', filePath),
-    pickOutputDir: () => ipcRenderer.invoke('video:pickOutputDir'),
+    convertForImport: (filePath: string, jobId?: string) =>
+      ipcRenderer.invoke('video:convertForImport', { filePath, jobId }),
+    cancelConvert: (jobId: string) => ipcRenderer.invoke('video:cancelConvert', jobId),
+    onConvertProgress: (handler) => {
+      const listener = (_e: unknown, p: Parameters<typeof handler>[0]): void => handler(p)
+      ipcRenderer.on('video:convertProgress', listener)
+      return () => ipcRenderer.removeListener('video:convertProgress', listener)
+    },
+    pickOutputDir: (title?: string) => ipcRenderer.invoke('video:pickOutputDir', title),
     // Bug-fix (2026-08-14): must be the SAME builder the protocol
     // handler's parser mirrors. The old inline copy here disagreed with
     // the handler and no media ever loaded — see src/shared/fileUrl.ts.
     fileUrl: (filePath: string) => pathToImagiiFileUrl(filePath),
-    exportBatch: (jobs: ExportJobSpec[]) => ipcRenderer.invoke('video:exportBatch', jobs),
+    exportBatch: (jobs: ExportJobSpec[], batchId?: string) =>
+      ipcRenderer.invoke('video:exportBatch', jobs, batchId),
+    cancelBatch: (batchId: string) => ipcRenderer.invoke('video:cancelBatch', batchId),
     cancel: (jobId: string) => ipcRenderer.invoke('video:cancel', jobId),
     cancelAll: () => ipcRenderer.invoke('video:cancelAll'),
     revealInFolder: (filePath: string) => ipcRenderer.invoke('video:revealInFolder', filePath),
@@ -118,7 +126,8 @@ const api: ImagiiApi = {
   },
   image: {
     save: (req: ImageSaveRequest) => ipcRenderer.invoke('image:save', req),
-    saveMany: (req: ImageSaveManyRequest) => ipcRenderer.invoke('image:saveMany', req)
+    saveMany: (req: ImageSaveManyRequest) => ipcRenderer.invoke('image:saveMany', req),
+    storeAsset: (req: { dataUrl: string }) => ipcRenderer.invoke('image:storeAsset', req)
   },
   search: {
     images: (query: string) => ipcRenderer.invoke('search:images', query)
@@ -136,6 +145,7 @@ const api: ImagiiApi = {
     openModelsFolder: () => ipcRenderer.invoke('captions:openModelsFolder'),
     // Round 17 B6: cancel an in-flight caption burn-in from the panel.
     cancelBurnIn: () => ipcRenderer.invoke('captions:cancelBurnIn'),
+    cancelTranscribe: (jobId: string) => ipcRenderer.invoke('captions:cancelTranscribe', jobId),
     onProgress: (handler: (p: CaptionsProgress) => void) => {
       const listener = (_e: unknown, p: CaptionsProgress): void => handler(p)
       ipcRenderer.on('captions:progress', listener)
@@ -160,6 +170,7 @@ const api: ImagiiApi = {
       ipcRenderer.invoke('moodboard:removeItem', collectionId, itemId),
     restore: (collections: MoodBoardCollection[]) =>
       ipcRenderer.invoke('moodboard:restore', collections),
+    refreshThumbs: (id: string) => ipcRenderer.invoke('moodboard:refreshThumbs', id),
     clearThumbs: () => ipcRenderer.invoke('moodboard:clearThumbs')
   },
   project: {
@@ -192,15 +203,31 @@ const api: ImagiiApi = {
   },
   recording: {
     listSources: () => ipcRenderer.invoke('recording:listSources'),
-    save: (spec: RecordingSpec) => ipcRenderer.invoke('recording:save', spec),
     // Round 18 H1: streaming save protocol — chunks cross the bridge one
     // at a time instead of as one recording-sized ArrayBuffer.
     begin: () => ipcRenderer.invoke('recording:begin'),
+    ended: (id: string) => ipcRenderer.invoke('recording:ended', id),
+    markers: (filePath: string) => ipcRenderer.invoke('recording:markers', filePath),
+    onHotkeyStop: (handler: () => void) => {
+      const listener = (): void => handler()
+      ipcRenderer.on('recording:hotkeyStop', listener)
+      return () => ipcRenderer.removeListener('recording:hotkeyStop', listener)
+    },
+    onMarkerAdded: (handler: (count: number) => void) => {
+      const listener = (_e: unknown, count: number): void => handler(count)
+      ipcRenderer.on('recording:markerAdded', listener)
+      return () => ipcRenderer.removeListener('recording:markerAdded', listener)
+    },
     appendChunk: (id: string, chunk: ArrayBuffer) =>
       ipcRenderer.invoke('recording:appendChunk', id, chunk),
     finalize: (id: string, spec: RecordingFinalizeSpec) =>
       ipcRenderer.invoke('recording:finalize', id, spec),
     abandon: (id: string) => ipcRenderer.invoke('recording:abandon', id),
+    outputDir: () => ipcRenderer.invoke('recording:outputDir'),
+    latest: (preferred?: string) => ipcRenderer.invoke('recording:latest', preferred),
+    rename: (filePath: string, name: string) =>
+      ipcRenderer.invoke('recording:rename', filePath, name),
+    saveAs: (filePath: string) => ipcRenderer.invoke('recording:saveAs', filePath),
     // M6 fix (round 15): renderer can show conversion progress and abort.
     cancelSave: () => ipcRenderer.invoke('recording:cancelSave'),
     onProgress: (handler: (info: { percent: number; message?: string }) => void) => {

@@ -1,16 +1,18 @@
 import { spawn, type ChildProcess } from 'node:child_process'
-import { unlink } from 'node:fs/promises'
 import { ffmpegPath } from '../ffmpeg/paths'
 import { cancelledOr, killAsCancelled } from '../ffmpeg/cancelMark'
+import { guardOutput } from '../ffmpeg/partialOutput'
 import {
   aselectForCuts,
   buildChain,
   chainEndsWithLoudnorm,
+  LIMITER,
   parseLoudnormJson,
   vselectForCuts,
   type LoudnormMeasurement
 } from './chain'
 import { probeAudio } from './probe'
+import { probeVideo } from '../ffmpeg/probe'
 import type {
   AudioExportSpec,
   AudioJobProgress,
@@ -21,10 +23,30 @@ import type {
 } from '../../shared/audio'
 import { DEFAULT_DUCK_PARAMS } from '../../shared/audio'
 import { assert } from '../../shared/assert'
+import { CancelledError } from '../../shared/cancel'
 
 export type AudioProgressListener = (p: AudioJobProgress) => void
 
 const activeJobs = new Map<string, ChildProcess>()
+
+// T-98: Cancel is a latch, not only a kill. A click while the source is still
+// being read, or between two passes, has no child to reach, so it is
+// remembered for as long as the job runs.
+const pendingJobs = new Set<string>()
+const cancelledJobs = new Set<string>()
+const isCancelled = (jobId: string): boolean => cancelledJobs.has(jobId)
+
+/** Run a job under the latch. A re-attach's inner passes share its claim. */
+async function latched<T>(jobId: string, run: () => Promise<T>): Promise<T> {
+  if (pendingJobs.has(jobId)) return run()
+  pendingJobs.add(jobId)
+  try {
+    return await run()
+  } finally {
+    pendingJobs.delete(jobId)
+    cancelledJobs.delete(jobId)
+  }
+}
 
 function codecArgsFor(format: AudioOutputFormat, bitrate?: string): string[] {
   switch (format) {
@@ -54,6 +76,7 @@ async function runFfmpegJob(
   collectStderr = false
 ): Promise<{ stderr: string }> {
   return new Promise((resolve, reject) => {
+    if (isCancelled(jobId)) return reject(new CancelledError())
     const child = spawn(ffmpegPath, args, { windowsHide: true })
     activeJobs.set(jobId, child)
     let stderr = ''
@@ -96,16 +119,30 @@ async function runFfmpegJob(
   })
 }
 
-export async function runAudioExport(
+export function runAudioExport(
+  spec: AudioExportSpec,
+  onProgress: AudioProgressListener
+): Promise<AudioJobResult> {
+  return latched(spec.jobId, () => exportAudio(spec, onProgress))
+}
+
+async function exportAudio(
   spec: AudioExportSpec,
   onProgress: AudioProgressListener
 ): Promise<AudioJobResult> {
   const startedAt = Date.now()
+  if (isCancelled(spec.jobId)) throw new CancelledError()
   const probe = await probeAudio(spec.sourcePath)
 
   let measurement: LoudnormMeasurement | undefined
+  let silent = false
 
   const chain = buildChain(spec.chain)
+  const secondary = spec.chain.secondaryTrack
+  // Mixing into stereo would pan a mono mic to the centre, 3 dB down in each
+  // speaker. Copying it to both sides first keeps the voice at its own level,
+  // and the loudness measure then hears what the render plays (T-111).
+  const upmix = secondary && probe.channels === 1 ? 'pan=stereo|c0=c0|c1=c0,' : ''
 
   if (chain.needsTwoPass && chain.filterPass1) {
     const args = [
@@ -113,7 +150,7 @@ export async function runAudioExport(
       '-i',
       spec.sourcePath,
       '-af',
-      chain.filterPass1,
+      `${upmix}${chain.filterPass1}`,
       '-f',
       'null',
       '-progress',
@@ -124,9 +161,9 @@ export async function runAudioExport(
     const { stderr } = await runFfmpegJob(args, spec.jobId, probe.duration, 'measure', onProgress, true)
     const parsed = parseLoudnormJson(stderr)
     if (parsed) measurement = parsed
+    else silent = true
   }
 
-  const secondary = spec.chain.secondaryTrack
   // T-82: the cut belongs to the FINAL audio. With a secondary track the
   // chain used to cut only the primary input, so the music ran uncut beside a
   // cut voice (and the mix came out as long as the music). Here the primary's
@@ -137,9 +174,16 @@ export async function runAudioExport(
   // only what is kept. (The measure pass above stays cut-first on purpose:
   // loudnorm is linear there, so a gain measured on the kept audio is the
   // right constant to apply before or after the cut.)
+  // With a second track the gain moves to the end of the mix too, after its
+  // levelling, so the slider is audible whatever else is on (T-111).
   const cutAfterMix = Boolean(secondary)
   const finalChain = buildChain(
-    cutAfterMix ? { ...spec.chain, cutRegions: [] } : spec.chain,
+    {
+      ...spec.chain,
+      ...(secondary ? { cutRegions: [], gainDb: 0 } : {}),
+      // A silent take cannot be measured, so it is not levelled (T-111).
+      loudnorm: spec.chain.loudnorm && !silent
+    },
     measurement
   )
   const mixCut = cutAfterMix ? aselectForCuts(spec.chain.cutRegions) : null
@@ -163,9 +207,10 @@ export async function runAudioExport(
     const target = spec.chain.loudnormTargetLufs ?? -16
     const primaryAlreadyLoudnormed = chainEndsWithLoudnorm(finalChain.filterPass2)
     const primaryStage =
-      matchLoudness && !primaryAlreadyLoudnormed
+      upmix +
+      (matchLoudness && !primaryAlreadyLoudnormed
         ? `${finalChain.filterPass2},loudnorm=I=${target}:TP=-1.5:LRA=11`
-        : finalChain.filterPass2
+        : finalChain.filterPass2)
     // M5 fix (round 15): amix requires both inputs at the same sample rate
     // and channel layout. The output is forced to 48 kHz stereo below, so
     // resample + format the secondary first. Without this, a 44.1 kHz music
@@ -194,19 +239,20 @@ export async function runAudioExport(
     // duck-under-primary export failed. asplit the primary: one copy keys
     // the sidechain, the other carries the audible mix. Caught by the
     // real-ffmpeg integration layer.
-    // Round 18: amix's default normalization scales each input by 1/N, so
-    // two tracks match-loudnessed to the target mixed ~3 LU BELOW it
-    // (measured: two -16 LUFS sources → -19 LUFS mix). When the user asked
-    // for a loudness target, restore it with a single-pass loudnorm on the
-    // mix bus. Manual-gain mode is left un-normalized on purpose — the
-    // user is gain-staging by hand there.
-    // The cut sits ahead of that mix-bus loudnorm, which should measure only
-    // what is kept.
+    // `normalize=0`: amix's default scales each input by 1/N, which dropped
+    // the voice 6 dB and let it jump back when the music ended.
+    // `duration=first`: the export is as long as the voice, ducked or not.
+    // The limiter catches the sum before anything else reads it (T-111).
+    const mix = `amix=inputs=2:duration=first:dropout_transition=0:normalize=0:weights='1 1',${LIMITER}`
+    // Levelling runs on the mix, so two tracks together land on the target,
+    // and a silent voice still leaves the music levelled. The cut sits ahead
+    // of it so it measures only what is kept; the gain sits after it.
+    const gain = spec.chain.gainDb
     const postMixStages = [
       mixCut,
-      matchLoudness || primaryAlreadyLoudnormed
-        ? `loudnorm=I=${target}:TP=-1.5:LRA=11`
-        : null
+      matchLoudness || spec.chain.loudnorm ? `loudnorm=I=${target}:TP=-1.5:LRA=11` : null,
+      gain !== 0 ? `volume=${gain}dB` : null,
+      gain > 0 ? LIMITER : null
     ].filter((stage): stage is string => stage !== null)
     const postMix = postMixStages.length > 0 ? `;[premix]${postMixStages.join(',')}[mix]` : ''
     const mixLabel = postMix ? '[premix]' : '[mix]'
@@ -218,11 +264,11 @@ export async function runAudioExport(
         `ratio=${dp.ratio}:` +
         `attack=${dp.attackMs}:` +
         `release=${dp.releaseMs}[secondary_ducked];` +
-        `[primary][secondary_ducked]amix=inputs=2:duration=longest:dropout_transition=0:weights='1 1'${mixLabel}` +
+        `[primary][secondary_ducked]${mix}${mixLabel}` +
         postMix
       : `[0:a]${primaryStage},${primaryNormalize}[primary];` +
         `[1:a]${secondaryGainOrLoud}[secondary];` +
-        `[primary][secondary]amix=inputs=2:duration=longest:dropout_transition=0:weights='1 1'${mixLabel}` +
+        `[primary][secondary]${mix}${mixLabel}` +
         postMix
     args.push('-filter_complex', filterGraph, '-map', '[mix]')
   } else {
@@ -237,13 +283,21 @@ export async function runAudioExport(
     '-nostats',
     spec.outputPath
   )
-  await runFfmpegJob(args, spec.jobId, probe.duration, 'render', onProgress)
+  const discardPartial = await guardOutput(spec.outputPath)
+  try {
+    await runFfmpegJob(args, spec.jobId, probe.duration, 'render', onProgress)
+  } catch (err) {
+    await discardPartial()
+    throw err
+  }
   onProgress({ jobId: spec.jobId, pass: 'render', percent: 100 })
 
   return {
     jobId: spec.jobId,
     outputPath: spec.outputPath,
-    durationMs: Date.now() - startedAt
+    durationMs: Date.now() - startedAt,
+    // With a second track the mix is still levelled, so nothing was skipped.
+    loudnessSkipped: silent && !secondary
   }
 }
 
@@ -260,7 +314,7 @@ export async function runAudioExport(
  *    Settings match the other whole-file re-encodes (burn-in, reframe):
  *    libx264 medium, yuv420p, default CRF — no bitrate cap, so the file is
  *    not squeezed to a platform preset the user never chose; frame rate is
- *    left as the source's (see -fps_mode below).
+ *    the source's average, made constant first (T-111).
  *
  * `-shortest` stays on BOTH paths, and its job is not the one it used to
  * have. Before T-82 it papered over a mismatch: the audio was cut and the
@@ -268,15 +322,12 @@ export async function runAudioExport(
  * (N = the total cut length) while the sound ran N seconds ahead of the
  * picture. Now the cut picture and the cut audio are equal by construction
  * and `-shortest` hides nothing about the desync — the Layer 5 content reads
- * (burst positions, frame luma) are what prove that. What it still bounds is
- * a music bed LONGER than the picture: amix runs to its longest input, so the
- * mix is max(voice, music) minus the cuts, which overruns the cut picture
- * whenever the music outlasts the source; `-shortest` trims that tail (it
- * trims the END of the audio, it moves nothing). With no cuts it also trims
- * the few-millisecond tail difference between a video and the audio track
+ * (burst positions, frame luma) are what prove that. A mix is as long as the
+ * voice (amix `duration=first`), so what is left to trim is the
+ * few-millisecond tail difference between a video and the audio track
  * extracted from it.
  */
-export async function runAudioMux(
+export function runAudioMux(
   jobId: string,
   videoPath: string,
   audioPath: string,
@@ -284,8 +335,30 @@ export async function runAudioMux(
   onProgress: AudioProgressListener,
   cutRegions: CutRegion[] = []
 ): Promise<AudioJobResult> {
+  return latched(jobId, () =>
+    muxAudio(jobId, videoPath, audioPath, outputPath, onProgress, cutRegions)
+  )
+}
+
+async function muxAudio(
+  jobId: string,
+  videoPath: string,
+  audioPath: string,
+  outputPath: string,
+  onProgress: AudioProgressListener,
+  cutRegions: CutRegion[]
+): Promise<AudioJobResult> {
   const startedAt = Date.now()
-  const pictureCut = vselectForCuts(cutRegions)
+  if (isCancelled(jobId)) throw new CancelledError()
+  let pictureCut = vselectForCuts(cutRegions)
+  if (pictureCut) {
+    // An unreadable video is left for ffmpeg below to report.
+    const fps = await probeVideo(videoPath).then((p) => p.fps, () => 0)
+    // A header that claims 1000 fps is a timebase, not a frame rate.
+    const rate = fps > 0 && fps <= 240 ? fps : 30
+    // The literal is the even-dimension stage (T-107): yuv420p refuses odd sizes.
+    pictureCut = `${vselectForCuts(cutRegions, rate)},scale=trunc(iw/2)*2:trunc(ih/2)*2`
+  }
   const args = [
     '-y',
     '-i',
@@ -333,7 +406,13 @@ export async function runAudioMux(
   // on a long recording, and the output is exactly as long as the (already
   // cut) audio.
   const total = pictureCut ? (await probeAudio(audioPath)).duration : 0
-  await runFfmpegJob(args, jobId, total, 'mux', onProgress)
+  const discardPartial = await guardOutput(outputPath)
+  try {
+    await runFfmpegJob(args, jobId, total, 'mux', onProgress)
+  } catch (err) {
+    await discardPartial()
+    throw err
+  }
   onProgress({ jobId, pass: 'mux', percent: 100 })
   return { jobId, outputPath, durationMs: Date.now() - startedAt }
 }
@@ -346,26 +425,34 @@ export async function runAudioMux(
  *
  * The WAV is an implementation detail of this one job (~0.7 GB per hour of
  * audio), so it dies with the job: removed after the mux on success AND on
- * any failure or cancel, whichever pass it came from. It lives here, in main,
+ * any failure or cancel, whichever pass it came from. A `.cleaned.wav` that
+ * was already there and that this run never opened is left alone (T-100). It lives here, in main,
  * rather than in the renderer, because only main can delete it on every exit
  * path — and because with mux-back OFF the exported audio file IS the
  * deliverable, which never goes through this function.
  */
-export async function runAudioReattach(
+export function runAudioReattach(
+  spec: AudioMuxSpec,
+  onProgress: AudioProgressListener
+): Promise<AudioJobResult> {
+  return latched(spec.jobId, () => reattachAudio(spec, onProgress))
+}
+
+async function reattachAudio(
   spec: AudioMuxSpec,
   onProgress: AudioProgressListener
 ): Promise<AudioJobResult> {
   const startedAt = Date.now()
   const tempAudioPath = `${spec.outputPath.replace(/\.mp4$/i, '')}.cleaned.wav`
-  // The delete below is unconditional, so it must never be aimed at a file
-  // the job did not make. spec.outputPath cannot collide by construction
+  // The delete below must never be aimed at a file the job did not make. spec.outputPath cannot collide by construction
   // (the suffix differs); the two inputs can, if a file already sits there.
   assert(
     tempAudioPath !== spec.sourcePath && tempAudioPath !== spec.videoPath,
     `intermediate audio path ${tempAudioPath} would overwrite a file this job reads`
   )
+  const discardIntermediate = await guardOutput(tempAudioPath)
   try {
-    await runAudioExport(
+    const { loudnessSkipped } = await runAudioExport(
       {
         jobId: spec.jobId,
         sourcePath: spec.sourcePath,
@@ -383,13 +470,31 @@ export async function runAudioReattach(
       onProgress,
       spec.chain.cutRegions
     )
+    return {
+      jobId: spec.jobId,
+      outputPath: spec.outputPath,
+      durationMs: Date.now() - startedAt,
+      loudnessSkipped
+    }
   } finally {
-    await unlink(tempAudioPath).catch(() => {})
+    await discardIntermediate()
   }
-  return { jobId: spec.jobId, outputPath: spec.outputPath, durationMs: Date.now() - startedAt }
+}
+
+/**
+ * Put a child spawned elsewhere (audio/extract.ts) in this registry, so
+ * `cancelAudioJob(key)` and the before-quit sweep reach it. Returns the
+ * function that takes it out again.
+ */
+export function trackAudioChild(key: string, child: ChildProcess): () => void {
+  activeJobs.set(key, child)
+  return () => {
+    activeJobs.delete(key)
+  }
 }
 
 export function cancelAudioJob(jobId: string): boolean {
+  if (pendingJobs.has(jobId)) cancelledJobs.add(jobId)
   const child = activeJobs.get(jobId)
   if (!child) return false
   killAsCancelled(child)
@@ -403,6 +508,8 @@ export function cancelAudioJob(jobId: string): boolean {
  * keep an orphaned ffmpeg child alive after the window closes.
  */
 export function cancelAllAudioJobs(): void {
+  // A job still reading its source must not start ffmpeg after the sweep.
+  for (const jobId of pendingJobs) cancelledJobs.add(jobId)
   for (const [, child] of activeJobs) killAsCancelled(child)
   activeJobs.clear()
 }
