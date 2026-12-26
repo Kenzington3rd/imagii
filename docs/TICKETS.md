@@ -2926,6 +2926,58 @@ IMG-PREC.
   LESSONS, ledger row.
 - **Status:** done (e5db916)
 
+## T-144 — the webcam shows twice while recording
+
+- **Spec:** T-143 worker finding, 2026-12-23. The recording view's main
+  preview is the composed picture, webcam included. A second, separate
+  webcam thumbnail floats at the bottom right of it. Until T-143 both
+  were black; now that they work, a streamer sees two of themselves and
+  can reasonably think the file has two webcams. The thumbnail can also
+  cover part of the preview.
+- **Acceptance criteria:** the recording view has one preview, the
+  picture that is being written to the file; the separate thumbnail and
+  the code that only served it are gone, while the camera is still
+  released on Stop and when it cannot join; E2E: with a webcam in the
+  take there is exactly one `<video>` in the recording view and the
+  webcam's pixels are in it at the chosen corner (red first on the
+  count); LESSONS, ledger row, and any guide text naming the thumbnail.
+- **Status:** open
+
+## T-145 — hear the cleaned sound before exporting
+
+- **Spec:** T-121 item 7, deferred from round 61. Audio Studio plays
+  only the original. To hear what Denoise, Even volume or ducking did, a
+  person has to export a file, find it, and play it, once per setting.
+- **Acceptance criteria:**
+  1. The waveform card has a "Hear it cleaned" button beside Play. It
+     plays about 15 seconds from the playhead through the same chain the
+     export runs, second track and removed parts included. If the
+     playhead is at the end, it starts early enough to have sound.
+  2. It is what the export will sound like: Even volume uses the gain
+     measured on the WHOLE file, never on the 15 seconds, so a quiet
+     passage is not played louder than the export will have it. The
+     measurement is kept while the source and the settings that affect
+     it are unchanged, so the second listen is quick.
+  3. While it prepares, the card says so with real progress and the
+     button becomes "Cancel"; while it plays, the button is "Stop".
+     Pressing Play on the original stops the preview and the reverse;
+     the two never sound together.
+  4. Changing any setting, or closing the source, stops a preview that
+     no longer matches. Nothing plays by itself afterwards.
+  5. A failure says what happened in plain words and leaves the button
+     usable. A silent take previews, unlevelled, without an error.
+  6. No preview file is left behind: a new one replaces the last, and
+     closing the source, leaving the studio or quitting removes it.
+  7. Layer 5: the previewed span matches the same span of a real export
+     for (a) Even volume on a file with a quiet and a loud half, (b) a
+     removed part inside the span, (c) a second track, which must be at
+     the same moment of the music. Each must fail against the naive
+     version (window-measured gain, unshifted cuts, music from 0:00).
+     E2E: the button to audible playback, Stop, Cancel, mutual
+     exclusion, a setting change, and the failure path. LESSONS only if
+     a bug is found; ledger rows, PRODUCT_GUIDE and USER_GUIDE.
+- **Status:** open
+
 ---
 
 ## Done
