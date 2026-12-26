@@ -179,14 +179,14 @@ Drop a video in (or click **Choose file…**), then:
   preset uses its own frame rate), and each platform's card shows the size and
   rate you will get (**1920×1080 · 60 fps**).
   Add a **watermark** by typing your handle in the **Watermark** field and
-  choosing a corner. Your handle and corner are saved when you export, and they
-  fill in again next time. Clip Kit, GIF, reframe and compilation use the one you
-  last exported with; picture-in-picture doesn't take one.
+  choosing a corner. Your handle and corner are saved as you set them, and they
+  fill in again next time. Clip Kit, GIF, reframe and compilation stamp it too;
+  picture-in-picture doesn't take one.
 - **Clip Kit** — one click exports a clip for every platform, including a
   YouTube Short, plus three thumbnails into a single folder. The thumbnails are
   1280×720 and show your crop. If your clip is vertical, the kit skips YouTube
-  1080p, keeps X and Facebook vertical, and tells you. It stamps the watermark you last exported
-  with, and it asks once before it starts only if the clip is longer than a
+  1080p, keeps X and Facebook vertical, and tells you. It stamps the handle in the
+  **Watermark** field, and it asks once before it starts only if the clip is longer than a
   platform's typical limit. It never asks about cropping: each platform takes a
   centered cut of your picture (a vertical clip is kept whole on X and
   Facebook).

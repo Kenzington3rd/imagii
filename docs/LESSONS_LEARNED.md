@@ -14,6 +14,14 @@ Entries are grouped by date. Most recent first.
 
 ---
 
+## 2026-12-26 — the user guide said GIFs, Reframe and Compile carry no watermark, and a test kept it that way
+
+- **Bug.** The README and USER_GUIDE told streamers that GIF, reframe and compilation files take no watermark. They have since T-120 and T-124.
+- **Root cause.** `truthInCopy.test.ts` pinned the sentence, not the fact, so when the code changed the test defended the old claim.
+- **Fix.** Both guides now name every file that is stamped, and say the handle is saved as you type it.
+- **Test.** `truthInCopy.test.ts` "carries a watermark … as the guide says" reads each panel for `buildWatermark(`, so a panel gaining or losing one fails until the guide agrees.
+- **Lesson.** **A copy test must check the code behind the sentence.** Pinning wording alone protects a lie as firmly as a truth.
+
 ## 2026-12-26 — T-144: the webcam showed twice while recording
 
 **Symptoms.** With a webcam in the take, the recording view showed it in the preview and again in a second

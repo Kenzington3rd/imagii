@@ -166,7 +166,20 @@ describe('the watermark claim matches what carries one', () => {
   it('the user guide no longer says every export is stamped', () => {
     expect(guide).not.toMatch(/stamp your handle on every export/i)
     expect(guide).toMatch(/Clip Kit/)
-    expect(guide).toMatch(/GIF, reframe, compilation and picture-in-picture don.t take one/)
+    expect(guide).toMatch(/Clip Kit, GIF, reframe and compilation stamp it too; picture-in-picture doesn.t take one/)
+  })
+
+  // The old sentence outlived the code: T-120 and T-124 put the watermark on
+  // these files while the guide, and this test, went on saying they had none.
+  it.each([
+    ['ClipKitButton', true],
+    ['GifPanel', true],
+    ['ReframePanel', true],
+    ['CompilationPanel', true],
+    ['PipPanel', false]
+  ])('%s carries a watermark: %s, as the guide says', (panel, carries) => {
+    const source = stripComments(read(`src/renderer/src/modules/video-studio/${panel}.tsx`))
+    expect(/buildWatermark\(/.test(source)).toBe(carries)
   })
 })
 
