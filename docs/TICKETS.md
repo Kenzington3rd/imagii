@@ -2941,7 +2941,7 @@ IMG-PREC.
   take there is exactly one `<video>` in the recording view and the
   webcam's pixels are in it at the chosen corner (red first on the
   count); LESSONS, ledger row, and any guide text naming the thumbnail.
-- **Status:** open
+- **Status:** done (3cefd63)
 
 ## T-145 — hear the cleaned sound before exporting
 
@@ -2976,11 +2976,33 @@ IMG-PREC.
      E2E: the button to audible playback, Stop, Cancel, mutual
      exclusion, a setting change, and the failure path. LESSONS only if
      a bug is found; ledger rows, PRODUCT_GUIDE and USER_GUIDE.
-- **Status:** open
+- **Status:** done (ef749f3)
+
+## T-146 — Audio Studio's labels and menu spill out of their boxes
+
+- **Spec:** expediter screenshot check, 2026-12-26. In the Cleanup panel
+  "Medium", "Aggressive" and "Custom" ran past their buttons below
+  1920 px wide, and "Aggressive" at 1920 too. In Levels, the Platform menu
+  ran past the panel. While "Hear it cleaned" played, the meter sat at
+  -60 dB because it was wired to the original's player only.
+- **Acceptance criteria:** nothing leaves its button or panel at 1100,
+  1366 and 1920 px wide; the meter follows whichever sound is playing;
+  E2E for both, red first; LESSONS, ledger row.
+- **Status:** done (this commit)
 
 ---
 
 ## Done
+
+### Round 62 (2026-12-26) — hear it before you export
+
+The last item from T-121: "Hear it cleaned" plays 15 seconds through the
+export's own chain, levelled by the whole file's measure (T-145). The recording
+view shows the webcam once, in the picture being recorded (T-144). Audio
+Studio's buttons and menu stay inside their boxes, and its meter follows the
+preview (T-146). The guides
+now say which files carry the watermark and where saves go, and the test behind
+that claim reads the code instead of pinning a sentence.
 
 ### Round 61 (2026-12-23) — T-121's top items, and what shipping them uncovered
 

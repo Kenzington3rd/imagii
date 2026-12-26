@@ -14,6 +14,14 @@ Entries are grouped by date. Most recent first.
 
 ---
 
+## 2026-12-26 — T-146: labels spilled out of their buttons at every common window size
+
+- **Bug.** Audio Studio's "Medium", "Aggressive" and "Custom" ran past their buttons, and the Platform menu ran past its panel.
+- **Root cause.** `grid-cols-5` gives five equal columns whatever the words need, and a flex `<select>` will not shrink below its longest option without `min-w-0`.
+- **Fix.** The buttons wrap (`flex flex-wrap`, `flex-1`); the menu has `min-w-0`. The preview player has its own meter, kept mounted: a media element can be metered once, and closing its audio context mutes it.
+- **Test.** `audio.spec.ts` "nothing spills out of its button or panel at laptop and desktop sizes (T-146)" measures the text, not the box. The T-145 test reads a real level from the meter.
+- **Lesson.** **Every test clicked these buttons and none looked at them.** Playwright calls a spilling label visible. Measure the text against its box, and look at a screenshot before calling UI work done.
+
 ## 2026-12-26 — the user guide said GIFs, Reframe and Compile carry no watermark, and a test kept it that way
 
 - **Bug.** The README and USER_GUIDE told streamers that GIF, reframe and compilation files take no watermark. They have since T-120 and T-124.

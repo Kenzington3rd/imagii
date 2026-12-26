@@ -2478,6 +2478,8 @@ it is not paused. Speakers are an OS boundary.
 | Same button as "Stop" | player paused, label back |
 | Same button as "Cancel" (with the progress bar) | a real percentage on an hour-long file, then nothing plays and no file is named |
 | Play / Pause beside it | pressing either one stops the other |
+| Meter | shows the level of whichever sound is playing; read above -40 dB from the preview's own samples |
+| Cleanup strength buttons, Levels Platform menu (T-146) | text and control stay inside their button and panel at 1100, 1366 and 1920 px wide |
 | Any setting, Close, leaving the studio, quitting | playback or render stops; the file is removed (Close, leaving, quit and replacement each checked on disk) |
 
 What the sound IS is Layer 5's: media.spec.ts "Hear it cleaned matches the export". Unit:

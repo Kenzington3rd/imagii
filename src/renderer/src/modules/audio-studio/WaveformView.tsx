@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import WaveSurfer from 'wavesurfer.js'
 import RegionsPlugin, { type Region } from 'wavesurfer.js/dist/plugins/regions.esm.js'
 import { useAudioStore } from './state/audioStore'
@@ -44,7 +44,12 @@ export function WaveformView(): JSX.Element | null {
   const [time, setTime] = useState(0)
   const [ready, setReady] = useState(false)
   const [mediaEl, setMediaEl] = useState<HTMLMediaElement | null>(null)
-  const previewRef = useRef<HTMLAudioElement>(null)
+  const previewRef = useRef<HTMLAudioElement | null>(null)
+  const [previewEl, setPreviewEl] = useState<HTMLAudioElement | null>(null)
+  const attachPreview = useCallback((el: HTMLAudioElement | null) => {
+    previewRef.current = el
+    setPreviewEl(el)
+  }, [])
   const preview = useCleanedPreview(previewRef)
   const stopPreview = preview.stop
 
@@ -223,12 +228,22 @@ export function WaveformView(): JSX.Element | null {
           Playing the cleaned sound from {formatTime(preview.state.fromSec)}
         </p>
       ) : null}
+      {/* crossOrigin: a meter reads silence, and plays it, from a file served
+          without the CORS answer (T-146). */}
       <audio
-        ref={previewRef}
+        ref={attachPreview}
+        crossOrigin="anonymous"
         data-testid="cleaned-preview"
         onEnded={preview.stop}
       />
-      <VolumeMeter audioElement={mediaEl} />
+      {/* One meter per player, both kept mounted: a player can be metered only
+          once, and unmounting its meter would mute it. */}
+      <div className={preview.state.phase === 'playing' ? 'hidden' : undefined}>
+        <VolumeMeter audioElement={mediaEl} />
+      </div>
+      <div className={preview.state.phase === 'playing' ? undefined : 'hidden'}>
+        <VolumeMeter audioElement={previewEl} />
+      </div>
       {cutRegions.length > 0 ? (
         <div className="flex flex-wrap gap-2 text-xs">
           <span className="text-ink-muted">Removed when you export:</span>

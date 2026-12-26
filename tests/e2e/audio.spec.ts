@@ -2049,6 +2049,11 @@ test.describe('imagii Audio Studio', () => {
       const first = await expectAudible(window)
       await expect(window.getByText('Playing the cleaned sound from 0:00.00')).toBeVisible()
       expect((await probeFile(first)).duration).toBeCloseTo(15, 0)
+      // The meter follows what is heard. It reads the samples on their way to
+      // the speakers, so a level here is sound, not just a running clock.
+      const level = window.locator(WAVEFORM).getByText(/^-?\d+ dB$/).filter({ visible: true })
+      await expect(level).toHaveCount(1)
+      await expect.poll(async () => parseInt(await level.innerText(), 10)).toBeGreaterThan(-40)
 
       await stopButton(window).click()
       await expect(hearButton(window)).toBeVisible()
@@ -2144,6 +2149,45 @@ test.describe('imagii Audio Studio', () => {
           "Couldn't make the preview. A file imagii needs isn't there. It may have been moved or deleted."
         )
       await expect(hearButton(window)).toBeEnabled()
+    } finally {
+      await closeStudio(studio)
+    }
+  })
+
+  test('nothing spills out of its button or panel at laptop and desktop sizes (T-146)', async () => {
+    const studio = await openStudio('fit')
+    try {
+      const { app, window } = studio
+      await dropAndWaitReady(studio)
+      await window.locator(LEVELS).getByRole('checkbox', { name: /Even volume/ }).check()
+      for (const [width, height] of [
+        [1100, 720],
+        [1366, 768],
+        [1920, 1080]
+      ] as const) {
+        await app.evaluate(({ BrowserWindow }, size) => {
+          const win = BrowserWindow.getAllWindows()[0]!
+          win.unmaximize()
+          win.setContentSize(size[0], size[1])
+        }, [width, height] as const)
+        await expect.poll(() => window.evaluate(() => window.innerWidth)).toBe(width)
+        const spills = await window.evaluate(() => {
+          const out: string[] = []
+          for (const el of document.querySelectorAll('.card button, .card select, .card input')) {
+            const box = el.getBoundingClientRect()
+            if (box.width === 0) continue
+            const name = el.getAttribute('aria-label') ?? el.textContent ?? el.tagName
+            const card = el.closest('.card')!.getBoundingClientRect()
+            if (box.right > card.right) out.push(`${name} leaves its panel`)
+            if (el.tagName !== 'BUTTON') continue
+            const range = document.createRange()
+            range.selectNodeContents(el)
+            if (range.getBoundingClientRect().right > box.right) out.push(`${name} leaves its button`)
+          }
+          return out
+        })
+        expect(spills, `at ${width}x${height}`).toEqual([])
+      }
     } finally {
       await closeStudio(studio)
     }

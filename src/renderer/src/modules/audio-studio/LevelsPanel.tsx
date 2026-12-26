@@ -110,7 +110,7 @@ export function LevelsPanel(): JSX.Element {
           <label className="flex items-center gap-2 text-xs -mt-2">
             <span className="text-ink-muted">Platform</span>
             <select
-              className="input px-2 py-1 flex-1"
+              className="input px-2 py-1 flex-1 min-w-0"
               value={lufsTargetToPresetId(chain.loudnormTargetLufs)}
               onChange={(e) => {
                 const choice = e.target.value
