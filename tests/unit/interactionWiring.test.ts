@@ -20,7 +20,9 @@ import { RENDERER_ROOT, ROUTE_ENTRY, collectRouteSources } from './routeSources'
 const read = (rel: string): string => readFileSync(path.join(RENDERER_ROOT, rel), 'utf8')
 
 const reachableFrom = (route: string): string[] =>
-  collectRouteSources(ROUTE_ENTRY[route] as string).map((f) => path.relative(RENDERER_ROOT, f))
+  collectRouteSources(ROUTE_ENTRY[route] as string).map((f) =>
+    path.relative(RENDERER_ROOT, f).replace(/\\/g, '/')
+  )
 
 describe('T-13 — the hotkey overlay is mounted app-wide', () => {
   // E2E: T-21 (shared chrome) drives `?` open, Esc and the close button shut.
@@ -635,7 +637,7 @@ describe('T-88 — Record: Refresh sources re-checks what its hints send people 
 
 describe('T-90 — the Fix Wizard shows what it applies, and Start over starts over', () => {
   // E2E: audio.spec.ts "Fix Wizard reconfigures Cleanup and Levels…". Unit:
-  // fixWizard.test.ts runs all 54 answer combinations through the pure halves.
+  // fixPatch.test.ts runs all 54 answer combinations through the pure halves.
   const wizard = read('modules/audio-studio/FixWizard.tsx')
 
   it('builds the patch ONCE and renders the list from it', () => {

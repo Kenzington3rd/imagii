@@ -2,7 +2,7 @@ import { useState } from 'react'
 import toast from 'react-hot-toast'
 import { useAudioStore } from './state/audioStore'
 import { Modal } from '../../components/Modal'
-import { EMPTY_ANSWERS, fixPatch, fixSummary, type FixAnswers } from './fixWizard'
+import { EMPTY_ANSWERS, fixPatch, fixSummary, type FixAnswers } from './fixPatch'
 
 const QUESTIONS = [
   {
@@ -78,7 +78,7 @@ export function FixWizard({ open, onClose }: FixWizardProps): JSX.Element | null
   // `close()` so the wizard resets state on dismissal.
   if (step >= QUESTIONS.length) {
     // T-90: built once. The list below is rendered FROM this object and Apply
-    // patches this same object, so the two cannot disagree (see fixWizard.ts).
+    // patches this same object, so the two cannot disagree (see fixPatch.ts).
     const patch = fixPatch(answers)
     return (
       <Modal
