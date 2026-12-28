@@ -12,7 +12,7 @@ does nothing while you are typing in a text box.
 
 ## First launch
 
-- **Windows 10 or 11, 64-bit.** imagii is a Windows app, about 170 MB.
+- **Windows 10 or 11, 64-bit.** imagii is a Windows app, a little over 100 MB.
 - **Download `imagii.exe`.** On the release page, use the **Assets** list.
   Do not use **Source code (zip)**; that is the source, not the app.
 - **The first launch is slow.** For 10 to 15 seconds after you double-click,

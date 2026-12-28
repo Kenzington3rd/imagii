@@ -2999,7 +2999,7 @@ IMG-PREC.
 - **Acceptance criteria:** no two modules differ only by case; checkouts
   are LF on every platform; a unit test guards both, red first; the
   Windows release run passes; LESSONS.
-- **Status:** in-progress (the Windows run is the last criterion)
+- **Status:** done (1b2f2f7, 4f494f6; Windows run 52199485561 passed)
 
 ## T-148 — A sped-up clip's picture runs behind its sound
 
@@ -3009,7 +3009,7 @@ IMG-PREC.
 - **Acceptance criteria:** export, Compile and Reframe of a 4 s clip at 2x
   hold exactly 60 frames on both ffmpeg versions; the T-118 test passes
   unchanged; Layer 5 tests, red first; LESSONS.
-- **Status:** done (this commit)
+- **Status:** done (a7613f6)
 
 ---
 
