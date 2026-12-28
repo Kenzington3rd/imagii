@@ -20,9 +20,7 @@ import { RENDERER_ROOT, ROUTE_ENTRY, collectRouteSources } from './routeSources'
 const read = (rel: string): string => readFileSync(path.join(RENDERER_ROOT, rel), 'utf8')
 
 const reachableFrom = (route: string): string[] =>
-  collectRouteSources(ROUTE_ENTRY[route] as string).map((f) =>
-    path.relative(RENDERER_ROOT, f).replace(/\\/g, '/')
-  )
+  collectRouteSources(ROUTE_ENTRY[route] as string).map((f) => path.relative(RENDERER_ROOT, f))
 
 describe('T-13 — the hotkey overlay is mounted app-wide', () => {
   // E2E: T-21 (shared chrome) drives `?` open, Esc and the close button shut.

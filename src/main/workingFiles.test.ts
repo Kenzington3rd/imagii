@@ -49,7 +49,10 @@ describe('collectWorkingPaths', () => {
       dir,
       new Set()
     )
-    expect([...found].sort()).toEqual([a, b].map((p) => path.resolve(p)).sort())
+    // Windows paths ignore case, so there the keys are lower case.
+    const key = (p: string): string =>
+      process.platform === 'win32' ? path.resolve(p).toLowerCase() : path.resolve(p)
+    expect([...found].sort()).toEqual([a, b].map(key).sort())
   })
 })
 
