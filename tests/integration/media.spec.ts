@@ -110,6 +110,7 @@ function ffprobeJson(file: string): Promise<{
     sample_rate?: string
     channels?: number
     avg_frame_rate?: string
+    nb_frames?: string
     sample_aspect_ratio?: string
     display_aspect_ratio?: string
     duration?: string
@@ -4904,6 +4905,29 @@ describe('Compile and Reframe run the clip the user built (real ffmpeg, T-120)',
     expect(Math.abs(video - 2), `video ran ${video} s`).toBeLessThan(0.3)
     expect(Math.abs(audio - 2), `audio ran ${audio} s`).toBeLessThan(0.3)
   })
+
+  /**
+   * T-148 — sped up, the picture ran one or two frames behind the sound: `-r`
+   * drops frames only once it is that far behind, and ffmpeg 6.1.1 (Windows)
+   * lets it slip further than 7.0.2 (linux). The extra frames are the lag.
+   */
+  it.each(['export', 'compile', 'reframe'] as const)(
+    '%s: a 2x clip has exactly the frames its length needs, so the picture is not late (T-148)',
+    async (kind) => {
+      const clip = makeClip({ id: 'fast', startSec: 0, endSec: 4, speedMultiplier: 2 })
+      const dir = await freshDir()
+      const { outputPath } =
+        kind === 'compile'
+          ? await compile(landscapeSrc, dir, clip)
+          : kind === 'reframe'
+            ? await reframe(landscapeSrc, dir, clip, 't148-rf')
+            : await runExportJob(makeJob(landscapeSrc, 'youtube', clip, 't148-export'), () => {})
+      const info = await ffprobeJson(outputPath)
+      const video = info.streams.find((st) => st.codec_type === 'video')
+      expect(video?.avg_frame_rate).toBe('30/1')
+      expect(Number(video?.nb_frames)).toBe(60)
+    }
+  )
 
   it('compile: a clip graded to no saturation comes out grey; the control stays green', async () => {
     const spread = async (file: string): Promise<number> => {

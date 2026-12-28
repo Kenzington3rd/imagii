@@ -40,7 +40,7 @@ describe('buildGifFilter', () => {
 
   it('the panel speed replaces the clip speed, and is applied once', () => {
     const g = graph({ speedMultiplier: 3 }, { speed: 2 })
-    expect(g.startsWith('setpts=PTS/2.0000,scale=')).toBe(true)
+    expect(g.startsWith('setpts=PTS/2.0000,fps=15,scale=')).toBe(true)
     expect(g.match(/setpts/g)).toHaveLength(1)
     expect(graph({ speedMultiplier: 3 }, { speed: 1 })).not.toContain('setpts')
   })

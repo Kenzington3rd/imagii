@@ -343,6 +343,10 @@ export function buildVideoFilter(
   const parts: string[] = []
   const speed = clipSpeed(clip)
   if (speed !== 1) parts.push(`setpts=PTS/${speed.toFixed(4)}`)
+  // T-148: sped up, frames arrive faster than the file keeps them. Left to
+  // `-r`, the picture runs up to two frames behind the sound; `fps` drops the
+  // extra ones here, before the costly steps. `preset.fps` must be the file's.
+  if (speed > 1) parts.push(`fps=${preset.fps}`)
   // T-83 — the manual crop is the new SOURCE FRAME, not the final picture
   // (see `cropToFrame` for the chain and why). Before this, a manual crop
   // skipped the aspect step and `scale` forced the preset's exact WxH on

@@ -3001,6 +3001,16 @@ IMG-PREC.
   Windows release run passes; LESSONS.
 - **Status:** in-progress (the Windows run is the last criterion)
 
+## T-148 — A sped-up clip's picture runs behind its sound
+
+- **Spec:** release run 52196433856, 2026-12-28: the T-118 caption test
+  failed on Windows only. With ffmpeg 6.1.1 a clip above 1x carries up to
+  two extra frames, so the picture is up to 67 ms late.
+- **Acceptance criteria:** export, Compile and Reframe of a 4 s clip at 2x
+  hold exactly 60 frames on both ffmpeg versions; the T-118 test passes
+  unchanged; Layer 5 tests, red first; LESSONS.
+- **Status:** done (this commit)
+
 ---
 
 ## Done
