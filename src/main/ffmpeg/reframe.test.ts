@@ -50,6 +50,6 @@ describe('buildStackedFilter (T-129)', () => {
       source,
       boxes
     )
-    expect(graph).toMatch(/vstack,setpts=PTS\/2\.0000,scale=1080:1920.*eq=saturation=0\.000$/)
+    expect(graph).toMatch(/vstack,setpts=PTS\/2\.0000,fps=30,scale=1080:1920.*eq=saturation=0\.000$/)
   })
 })

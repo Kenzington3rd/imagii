@@ -14,6 +14,14 @@ Entries are grouped by date. Most recent first.
 
 ---
 
+## 2026-12-28 — T-148: on Windows, a sped-up clip's picture ran up to 67 ms behind its sound
+
+- **Bug.** Export, Compile and Reframe of a clip faster than 1x wrote one or two frames too many, and the picture trailed the sound by that much: up to 67 ms with ffmpeg 6.1.1 (Windows), 33 ms with 7.0.2 (Linux).
+- **Root cause.** `setpts` makes frames arrive faster than the file keeps them, and the only thing dropping the extras was `-r`. It waits until the picture is more than a frame behind before it drops one, and never makes that up.
+- **Fix.** `buildVideoFilter` adds `fps=` right after `setpts` when the speed is above 1. `runExportJob` passes the rate the file is written at.
+- **Test.** `media.spec.ts` "a 2x clip has exactly the frames its length needs" for all three jobs, 60 frames where it was 61 or 62; `filters.test.ts` for the string. The T-118 caption test, unchanged, is what caught it on Windows.
+- **Lesson.** **A test that fails on one platform only is evidence, not noise.** Loosening it by a frame would have passed, and shipped the lag. `FFMPEG_BIN=<a 6.1.1 binary> npm run test:media` runs Layer 5 on the version Windows ships; the four "KNOWN linux-binary" pins fail there by design.
+
 ## 2026-12-28 — T-147: the 1.6.0 release build stopped because two file names differed only by a capital letter
 
 - **Bug.** The Windows release run failed at the typecheck: `FixWizard` "has no exported member". Nothing was published. The next run stopped on two more tests that only fail on Windows.

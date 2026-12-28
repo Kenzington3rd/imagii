@@ -37,7 +37,7 @@ describe('buildSegmentFilter (T-96)', () => {
       segmentPreset(1920, 1080, 60),
       src
     )
-    expect(chain.startsWith('setpts=PTS/2.0000,crop=iw-6')).toBe(true)
+    expect(chain.startsWith('setpts=PTS/2.0000,fps=60,crop=iw-6')).toBe(true)
     expect(chain.endsWith(`${SCALE},eq=saturation=0.000`)).toBe(true)
   })
 

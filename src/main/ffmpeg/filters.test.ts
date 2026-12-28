@@ -213,8 +213,17 @@ describe('text-overlay enable window (T-74)', () => {
     // overlay covering source 11 -> 12 lands at 0.5 -> 1.0 in the graph.
     const clip = { ...clipWith(10, 13, [overlay(11, 12)]), speedMultiplier: 2 }
     const chain = buildVideoFilter(clip, preset, source, null, textFile)
-    expect(chain.startsWith('setpts=PTS/2.0000,')).toBe(true)
+    expect(chain.startsWith('setpts=PTS/2.0000,fps=30,')).toBe(true)
     expect(windowsIn(chain)).toEqual(['0.500,1.000'])
+  })
+
+  it('drops the extra frames only when the clip is sped up (T-148)', () => {
+    const at = (speedMultiplier: number): string =>
+      buildVideoFilter({ ...clipWith(0, 4, []), speedMultiplier }, preset, source)
+    expect(at(1.25)).toContain('setpts=PTS/1.2500,fps=30,')
+    expect(at(0.5)).toContain('setpts=PTS/0.5000,')
+    expect(at(0.5)).not.toContain('fps=')
+    expect(at(1)).not.toContain('fps=')
   })
 
   it('converts every overlay on the clip, not just the first', () => {

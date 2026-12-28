@@ -68,9 +68,11 @@ export async function runExportJob(
   const base = resolveExportPreset(job.preset, job.customPreset)
   const probe = await probeVideo(job.sourcePath)
   const source = { width: probe.width, height: probe.height }
-  const preset =
+  const shaped =
     job.keepShape === true ? keepShapeVariant(base, source, job.clip.cropRect) : base
-  const rate = encodeRate(preset, probe.fps)
+  const rate = encodeRate(shaped, probe.fps)
+  // The filters work at the rate the file is written at (T-148).
+  const preset = { ...shaped, fps: rate.fps }
   // T-107: drawtext reads its text from these files; written just before the
   // spawn and removed when the child is gone.
   const textDir = path.join(tmpdir(), 'imagii-export')
