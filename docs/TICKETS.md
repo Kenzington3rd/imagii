@@ -2198,7 +2198,7 @@ IMG-PREC.
         first; the even-dimension stage from T-107 applied here too.
   - [ ] `nf` fixed at -30 for all three strengths, `nr` varies; wizard:
         mild -> Light, music -> Light + -14, hum asked separately with a
-        50/60 Hz choice; fixWizard.test.ts updated for every combination.
+        50/60 Hz choice; fixPatch.test.ts updated for every combination.
   - [ ] The two copy lines corrected (second one conditional on duck);
         audioStudioCopy test green; verify + test:media green; LESSONS.
 - **Status:** done (82d6897)
@@ -2989,6 +2989,16 @@ IMG-PREC.
   1366 and 1920 px wide; the meter follows whichever sound is playing;
   E2E for both, red first; LESSONS, ledger row.
 - **Status:** done (60f9571)
+
+## T-147 — The 1.6.0 release does not build on Windows
+
+- **Spec:** release run 52195620047, 2026-12-28, failed at the typecheck.
+  `FixWizard.tsx` and `fixWizard.ts` are one name on Windows. CRLF
+  checkouts and a `/` in one path comparison would have failed next.
+- **Acceptance criteria:** no two modules differ only by case; checkouts
+  are LF on every platform; a unit test guards both, red first; the
+  Windows release run passes; LESSONS.
+- **Status:** in-progress (the Windows run is the last criterion)
 
 ---
 

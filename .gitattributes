@@ -1,2 +1,2 @@
-# Auto detect text files and perform LF normalization
-* text=auto
+# LF everywhere, on Windows too: tests read these files and match across lines.
+* text=auto eol=lf

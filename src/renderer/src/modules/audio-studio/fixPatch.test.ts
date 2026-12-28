@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { EMPTY_ANSWERS, fixPatch, fixSummary, type FixAnswers } from './fixWizard'
+import { EMPTY_ANSWERS, fixPatch, fixSummary, type FixAnswers } from './fixPatch'
 
 /**
  * T-90 — the wizard's summary is the patch it applies.

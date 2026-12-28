@@ -14,6 +14,14 @@ Entries are grouped by date. Most recent first.
 
 ---
 
+## 2026-12-28 — T-147: the 1.6.0 release build stopped because two file names differed only by a capital letter
+
+- **Bug.** The Windows release run failed at the typecheck: `FixWizard` "has no exported member". Nothing was published. Behind it, four unit tests would have failed on Windows too.
+- **Root cause.** `FixWizard.tsx` and `fixWizard.ts` sat side by side. Linux sees two files; on Windows both imports resolve to the same one. Separately, Git on Windows checked files out with CRLF, which broke three tests that match across lines, and one test compared a path with `/`.
+- **Fix.** The helper is now `fixPatch.ts`, after the function it exports. `.gitattributes` says `eol=lf`, so every checkout has the same text. `interactionWiring.test.ts` normalizes its paths.
+- **Test.** `windowsCheckout.test.ts` fails on any two modules that differ only by case or extension, and on `.gitattributes` losing `eol=lf`.
+- **Lesson.** **Green on Linux is not green on the platform that ships.** Work had piled up since August with no Windows run. A scratch clone with `core.autocrlf true` finds the line-ending half in seconds.
+
 ## 2026-12-26 — T-146: labels spilled out of their buttons at every common window size
 
 - **Bug.** Audio Studio's "Medium", "Aggressive" and "Custom" ran past their buttons, and the Platform menu ran past its panel.
@@ -787,7 +795,7 @@ colour scanner needs its own positive cases: `\brgba(` misses the Tailwind
   levelling (after the mix too), then the limiter; `fps=` before `select` and an even-size stage; one noise
   floor (-30) with `nr` 8/14/22; the loudness box keeps text until it is left; targets are clamped to -70..-5.
 - **Test.** `tests/integration/media.spec.ts` "audio mix bus, levels and re-attach (real ffmpeg, T-111)";
-  `chain.test.ts`, `audio.test.ts`, `audioLufsClamp.test.ts`, `fixWizard.test.ts` (54 combinations); audio.spec.ts.
+  `chain.test.ts`, `audio.test.ts`, `audioLufsClamp.test.ts`, `fixPatch.test.ts` (54 combinations); audio.spec.ts.
 - **Lesson.** **A mixer's defaults are decisions.** Every level, length and channel choice a filter makes when
   nothing is said has to be said, and then measured on the output: the earlier mix tests read the music and the
   total loudness, never the voice beside silence.
@@ -1375,14 +1383,14 @@ code under it were written separately and nothing made them agree.
   (`noise !== 'none'`); the settings were computed in `applyResult` from the answers
   (`noise !== 'none' || use === 'voice'`). Two derivations of one decision, one line
   for what are two settings.
-- **Fix.** `audio-studio/fixWizard.ts` (new, pure): `fixPatch(answers)` builds the patch
+- **Fix.** `audio-studio/fixPatch.ts` (new, pure): `fixPatch(answers)` builds the patch
   ONCE; `fixSummary(patch)` renders one creator-words line per setting FROM that object
   ("Quieter background: on (aggressive)", "Low rumble removal: on", "Hum removal: off",
   "Softer harsh 's' sounds: on", "Even volume: on (target −16)"); the component builds
   the patch once and hands the same object to both the list and `patchChain` — the T-82
   `keepExpression` precedent. `restart()` resets the steps and answers and keeps the dialog
   open; `close()` (Close, Esc, scrim, Apply) resets and closes. The card speaks as imagii.
-- **Test.** Unit: `fixWizard.test.ts` runs all 18 answer combinations and holds each line
+- **Test.** Unit: `fixPatch.test.ts` runs all 18 answer combinations and holds each line
   to the patch field it describes, pins the quiet-room-voice case, and shows that changing
   one patch field changes exactly its line. `interactionWiring.test.ts`: one `fixPatch(`
   call in the component, no `answers.backgroundNoise` read there, Start over bound to

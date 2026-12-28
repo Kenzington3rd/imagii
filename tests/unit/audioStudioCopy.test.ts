@@ -113,7 +113,7 @@ const SOURCES = readdirSync(AUDIO_DIR)
 describe('the words a streamer reads in Audio Studio', () => {
   it('finds the sources (the scan is not vacuously empty)', () => {
     const rels = SOURCES.map((f) => path.basename(f))
-    for (const must of ['CleanupPanel.tsx', 'LevelsPanel.tsx', 'FixWizard.tsx', 'fixWizard.ts']) {
+    for (const must of ['CleanupPanel.tsx', 'LevelsPanel.tsx', 'FixWizard.tsx', 'fixPatch.ts']) {
       expect(rels).toContain(must)
     }
     const all = SOURCES.flatMap((f) => readableStrings(parse(f)))
