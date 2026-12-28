@@ -2994,7 +2994,8 @@ IMG-PREC.
 
 - **Spec:** release run 52195620047, 2026-12-28, failed at the typecheck.
   `FixWizard.tsx` and `fixWizard.ts` are one name on Windows. CRLF
-  checkouts and a `/` in one path comparison would have failed next.
+  checkouts would have failed next. Run 52196103332 then failed on two
+  tests that assumed Linux paths and file closing.
 - **Acceptance criteria:** no two modules differ only by case; checkouts
   are LF on every platform; a unit test guards both, red first; the
   Windows release run passes; LESSONS.

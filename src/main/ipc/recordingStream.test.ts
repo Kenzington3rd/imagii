@@ -1,5 +1,6 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
-import { mkdtempSync, mkdirSync, rmSync, existsSync, readFileSync, writeFileSync } from 'node:fs'
+import { mkdtempSync, mkdirSync, existsSync, readFileSync, writeFileSync } from 'node:fs'
+import { rm } from 'node:fs/promises'
 import path from 'node:path'
 import { tmpdir } from 'node:os'
 
@@ -99,9 +100,11 @@ beforeEach(() => {
   fakeWin.webContents.send.mockClear()
   takenKey = null
 })
-afterEach(() => {
+afterEach(async () => {
   abandonAllRecordingStreams()
-  if (TMP) rmSync(TMP, { recursive: true, force: true })
+  // Async with retries: a released take closes on a later tick, and Windows
+  // will not remove a folder while a file in it is still open.
+  if (TMP) await rm(TMP, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 })
 })
 
 describe('recording streaming protocol', () => {

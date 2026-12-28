@@ -16,11 +16,11 @@ Entries are grouped by date. Most recent first.
 
 ## 2026-12-28 — T-147: the 1.6.0 release build stopped because two file names differed only by a capital letter
 
-- **Bug.** The Windows release run failed at the typecheck: `FixWizard` "has no exported member". Nothing was published. Behind it, four unit tests would have failed on Windows too.
-- **Root cause.** `FixWizard.tsx` and `fixWizard.ts` sat side by side. Linux sees two files; on Windows both imports resolve to the same one. Separately, Git on Windows checked files out with CRLF, which broke three tests that match across lines, and one test compared a path with `/`.
-- **Fix.** The helper is now `fixPatch.ts`, after the function it exports. `.gitattributes` says `eol=lf`, so every checkout has the same text. `interactionWiring.test.ts` normalizes its paths.
+- **Bug.** The Windows release run failed at the typecheck: `FixWizard` "has no exported member". Nothing was published. The next run stopped on two more tests that only fail on Windows.
+- **Root cause.** `FixWizard.tsx` and `fixWizard.ts` sat side by side. Linux sees two files; on Windows both imports resolve to the same one. Separately, Git on Windows checked files out with CRLF, which breaks three tests that match across lines. One test expected a path in its original case where the app lowers it on Windows, and one removed its folder while a file in it was still closing.
+- **Fix.** The helper is now `fixPatch.ts`, after the function it exports. `.gitattributes` says `eol=lf`, so every checkout has the same text. `workingFiles.test.ts` compares the Windows key, and `recordingStream.test.ts` removes its folder asynchronously, with retries.
 - **Test.** `windowsCheckout.test.ts` fails on any two modules that differ only by case or extension, and on `.gitattributes` losing `eol=lf`.
-- **Lesson.** **Green on Linux is not green on the platform that ships.** Work had piled up since August with no Windows run. A scratch clone with `core.autocrlf true` finds the line-ending half in seconds.
+- **Lesson.** **Green on Linux is not green on the platform that ships.** Work had piled up since August with no Windows run. A scratch clone with `core.autocrlf true` finds the line-ending half in seconds. Imitating separators by patching `path.relative` does not work: it flagged a correct test, and "fixing" that one broke it on real Windows.
 
 ## 2026-12-26 — T-146: labels spilled out of their buttons at every common window size
 
