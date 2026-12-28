@@ -1,7 +1,7 @@
 {
   "name": "imagii",
-  "version": "1.5.1",
-  "description": "imagii \u2014 local-first creative studio for video, audio, image, and AI art",
+  "version": "1.6.0",
+  "description": "imagii — local-first creative studio for video, audio, image, and AI art",
   "main": "./out/main/index.js",
   "author": "Makenah",
   "license": "MIT",
